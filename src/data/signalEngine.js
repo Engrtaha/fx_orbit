@@ -282,8 +282,19 @@ export function recentOutcomes(limit = 5) {
   return state().closed.slice(0, limit);
 }
 
+export function syncSignalOutcomes() {
+  let booked = 0;
+  for (const outcome of state().closed) {
+    if (engine.bookSignalOutcome(outcome)) booked += 1;
+  }
+  return booked;
+}
+
 export function saveSignal(result, mode = 'ai') {
   if (!result || result.side === 'WAIT' || result.sl == null || result.tp == null) return null;
+  const pip = engine.pipFor(result.symbol);
+  const slPips = Number(result.slPips) || Math.abs(result.sl - result.entry) / pip;
+  const tpPips = Number(result.tpPips) || Math.abs(result.tp - result.entry) / pip;
   const sig = {
     id: `SIG-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     symbol: result.symbol,
@@ -292,8 +303,9 @@ export function saveSignal(result, mode = 'ai') {
     entry: result.entry,
     sl: result.sl,
     tp: result.tp,
-    slPips: result.slPips,
-    tpPips: result.tpPips,
+    slPips,
+    tpPips,
+    lots: engine.riskLots(slPips, result.symbol),
     rr: result.rr,
     confidence: result.confidence,
     summary: result.summary ?? '',
@@ -330,11 +342,10 @@ function outcomePips(sig, outcome, price) {
 
 async function closeSignal(sig, outcome, price) {
   const st = state();
+  const closed = { ...sig, status: outcome, exitPrice: price, pips: outcomePips(sig, outcome, price), closedAt: Date.now() };
   st.active = st.active.filter((s) => s.id !== sig.id);
-  st.closed = [
-    { ...sig, status: outcome, exitPrice: price, pips: outcomePips(sig, outcome, price), closedAt: Date.now() },
-    ...st.closed,
-  ].slice(0, MAX_CLOSED);
+  st.closed = [closed, ...st.closed].slice(0, MAX_CLOSED);
+  engine.bookSignalOutcome(closed);
   emit();
   await regenerate(sig);
 }

@@ -781,6 +781,38 @@ class MarketEngine {
     t.exitReason = reason;
   }
 
+  bookSignalOutcome(outcome) {
+    if (!outcome?.id || this.trades.some((t) => t.id === outcome.id)) return null;
+    const pips = Number(outcome.pips) || 0;
+    const lots = Number(outcome.lots) || this.riskLots(Number(outcome.slPips) || 0, outcome.symbol);
+    const pnl = +(pips * lots * this.pipValueUsd(outcome.symbol)).toFixed(2);
+    const trade = {
+      id: outcome.id,
+      symbol: outcome.symbol,
+      side: outcome.side === 'SHORT' ? 'SELL' : 'BUY',
+      lots,
+      entry: Number(outcome.entry) || 0,
+      sl: Number(outcome.sl) || 0,
+      tp: Number(outcome.tp) || 0,
+      status: 'closed',
+      source: 'Trade Signal',
+      strategyId: outcome.strategyRules?.id ?? null,
+      exit: Number(outcome.exitPrice) || 0,
+      pips,
+      pnl,
+      exitReason: outcome.status === 'tp' ? 'TP Hit' : outcome.status === 'sl' ? 'SL Hit' : 'Expired',
+      note: outcome.summary || null,
+      openedAt: Number(outcome.createdAt) || Date.now(),
+      closedAt: Number(outcome.closedAt) || Date.now(),
+      maxHoldMs: Number(outcome.expiresAt) > 0 && Number(outcome.createdAt) > 0
+        ? Number(outcome.expiresAt) - Number(outcome.createdAt)
+        : null,
+    };
+    this.trades.unshift(trade);
+    this.emit();
+    return trade;
+  }
+
   checkTradeExits(s) {
     for (const t of this.trades) {
       if (t.status !== 'open' || t.symbol !== s.symbol) continue;

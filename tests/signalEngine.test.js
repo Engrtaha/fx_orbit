@@ -138,6 +138,12 @@ describe('active signal lifecycle', () => {
     expect(hit).toBeDefined();
     expect(hit.pips).toBe(80);
     expect(hit.exitPrice).toBeCloseTo(plan.tp + 10 * st.pip, 6);
+    const booked = engine.getTrades().find((t) => t.id === oldId);
+    expect(booked).toMatchObject({ status: 'closed', exitReason: 'TP Hit', pips: 80, source: 'Trade Signal' });
+    expect(booked.pnl).toBeGreaterThan(0);
+    const tradeCount = engine.getTrades().length;
+    expect(mod.syncSignalOutcomes()).toBe(0);
+    expect(engine.getTrades()).toHaveLength(tradeCount);
 
     const next = mod.activeSignalFor('XAU/USD');
     expect(next).not.toBeNull();
@@ -149,7 +155,7 @@ describe('active signal lifecycle', () => {
     const st = engine.getState('EUR/USD');
     st.score = -2; // deterministic SHORT for the regeneration
     const plan = sigResult('EUR/USD', 'SHORT', st.mid, 40, 60);
-    mod.saveSignal(plan, 'ai');
+    const oldId = mod.saveSignal(plan, 'ai').id;
 
     st.mid = plan.sl + 10 * st.pip; // gap through the stop
     await mod.tickSignals();
@@ -157,6 +163,9 @@ describe('active signal lifecycle', () => {
     const hit = mod.recentOutcomes(10).find((o) => o.symbol === 'EUR/USD' && o.status === 'sl');
     expect(hit).toBeDefined();
     expect(hit.pips).toBe(-40);
+    const booked = engine.getTrades().find((t) => t.id === oldId);
+    expect(booked).toMatchObject({ status: 'closed', exitReason: 'SL Hit', pips: -40, source: 'Trade Signal' });
+    expect(booked.pnl).toBeLessThan(0);
     expect(mod.activeSignalFor('EUR/USD')).not.toBeNull();
   });
 

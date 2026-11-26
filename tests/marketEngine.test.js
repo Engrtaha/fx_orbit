@@ -133,6 +133,26 @@ describe('trade lifecycle', () => {
     const wins = closed.filter((x) => x.pnl > 0).length;
     expect(stats.winRate).toBe(Math.round((wins / closed.length) * 100));
   });
+
+  it('books a signal outcome once and notifies dashboard subscribers', () => {
+    let heard = 0;
+    const off = engine.subscribe(() => { heard += 1; });
+    const outcome = {
+      id: 'SIG-test-outcome', symbol: 'XAU/USD', side: 'LONG', entry: 2400, sl: 2390, tp: 2420,
+      slPips: 100, lots: 0.01, pips: 200, status: 'tp', exitPrice: 2420,
+      createdAt: Date.now() - 60_000, closedAt: Date.now(), summary: 'test signal',
+    };
+    const trade = engine.bookSignalOutcome(outcome);
+    expect(trade).toMatchObject({ id: outcome.id, side: 'BUY', status: 'closed', exitReason: 'TP Hit', source: 'Trade Signal' });
+    expect(trade.pnl).toBeCloseTo(200 * 0.01 * engine.pipValueUsd('XAU/USD'), 2);
+    expect(heard).toBe(1);
+    expect(engine.bookSignalOutcome(outcome)).toBeNull();
+    expect(engine.getTrades().filter((t) => t.id === outcome.id)).toHaveLength(1);
+    expect(heard).toBe(1);
+    const idx = engine.getTrades().findIndex((t) => t.id === outcome.id);
+    if (idx >= 0) engine.getTrades().splice(idx, 1);
+    off();
+  });
 });
 
 describe('risk-based position sizing', () => {
