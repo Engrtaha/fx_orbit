@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedStorage } from './setup.js';
 
 // Seed before importing: the engine constructor and loadSettings read localStorage.
@@ -10,6 +10,12 @@ engine.start();
 clearInterval(engine.timer);
 engine.timer = null; // keep prices frozen so assertions stay deterministic
 engine.markAllTv(true); // the desk only places trades on a live feed
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-10-12T16:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 const now = () => Math.floor(Date.now() / 1000);
 const headline = (over = {}) => ({
@@ -196,12 +202,13 @@ describe('desk trade book', () => {
 
     const t = mod.placeNewsTrade(plan.trade, item);
     expect(t.source).toBe('News AI');
-    expect(t.maxHoldMs).toBe(mod.newsHoldMs(plan.trade.horizon)); // held for the planned horizon
+    expect(t.maxHoldMs).toBe(mod.newsHoldMs(plan.trade.horizon)); // archived horizon metadata; exits are TP/SL or weekend close
     expect(mod.newsHoldMs('1-3 days')).toBe(72 * 3600e3);
     expect(mod.newsHoldMs('hours')).toBe(8 * 3600e3);
     expect(t.status).toBe('open');
     expect(t.note).toContain('Gold demand strong');
     expect(mod.newsTrades().open).toHaveLength(1);
+    expect(mod.placeNewsTrade(plan.trade, item)).toBeNull();
 
     expect(mod.closeNewsTrade(t.id)).toBe(true);
     expect(mod.closeNewsTrade(t.id)).toBe(false);
@@ -256,6 +263,38 @@ describe('vision prose fallback', () => {
 });
 
 describe('AI analyst normalization', () => {
+  it('routes Qwen3-VL 8B through the native CPU-only adapter', async () => {
+    seedStorage({
+      pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100',
+      aiProvider: 'ollama', aiModel: 'qwen3-vl:8b', aiBaseUrl: 'http://localhost:11434/v1',
+    });
+    const reply = {
+      subject: 'USD', impact: 'high', sentiment: 'bearish', confidence: 70, summary: 'Soft data weighs on the dollar.',
+      trade: { symbol: 'XAU/USD', side: 'BUY', slPips: 40, tpPips: 80, horizon: 'hours' },
+    };
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
+      calls.push({ url: String(url), body: JSON.parse(init.body) });
+      return { ok: true, json: async () => ({ message: { content: JSON.stringify(reply) } }) };
+    }));
+    try {
+      const a = await mod.analyzeItem(headline({ title: 'US retail sales miss forecasts', impact: 'high' }));
+      expect(a.simulated).toBe(false);
+      expect(calls[0].url).toBe('http://localhost:11434/api/chat');
+      expect(calls[0].body).toMatchObject({
+        model: 'qwen3-vl:8b', raw: true, think: false, format: 'json',
+        options: { num_gpu: 0, use_mmap: true, temperature: 0.2 },
+      });
+      expect(calls[0].body.messages.at(-1)).toEqual({
+        role: 'assistant', content: '<think>\n\n</think>\n\n',
+      });
+      expect(calls[0].body.messages[1].content).toContain('\n\n/no_think');
+    } finally {
+      vi.unstubAllGlobals();
+      seedStorage({ pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100' });
+    }
+  });
+
   it('derives the pair side from the subject tone when the model flips it wrong', async () => {
     seedStorage({
       pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100',

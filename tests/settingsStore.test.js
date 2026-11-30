@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { seedStorage } from './setup.js';
 
 // Seed before importing: settings.js reads localStorage at module level nowhere,
 // but every page calls loadSettings() during its first render.
 seedStorage({});
-const { loadSettings, DEFAULT_ENABLED } = await import('../src/data/settings.js');
+const { loadSettings, DEFAULT_ENABLED, isTradingPaused, stopTradingForToday, resumeTrading } = await import('../src/data/settings.js');
 
 const store = (obj) => localStorage.setItem('fxorbit-settings', typeof obj === 'string' ? obj : JSON.stringify(obj));
 
@@ -59,5 +59,28 @@ describe('settings read back from localStorage', () => {
   it('does not rewrite defaultPair against the user wishes', () => {
     store({ pairs: ['BTC/USD'], defaultPair: 'XAU/USD' });
     expect(loadSettings().defaultPair).toBe('XAU/USD');
+  });
+
+  it('pauses new trading until the next UTC midnight and can resume early', () => {
+    store({});
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-10-12T16:00:00Z'));
+      const until = stopTradingForToday();
+      expect(until).toBe(Date.parse('2026-10-13T00:00:00Z'));
+      expect(isTradingPaused()).toBe(true);
+      expect(loadSettings().tradingPausedUntil).toBe(until);
+
+      vi.setSystemTime(new Date('2026-10-13T00:00:00Z'));
+      expect(isTradingPaused()).toBe(false);
+
+      vi.setSystemTime(new Date('2026-10-12T17:00:00Z'));
+      stopTradingForToday();
+      expect(resumeTrading()).toBe(0);
+      expect(isTradingPaused()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      store({});
+    }
   });
 });

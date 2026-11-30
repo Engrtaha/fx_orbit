@@ -7,10 +7,9 @@ import { engine } from '../data/marketEngine';
 import { UNIVERSE, GROUPS, AI_PROVIDERS, loadSettings, saveSettings, resetSettings } from '../data/settings';
 import { testTvConnection, subscribeTvStatus, getTvStatus } from '../data/tvClient';
 import {
-  aiProviderOf, aiAuthHeaders, aiSupportsVision, unloadOtherOllamaModels,
-  chatEndpoint, modelsEndpoint,
+  aiProviderOf, aiSupportsVision, unloadOtherOllamaModels, aiChat, modelsEndpoint,
 } from '../utils/ai';
-import { fetchJson, BRIDGE_TIMEOUT_MS, AI_TIMEOUT_MS } from '../utils/http';
+import { fetchJson, BRIDGE_TIMEOUT_MS } from '../utils/http';
 
 const OLLAMA_INSTALL = 'install it from ollama.com/download (Linux: curl -fsSL https://ollama.com/install.sh | sh), '
   + `then: ollama pull ${AI_PROVIDERS.ollama.model}`;
@@ -173,22 +172,18 @@ export default function SettingsPage() {
     setAiTest(null);
     const t0 = performance.now();
     try {
-      const data = await fetchJson(chatEndpoint(settings), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...aiAuthHeaders(settings) },
-        body: JSON.stringify({
-          model: settings.aiModel.trim() || prov.model,
-          temperature: 0,
-          max_tokens: 200,
-          messages: [{ role: 'user', content: 'Reply with exactly: OK' }],
-        }),
-        timeoutMs: AI_TIMEOUT_MS,
-      });
-      const text = (data.choices?.[0]?.message?.content ?? '').trim().slice(0, 60);
+      const text = (await aiChat(settings, [{ role: 'user', content: 'Reply with exactly: OK' }], {
+        temperature: 0, maxTokens: 16,
+      })).trim().slice(0, 60);
+      const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
+      const hasThinking = /<\/?think>/.test(text);
       setAiTest({
-        ok: true,
-        msg: `${settings.aiModel.trim() || prov.model} replied "${text || '(empty)'}" in ${((performance.now() - t0) / 1000).toFixed(1)} s`
-          + (aiDirty ? ' — not saved yet: click Save AI Settings so News, Signals and Strategies use it.' : ''),
+        ok: Boolean(text) && !hasThinking,
+        msg: text && !hasThinking
+          ? `${settings.aiModel.trim() || prov.model} replied "${text}" in ${elapsed} s`
+            + (aiDirty ? ' — not saved yet: click Save AI Settings so News, Signals and Strategies use it.' : '')
+          : `${settings.aiModel.trim() || prov.model} returned no final answer after ${elapsed} s. `
+            + 'A thinking model may have used its whole output window; try a larger context or a non-thinking model.',
       });
     } catch (err) {
       const model = settings.aiModel.trim() || prov.model;
@@ -372,8 +367,7 @@ export default function SettingsPage() {
             <label>Which model to use</label>
             <div className="pills model-pills">
               {prov.models.map((m) => {
-                const pulled = ollamaModels.length > 0
-                  && ollamaModels.some((id) => id === m.model || id.split(':')[0] === m.model.split(':')[0]);
+                const pulled = ollamaModels.includes(m.model);
                 const chosen = settings.aiModel.trim() === m.model;
                 return (
                   <button

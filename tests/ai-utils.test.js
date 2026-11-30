@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   parseJsonLoose, aiProviderOf, aiReady, aiAuthHeaders, aiSupportsVision, modelSupportsVision,
-  fileKind, clipText, attachmentContent, unloadOtherOllamaModels,
+  fileKind, clipText, attachmentContent, unloadOtherOllamaModels, aiTimeoutMs, aiChat,
 } from '../src/utils/ai.js';
 import { AI_PROVIDERS } from '../src/data/settings.js';
 
@@ -68,7 +68,7 @@ describe('ai provider helpers', () => {
 
   it('opens the image path only for local models that carry a projector', () => {
     expect(aiSupportsVision({ aiProvider: 'ollama', aiModel: 'moondream:latest' })).toBe(true);
-    expect(aiSupportsVision({ aiProvider: 'ollama', aiModel: 'qwen3-vl:2b-instruct' })).toBe(true);
+    expect(aiSupportsVision({ aiProvider: 'ollama', aiModel: 'qwen3-vl:8b' })).toBe(true);
     expect(aiSupportsVision({ aiProvider: 'ollama', aiModel: 'minicpm-v:8b-2.6-q2_K' })).toBe(true);
     expect(aiSupportsVision({ aiProvider: 'ollama', aiModel: 'qwen2.5vl:7b' })).toBe(true);
     expect(aiSupportsVision({ aiProvider: 'ollama', aiModel: 'gemma3:4b' })).toBe(true);
@@ -189,14 +189,59 @@ describe('attachmentContent', () => {
 });
 
 describe('Ollama wiring', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('routes Qwen3-VL 8B through raw CPU-only ChatML with mmap', async () => {
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      calls.push({ url: String(url), body: JSON.parse(opts.body), headers: opts.headers });
+      return { ok: true, json: async () => ({ message: { content: 'OK' } }) };
+    }));
+    const settings = { aiProvider: 'ollama', aiBaseUrl: 'http://localhost:11434/v1', aiModel: 'qwen3-vl:8b' };
+    const messages = [{ role: 'user', content: [
+      { type: 'text', text: 'Read this chart' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,AAA' } },
+    ] }];
+    expect(await aiChat(settings, messages, { json: true, maxTokens: 512 })).toBe('OK');
+    expect(calls[0].url).toBe('http://localhost:11434/api/chat');
+    expect(calls[0].body).toMatchObject({
+      model: 'qwen3-vl:8b', raw: true, think: false, format: 'json', keep_alive: '10m',
+      messages: [
+        { role: 'user', content: 'Read this chart\n\n/no_think', images: ['AAA'] },
+        { role: 'assistant', content: '<think>\n\n</think>\n\n' },
+      ],
+      options: {
+        num_ctx: 4096, num_gpu: 0, num_thread: 8, use_mmap: true, temperature: 0.2, num_predict: 512,
+      },
+    });
+    expect(calls[0].headers).toEqual({ 'Content-Type': 'application/json' });
+  });
+
+  it('keeps other Ollama models on the OpenAI-compatible route', async () => {
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      calls.push({ url: String(url), body: JSON.parse(opts.body) });
+      return { ok: true, json: async () => ({ choices: [{ message: { content: 'OK' } }] }) };
+    }));
+    const settings = { aiProvider: 'ollama', aiBaseUrl: 'http://localhost:11434/v1', aiModel: 'llama3.2:latest' };
+    expect(await aiChat(settings, [{ role: 'user', content: 'Reply OK' }], { maxTokens: 8 })).toBe('OK');
+    expect(calls[0].url).toBe('http://localhost:11434/v1/chat/completions');
+    expect(calls[0].body).toEqual({
+      model: 'llama3.2:latest', temperature: 0.2,
+      messages: [{ role: 'user', content: 'Reply OK' }], max_tokens: 8,
+    });
+  });
+
   it('adds /v1 to the documented Ollama address and falls back to its own model', async () => {
     const { chatEndpoint, aiModelOf, aiJsonMode } = await import('../src/utils/ai.js');
     const o = { aiProvider: 'ollama', aiBaseUrl: 'http://localhost:11434', aiModel: '' };
     expect(chatEndpoint(o)).toBe('http://localhost:11434/v1/chat/completions');
     expect(chatEndpoint({ ...o, aiBaseUrl: 'http://localhost:11434/v1/' })).toBe('http://localhost:11434/v1/chat/completions');
     expect(aiModelOf(o)).toBe('llama3.2:latest');
-    expect(aiModelOf({ ...o, aiModel: ' qwen3-vl:2b-instruct ' })).toBe('qwen3-vl:2b-instruct');
+    expect(aiModelOf({ ...o, aiModel: ' qwen3-vl:8b ' })).toBe('qwen3-vl:8b');
     expect(aiJsonMode(o)).toEqual({ response_format: { type: 'json_object' } });
+    expect(aiTimeoutMs({ ...o, aiModel: 'qwen3-vl:8b' })).toBe(900_000);
+    expect(aiTimeoutMs(o)).toBe(300_000);
     // An OpenAI-compatible server keeps its URL exactly and gets no json mode.
     const c = { aiProvider: 'openai', aiBaseUrl: 'https://api.example.com', aiModel: '' };
     expect(chatEndpoint(c)).toBe('https://api.example.com/chat/completions');

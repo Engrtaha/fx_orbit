@@ -4,16 +4,13 @@
 // own engine math produces the same shape, so the page stays usable offline.
 
 import {
-  engine, latestReversal, reversalLabel, symbolMarketClosed, tfPeriodMs, volatilityPips,
+  engine, latestReversal, reversalLabel, symbolMarketClosed, volatilityPips,
 } from './marketEngine';
-import { loadSettings } from './settings';
-import {
-  parseJsonLoose, aiReady, aiAuthHeaders, aiErrorText, aiModelOf, aiJsonMode, chatEndpoint,
-} from '../utils/ai';
-import { fetchJson, AI_TIMEOUT_MS } from '../utils/http';
+import { loadSettings, isTradingPaused } from './settings';
+import { parseJsonLoose, aiReady, aiErrorText, aiChat } from '../utils/ai';
 import { notifyNewSignal } from './telegram';
 import {
-  SETUPS, isReversalBook, strategyMaxHoldMs, strategyRewardRisk,
+  SETUPS, isReversalBook, strategyRewardRisk,
 } from '../utils/riskReward';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -74,22 +71,12 @@ function signalContext(s, tf, reversal) {
   };
 }
 
-async function callSignalModel(settings, payload) {
-  const body = await fetchJson(chatEndpoint(settings), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...aiAuthHeaders(settings) },
-    body: JSON.stringify({
-      model: aiModelOf(settings),
-      temperature: 0.2,
-      ...aiJsonMode(settings),
-      messages: [
-        { role: 'system', content: SIGNAL_SYSTEM },
-        { role: 'user', content: JSON.stringify(payload) },
-      ],
-    }),
-    timeoutMs: AI_TIMEOUT_MS,
-  });
-  const parsed = parseJsonLoose(body.choices?.[0]?.message?.content ?? '');
+async function callSignalModel(settings, payload, { timeoutMs } = {}) {
+  const content = await aiChat(settings, [
+    { role: 'system', content: SIGNAL_SYSTEM },
+    { role: 'user', content: JSON.stringify(payload) },
+  ], { json: true, maxTokens: 384, timeoutMs });
+  const parsed = parseJsonLoose(content);
   if (!parsed) throw new Error('Could not parse the model response.');
   return parsed;
 }
@@ -166,13 +153,15 @@ function engineSignal(s, tf, { rr, reversal }) {
   };
 }
 
-export async function generateAiSignal(symbol, tf, strategy) {
+export const SIGNAL_FAST_TIMEOUT_MS = 1500;
+
+export async function generateAiSignal(symbol, tf, strategy, { fast = false } = {}) {
   const s = engine.getState(symbol);
-  if (!s) return null;
+  if (!s || symbolMarketClosed(symbol).closed || isTradingPaused() || activeSignalFor(symbol) || engine.hasOpenTrade(symbol)) return null;
   const settings = loadSettings();
-  // Read real bars, not the walk: the signal's timeframe (its recent bars and
-  // reversal) and the 15m chart its stop distance comes from.
-  if (s.tv && engine.historyLoader) {
+  // Fast mode never waits on chart backfill. Other callers still read real bars
+  // before asking the model so its reversal and stop context are complete.
+  if (!fast && s.tv && engine.historyLoader) {
     await Promise.all([...new Set([tf, '15m'])]
       .filter((t) => t !== '1m' && !s.liveTfs?.has(t))
       .map((t) => Promise.resolve(engine.historyLoader(symbol, t)).catch(() => null)));
@@ -200,33 +189,29 @@ export async function generateAiSignal(symbol, tf, strategy) {
     const payload = { instrument: signalContext(s, tf, printed) };
     if (strategy) payload.strategy = strategy;
     if (rr) payload.targetRewardRisk = rr;
-    const raw = await callSignalModel(settings, payload);
+    const raw = await callSignalModel(settings, payload, fast ? { timeoutMs: SIGNAL_FAST_TIMEOUT_MS } : {});
     return { ...normalizeSignal(raw, s, tf, { rr }), reversal: tag, simulated: false };
   } catch (err) {
-    return { ...fallback, aiError: aiErrorText(settings, err) };
+    return {
+      ...fallback,
+      ...(fast ? { fastFallback: true } : {}),
+      aiError: fast ? `Fast mode: ${aiErrorText(settings, err)} Using the built-in engine signal.` : aiErrorText(settings, err),
+    };
   }
 }
 
 // ── Active signal book ───────────────────────────────────────────────────────
 // A generated LONG/SHORT signal stays "active" until live price touches its
-// SL or TP. Active signals render on the Signals page and as level lines on
-// the Charts page; when one closes, the desk immediately generates a fresh
-// signal for the same instrument so the cycle keeps running.
+// SL or TP, or until its FX/index market closes for the weekend. Active signals
+// render on the Signals page and as level lines on the Charts page. TP/SL closes
+// regenerate immediately; weekend closes wait for the market to reopen.
 
 const SIGNALS_KEY = 'fxorbit-signals';
 const MAX_CLOSED = 20;
-// A signal no longer waits forever for its TP or SL: after the book's own hold
-// time — or 16 bars of its timeframe (4h on 15m, the trades' default) — the
-// setup is stale, so it closes as "expired" at the live price and the desk
-// generates the next one.
-const SIGNAL_BARS = 16;
-export const signalLifetimeMs = (sig) => strategyMaxHoldMs(sig?.strategyRules) ?? SIGNAL_BARS * tfPeriodMs(sig?.tf);
-export const signalExpiresAt = (sig) => (Number(sig?.expiresAt) > 0
-  ? Number(sig.expiresAt)
-  : (Number(sig?.createdAt) || Date.now()) + signalLifetimeMs(sig));
 
 let book = null;
 let ticking = false;
+let lastMarkSavedAt = 0;
 const listeners = new Set();
 
 function loadBook() {
@@ -235,9 +220,10 @@ function loadBook() {
     if (!raw) return { active: [], closed: [] };
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return { active: [], closed: [] };
-    // An entry missing its levels would render `fmt(undefined)` and, worse, could
-    // never be scored for a TP/SL hit — so it would sit in the book forever.
-    const active = Array.isArray(parsed.active) ? parsed.active.filter(isLiveSignal) : [];
+    const active = [];
+    for (const sig of Array.isArray(parsed.active) ? parsed.active : []) {
+      if (isLiveSignal(sig) && !active.some((s) => s.symbol === sig.symbol)) active.push(sig);
+    }
     const closed = Array.isArray(parsed.closed) ? parsed.closed.filter(isOutcome) : [];
     return { active, closed };
   } catch { /* corrupted or unavailable — start fresh */ }
@@ -254,7 +240,7 @@ function isLiveSignal(s) {
 
 function isOutcome(o) {
   return !!o && typeof o.symbol === 'string'
-    && (o.status === 'tp' || o.status === 'sl' || o.status === 'expired')
+    && (o.status === 'tp' || o.status === 'sl' || o.status === 'weekend' || o.status === 'expired' || o.status === 'manual')
     && finite(o.pips) && finite(o.closedAt);
 }
 
@@ -278,6 +264,15 @@ export function activeSignalFor(symbol) {
   return state().active.find((s) => s.symbol === symbol) ?? null;
 }
 
+export function discardSignal(id) {
+  const st = state();
+  const sig = st.active.find((s) => s.id === id);
+  if (!sig) return null;
+  st.active = st.active.filter((s) => s.id !== id);
+  emit();
+  return sig;
+}
+
 export function recentOutcomes(limit = 5) {
   return state().closed.slice(0, limit);
 }
@@ -292,6 +287,7 @@ export function syncSignalOutcomes() {
 
 export function saveSignal(result, mode = 'ai') {
   if (!result || result.side === 'WAIT' || result.sl == null || result.tp == null) return null;
+  if (symbolMarketClosed(result.symbol).closed || isTradingPaused() || activeSignalFor(result.symbol) || engine.hasOpenTrade(result.symbol)) return null;
   const pip = engine.pipFor(result.symbol);
   const slPips = Number(result.slPips) || Math.abs(result.sl - result.entry) / pip;
   const tpPips = Number(result.tpPips) || Math.abs(result.tp - result.entry) / pip;
@@ -313,10 +309,10 @@ export function saveSignal(result, mode = 'ai') {
     reversal: result.reversal ?? null,
     mode,
     decimals: result.decimals,
+    lastPrice: engine.lastLivePrice(engine.getState(result.symbol)),
     createdAt: Date.now(),
   };
-  sig.expiresAt = sig.createdAt + signalLifetimeMs(sig);
-  state().active = [...state().active.filter((s) => s.symbol !== sig.symbol), sig];
+  state().active = [...state().active, sig];
   emit();
   // Every new signal passes through here — the generate button and every
   // regenerated one — so the Telegram alert hangs off this single point.
@@ -326,7 +322,7 @@ export function saveSignal(result, mode = 'ai') {
 
 async function regenerate(prev) {
   if (!engine.getState(prev.symbol)) return;
-  const next = await generateAiSignal(prev.symbol, prev.tf, prev.strategyRules);
+  const next = await generateAiSignal(prev.symbol, prev.tf, prev.strategyRules, { fast: true });
   if (next && next.side !== 'WAIT' && next.sl != null && next.tp != null) {
     saveSignal({ ...next, strategyRules: prev.strategyRules }, prev.mode);
   }
@@ -340,14 +336,24 @@ function outcomePips(sig, outcome, price) {
   return +(((price - sig.entry) * dir) / pip).toFixed(1);
 }
 
-async function closeSignal(sig, outcome, price) {
+async function closeSignal(sig, outcome, price, { regenerate: regenerateNext = true } = {}) {
   const st = state();
   const closed = { ...sig, status: outcome, exitPrice: price, pips: outcomePips(sig, outcome, price), closedAt: Date.now() };
   st.active = st.active.filter((s) => s.id !== sig.id);
   st.closed = [closed, ...st.closed].slice(0, MAX_CLOSED);
   engine.bookSignalOutcome(closed);
   emit();
-  await regenerate(sig);
+  if (regenerateNext) await regenerate(sig);
+  return closed;
+}
+
+export async function closeSignalManually(id) {
+  const sig = state().active.find((s) => s.id === id);
+  if (!sig) return null;
+  const s = engine.getState(sig.symbol);
+  const price = engine.lastLivePrice(s) ?? (finite(sig.lastPrice) ? sig.lastPrice : null);
+  if (price == null) return null;
+  return closeSignal(sig, 'manual', price, { regenerate: false });
 }
 
 // Re-entry guarded: regeneration may call the model for seconds, and ticks
@@ -356,18 +362,31 @@ export async function tickSignals() {
   if (ticking) return;
   ticking = true;
   try {
+    let marksChanged = false;
     for (const sig of [...state().active]) {
-      // A held FX signal stays exactly as it was while the tape is shut — there
-      // is no live price to score a TP/SL hit against. Crypto signals tick on,
-      // their market never closes.
-      if (symbolMarketClosed(sig.symbol).closed) continue;
       const s = engine.getState(sig.symbol);
-      if (!s) continue;
-      const hitSl = sig.side === 'LONG' ? s.mid <= sig.sl : s.mid >= sig.sl;
-      const hitTp = sig.side === 'LONG' ? s.mid >= sig.tp : s.mid <= sig.tp;
-      if (hitSl) await closeSignal(sig, 'sl', s.mid);
-      else if (hitTp) await closeSignal(sig, 'tp', s.mid);
-      else if (Date.now() >= signalExpiresAt(sig)) await closeSignal(sig, 'expired', s.mid);
+      const livePrice = engine.lastLivePrice(s);
+      const price = livePrice ?? (finite(sig.lastPrice) ? sig.lastPrice : null);
+      if (price == null) {
+        // A disabled pair can leave a legacy FX signal with no cached mark. It
+        // cannot be scored honestly, so remove it rather than carry it all weekend.
+        if (symbolMarketClosed(sig.symbol).closed) discardSignal(sig.id);
+        continue;
+      }
+      if (livePrice != null && sig.lastPrice !== livePrice) {
+        sig.lastPrice = livePrice;
+        marksChanged = true;
+      }
+      const shut = symbolMarketClosed(sig.symbol).closed;
+      const hitSl = sig.side === 'LONG' ? price <= sig.sl : price >= sig.sl;
+      const hitTp = sig.side === 'LONG' ? price >= sig.tp : price <= sig.tp;
+      if (hitSl) await closeSignal(sig, 'sl', price, { regenerate: !shut });
+      else if (hitTp) await closeSignal(sig, 'tp', price, { regenerate: !shut });
+      else if (shut) await closeSignal(sig, 'weekend', price, { regenerate: false });
+    }
+    if (marksChanged && Date.now() - lastMarkSavedAt >= 30_000) {
+      lastMarkSavedAt = Date.now();
+      emit();
     }
   } finally {
     ticking = false;
@@ -378,10 +397,12 @@ export async function tickSignals() {
 // fraction of the way from entry to target (used for the progress bar).
 export function signalProgress(sig) {
   const s = engine.getState(sig.symbol);
-  if (!s) return { mid: null, pips: 0, frac: 0, pip: 1, decimals: 5 };
+  const price = engine.lastLivePrice(s) ?? (finite(sig.lastPrice) ? sig.lastPrice : null);
+  if (price == null) return { mid: null, pips: 0, frac: 0, pip: engine.pipFor(sig.symbol), decimals: sig.decimals };
+  const pip = s?.pip ?? engine.pipFor(sig.symbol);
   const dir = sig.side === 'LONG' ? 1 : -1;
-  const pips = ((s.mid - sig.entry) * dir) / s.pip;
+  const pips = ((price - sig.entry) * dir) / pip;
   const span = Math.abs(sig.tp - sig.entry) || 1;
-  const frac = Math.min(1, Math.max(0, ((s.mid - sig.entry) * dir) / span));
-  return { mid: s.mid, pips: +pips.toFixed(1), frac, pip: s.pip, decimals: s.decimals };
+  const frac = Math.min(1, Math.max(0, ((price - sig.entry) * dir) / span));
+  return { mid: price, pips: +pips.toFixed(1), frac, pip, decimals: s?.decimals ?? sig.decimals };
 }

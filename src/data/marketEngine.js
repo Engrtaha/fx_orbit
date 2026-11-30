@@ -4,7 +4,7 @@
 // levels so the terminal feels alive without an API key.
 
 import {
-  accountBalance, contractSize, inAccount, loadSettings, saveSettings, UNIVERSE, loadStrategies,
+  accountBalance, contractSize, inAccount, isTradingPaused, loadSettings, saveSettings, UNIVERSE, loadStrategies,
 } from './settings';
 import { isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 
@@ -32,12 +32,6 @@ const MAX_LEVERAGE = 30;
 const EMA_FAST = 9;
 const EMA_SLOW = 21;
 
-// How long a position may sit before the time stop closes it, in wall-clock
-// time. It used to be 240 engine ticks — 3.6 minutes — so a stop sized from
-// 15-minute volatility with a 1:4.5 target was almost always closed long before
-// it could reach either level. A strategy's own rule ("exit after 4 hours")
-// overrides these per-source defaults.
-const HOLD_MS = { default: 4 * 3600e3 }; // 16 bars of the 15m chart the levels come from
 const HISTORY_RETRY_MS = 30_000;
 
 // Bars are bucketed on epoch-aligned boundaries (see genHistory), so the wall
@@ -198,6 +192,7 @@ class MarketEngine {
       rsi: 50, momentum: 0, score: 0, signal: 'NEUTRAL', confidence: 54,
       detailTick: -1, detail: null,
       tv: false,
+      lastLiveMid: null,
       // Timeframes whose bars came from the feed. Any other timeframe in
       // candlesByTf is the seeded random walk (see getCandles).
       liveTfs: new Set(),
@@ -230,9 +225,9 @@ class MarketEngine {
     for (const sym of [...this.states.keys()]) {
       if (next.has(sym)) continue;
       // Exits are only checked for live states, so an open trade left behind here
-      // could never hit its TP/SL or time stop. Close it at the last real price
-      // while its state — and therefore its pip size — is still available. With
-      // no live price the walk's mark is fiction, so it closes flat at entry.
+      // could never hit its TP/SL. Close it at the last real price while its state
+      // — and therefore its pip size — is still available. With no live price the
+      // walk's mark is fiction, so it closes flat at entry.
       const s = this.states.get(sym);
       for (const t of this.trades) {
         if (t.status === 'open' && t.symbol === sym) this.closeTrade(t, s.tv ? s.mid : t.entry, 'Pair disabled');
@@ -290,6 +285,7 @@ class MarketEngine {
         // Price is driven by the TradingView feed; tick() only runs the
         // trade/strategy bookkeeping on top of the realtime candles.
         this.refreshIndicators(s);
+        this.closeWeekendPositions(s);
         if (this.bookOpenFor(s)) {
           this.checkTradeExits(s);
           this.maybeAutoTrade(s);
@@ -333,19 +329,35 @@ class MarketEngine {
       this.refreshIndicators(s);
       this.derive(s);
       // No trade management here: this is the random walk, not a market. After a
-      // reload the walk starts at the catalog seed (BTC 81,470, gold 2,384), so
-      // a restored position was judged against a price thousands away — phantom
-      // TP/SL hits and Time Stops booked at a made-up mark. Open trades wait for
-      // the feed; openTrade() already refuses to open one without it.
+      // reload the walk starts from the catalog seed, so acting on that price
+      // would book phantom TP/SL hits. Open trades wait for the live feed;
+      // openTrade() already refuses to open one without it.
     }
     this.emit();
   }
 
-  // While the tape is shut no position may be opened, closed or time-stopped:
-  // the last print is stale, so acting on it books phantom P&L into history.
+  // Normal entries and TP/SL management stop while the tape is shut. Weekend
+  // liquidation is separate: it uses the last live print, never the random walk.
   // Crypto instruments never shut, so the check is per symbol.
   bookOpenFor(s) {
     return s.alwaysOpen ? true : !marketClosed().closed;
+  }
+
+  lastLivePrice(s) {
+    if (Number.isFinite(s?.lastLiveMid) && s.lastLiveMid > 0) return s.lastLiveMid;
+    // Tests and direct feed ticks can mark a state live without a 1m history.
+    // A higher-timeframe backfill alone must not turn the seeded mid into a fill.
+    return s?.tv && s.liveTfs.size === 0 && Number.isFinite(s.mid) && s.mid > 0 ? s.mid : null;
+  }
+
+  closeWeekendPositions(s) {
+    if (symbolMarketClosed(s.symbol).closed === false) return;
+    const price = this.lastLivePrice(s);
+    if (price == null) return;
+    this.checkTradeExits(s, price);
+    for (const t of this.trades) {
+      if (t.status === 'open' && t.symbol === s.symbol) this.closeTrade(t, price, 'Weekend Close');
+    }
   }
 
   // ── TradingView realtime ingest ─────────────────────────────────────────────
@@ -451,6 +463,7 @@ class MarketEngine {
     if (tf === '1m') {
       const prev = s.liveCandle?.close;
       const last = deduped[deduped.length - 1];
+      s.lastLiveMid = last.close;
       s.dir = prev != null && last.close > prev ? 1 : last.close < prev ? -1 : 0;
       s.mid = last.close;
       // Re-anchor the day range to the real window; the seeded sim anchor
@@ -463,6 +476,7 @@ class MarketEngine {
       this.derive(s);
     }
     s.tv = true;
+    if (tf === '1m') this.closeWeekendPositions(s);
     this.scheduleEmit();
   }
 
@@ -497,6 +511,7 @@ class MarketEngine {
       return;
     }
     s.liveTfs.add('1m');
+    s.lastLiveMid = c.close;
     this.foldLive(s, c.close, c.time, c.high, c.low);
     const prev = s.liveCandle?.close;
     s.dir = prev != null && c.close > prev ? 1 : c.close < prev ? -1 : 0;
@@ -507,6 +522,7 @@ class MarketEngine {
     if (s.spark.length > 90) s.spark.shift();
     this.refreshIndicators(s);
     this.derive(s);
+    this.closeWeekendPositions(s);
     if (this.bookOpenFor(s)) {
       this.checkTradeExits(s);
       this.maybeAutoTrade(s);
@@ -520,6 +536,7 @@ class MarketEngine {
     const prev = s.mid;
     s.dir = tick.price > prev ? 1 : tick.price < prev ? -1 : 0;
     s.mid = tick.price;
+    s.lastLiveMid = tick.price;
     s.dayHigh = Math.max(s.dayHigh, tick.price);
     s.dayLow = Math.min(s.dayLow, tick.price);
     s.spark.push(tick.price);
@@ -539,6 +556,7 @@ class MarketEngine {
     if (tick.change != null) s.change = tick.change;
     if (tick.changePct != null) s.changePct = tick.changePct;
     s.tv = true;
+    this.closeWeekendPositions(s);
     if (this.bookOpenFor(s)) this.checkTradeExits(s);
     this.scheduleEmit();
   }
@@ -647,8 +665,6 @@ class MarketEngine {
         closedAt: r.status === 'open' ? null : (Number(r.closedAt) || 0),
         maxHoldMs: Number(r.maxHoldMs) > 0 ? Number(r.maxHoldMs) : null,
         exitReason: r.exitReason ?? (r.status === 'open' ? null : 'Closed'),
-        // A restored open trade must get a fresh time-stop window, not be
-        // closed as "Time Stop" on the first tick after hydration.
         openTick: r.status === 'open' ? this.tickCount : 0,
       });
     }
@@ -663,9 +679,13 @@ class MarketEngine {
     return incoming.length;
   }
 
+  hasOpenTrade(symbol) {
+    return this.trades.some((t) => t.status === 'open' && t.symbol === symbol);
+  }
+
   openTrade({ symbol, side, source = 'Manual', strategyId = null, slPips, tpPips, note = null, maxHoldMs = null }) {
     const s = this.states.get(symbol);
-    if (!s) return null;
+    if (!s || this.hasOpenTrade(symbol) || symbolMarketClosed(symbol).closed || isTradingPaused()) return null;
     // Without the bridge the engine is a random walk, and those fills would sit
     // in the archived book forever and drag the balance with them.
     if (!s.tv) return null;
@@ -781,6 +801,15 @@ class MarketEngine {
     t.exitReason = reason;
   }
 
+  closeTradeManually(t) {
+    if (!t || t.status !== 'open') return null;
+    const price = this.lastLivePrice(this.states.get(t.symbol));
+    if (price == null) return null;
+    this.closeTrade(t, price, 'Manual Close');
+    this.emit();
+    return t;
+  }
+
   bookSignalOutcome(outcome) {
     if (!outcome?.id || this.trades.some((t) => t.id === outcome.id)) return null;
     const pips = Number(outcome.pips) || 0;
@@ -800,7 +829,12 @@ class MarketEngine {
       exit: Number(outcome.exitPrice) || 0,
       pips,
       pnl,
-      exitReason: outcome.status === 'tp' ? 'TP Hit' : outcome.status === 'sl' ? 'SL Hit' : 'Expired',
+      exitReason: outcome.status === 'tp'
+        ? 'TP Hit'
+        : outcome.status === 'sl'
+          ? 'SL Hit'
+          : outcome.status === 'weekend' ? 'Weekend Close'
+            : outcome.status === 'manual' ? 'Manual Close' : 'Expired',
       note: outcome.summary || null,
       openedAt: Number(outcome.createdAt) || Date.now(),
       closedAt: Number(outcome.closedAt) || Date.now(),
@@ -813,30 +847,15 @@ class MarketEngine {
     return trade;
   }
 
-  checkTradeExits(s) {
+  checkTradeExits(s, price = s.mid) {
     for (const t of this.trades) {
       if (t.status !== 'open' || t.symbol !== s.symbol) continue;
       const dir = t.side === 'BUY' ? 1 : -1;
-      if (dir > 0 && s.mid >= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
-      else if (dir > 0 && s.mid <= t.sl) this.closeTrade(t, t.sl, 'SL Hit');
-      else if (dir < 0 && s.mid <= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
-      else if (dir < 0 && s.mid >= t.sl) this.closeTrade(t, t.sl, 'SL Hit');
-      else if (Date.now() - (Number(t.openedAt) || Date.now()) > this.holdFor(t)) this.closeTrade(t, s.mid, 'Time Stop');
+      if (dir > 0 && price >= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
+      else if (dir > 0 && price <= t.sl) this.closeTrade(t, t.sl, 'SL Hit');
+      else if (dir < 0 && price <= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
+      else if (dir < 0 && price >= t.sl) this.closeTrade(t, t.sl, 'SL Hit');
     }
-  }
-
-  // The trade's own hold time (stored with it, archive included), else its
-  // strategy's, else the default. A restored trade keeps its real opening time,
-  // so one that overstayed while the app was closed is time-stopped at the
-  // first live price.
-  holdFor(t) {
-    if (Number(t.maxHoldMs) > 0) return Number(t.maxHoldMs);
-    if (t.strategyId) {
-      const st = this.strategies.find((x) => x.id === t.strategyId);
-      const ms = st ? strategyMaxHoldMs(st) : null;
-      if (ms) return ms;
-    }
-    return HOLD_MS.default;
   }
 
   maybeAutoTrade(s) {

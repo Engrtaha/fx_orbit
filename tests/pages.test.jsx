@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { seedStorage } from './setup.js';
@@ -31,7 +31,7 @@ localStorage.setItem('fxorbit-signals', JSON.stringify({
     slPips: 100, tpPips: 450, rr: 4.5, confidence: 70, summary: '', mode: 'my', decimals: 2,
     strategyRules: { name: book.title, rules: '', rr: 4.5, holdHours: 6, setup: 'reversal' },
     reversal: { side: 'SHORT', kind: 'sweep', label: 'Bearish liquidity-sweep reversal' },
-    createdAt: Date.now(), expiresAt: Date.now() + 6 * 3600e3,
+    createdAt: Date.now(),
   }],
   closed: [],
 }));
@@ -40,10 +40,18 @@ const { engine } = await import('../src/data/marketEngine.js');
 engine.start();
 clearInterval(engine.timer);
 engine.timer = null;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-10-12T16:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 engine.loadTrades([
   // Booked before the account started: the old flat-0.1-lot loss stays in History only.
   { id: 'T-916', symbol: 'US100', side: 'BUY', status: 'closed', lots: 0.1, entry: 24000, sl: 23762, tp: 24595, exit: 23762, pips: -237.5, pnl: -237.5, exitReason: 'SL Hit', openedAt: ACCOUNT_START - 7200e3, closedAt: ACCOUNT_START - 3600e3 },
   { id: 'T-1100', symbol: 'XAU/USD', side: 'SELL', status: 'closed', lots: 0.0025, entry: 2400, sl: 2410, tp: 2355, exit: 2355, pips: 450, pnl: 11.25, exitReason: 'TP Hit', openedAt: ACCOUNT_START + 60e3, closedAt: ACCOUNT_START + 600e3 },
+  { id: 'T-OPEN-1', symbol: 'US100', side: 'BUY', status: 'open', lots: 0.1, entry: 24000, sl: 23762, tp: 24595, source: 'AI Signal', openedAt: ACCOUNT_START + 120e3 },
+  { id: 'T-OPEN-2', symbol: 'XAU/USD', side: 'SELL', status: 'open', lots: 0.0025, entry: 2400, sl: 2410, tp: 2355, source: 'Strategy', openedAt: ACCOUNT_START + 180e3 },
 ]);
 
 const render = async (path, file) => {
@@ -63,7 +71,9 @@ describe('pages render against seeded state', () => {
   });
 
   it('Dashboard shows the same balance as Portfolio', async () => {
-    expect(text(await render('/', 'DashboardPage'))).toContain('$137.25');
+    const t = text(await render('/', 'DashboardPage'));
+    expect(t).toContain('$137.25');
+    expect(t).toContain('Open Trades 2');
   });
 
   it('History still lists every archived trade', async () => {
@@ -72,12 +82,59 @@ describe('pages render against seeded state', () => {
     expect(t).toContain('T-1100');
   });
 
-  it('Signals shows the book R:R, the reversal badge and the expiry', async () => {
+  it('Signals shows the book R:R and reversal while holding the pair until TP, SL, manual or weekend close', async () => {
     const t = text(await render('/signals', 'SignalsPage'));
     expect(t).toContain('risk:reward of 1:4.5');
     expect(t).toContain('R:R 1:4.5');
     expect(t).toContain('Reversal');
-    expect(t).toMatch(/expires in (5h|6h)/);
+    expect(t).toContain('TP, SL, manual or weekend close');
+    expect(t).toContain('One open trade per pair');
+    expect(t).toContain('Waiting for TP, SL, manual or weekend close — XAU/USD');
+    expect(t).not.toContain('expires in');
+  });
+
+  it('Signals lists every open trade counted by Dashboard', async () => {
+    const t = text(await render('/signals', 'SignalsPage'));
+    expect(t).toContain('Open trades 2 live');
+    expect(t).toContain('T-OPEN-1');
+    expect(t).toContain('T-OPEN-2');
+    expect(t).toContain('AI Signal');
+    expect(t).toContain('Strategy');
+  });
+
+  it('Signals offers manual close, strategy switching and a stop-for-today control', async () => {
+    const t = text(await render('/signals', 'SignalsPage'));
+    expect(t).toContain('Stop trading for today');
+    expect(t).toContain('Close trade');
+    expect(t).toContain('Close signal');
+    expect(t).toContain('Switch strategy');
+    expect(t).toContain('New entries enabled');
+  });
+
+  it('Signals shows the persisted pause state and keeps manual close available', async () => {
+    const { saveSettings } = await import('../src/data/settings.js');
+    saveSettings({ tradingPausedUntil: Date.parse('2026-10-13T00:00:00Z') });
+    try {
+      const t = text(await render('/signals', 'SignalsPage'));
+      expect(t).toContain('Trading paused for today');
+      expect(t).toContain('Resume trading');
+      expect(t).toContain('Trading paused — resume to generate signals');
+      expect(t).toContain('Close trade');
+      expect(t).toContain('Close signal');
+    } finally {
+      saveSettings({ tradingPausedUntil: 0 });
+    }
+  });
+
+  it('Signals removes trades once their weekend close is booked', async () => {
+    for (const trade of engine.getTrades().filter((t) => t.status === 'open')) {
+      engine.closeTrade(trade, trade.entry, 'Weekend Close');
+    }
+    const t = text(await render('/signals', 'SignalsPage'));
+    expect(t).toContain('Open trades 0 live');
+    expect(t).toContain('No open trades right now.');
+    expect(t).not.toContain('T-OPEN-1');
+    expect(t).not.toContain('T-OPEN-2');
   });
 
   it('Strategies shows the explicit trade fields', async () => {
@@ -92,8 +149,18 @@ describe('pages render against seeded state', () => {
     expect(t).toContain('Notify me when a new signal appears on Trade Signals');
     expect(t).toContain('FxOrbit signal — XAU/USD SHORT'); // seeded live signal, not the sample
     expect(t).toContain('R:R 1:4.5');
+    expect(t).toContain('FX/index weekend close');
     expect(t).toContain('Send test message');
     expect(t).toContain('Alerts stay off'); // nothing saved yet
+  });
+
+  it('Charts shows the US100 spread with two decimals', async () => {
+    const { default: PriceChart } = await import('../src/components/PriceChart.jsx');
+    const pair = engine.getState('US100');
+    const html = renderToString(
+      <PriceChart pair={pair} symbol="US100" tf="15m" onTfChange={() => {}} signal={null} />,
+    );
+    expect(text(html)).toContain('Spread 0.68 pips');
   });
 
   it('Charts, News, Sessions and Settings draw without throwing', async () => {

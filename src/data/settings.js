@@ -43,7 +43,7 @@ export const UNIVERSE = [
   { symbol: 'XAU/USD', base: 'XAU', quote: 'USD', price: 2384.55, decimals: 2, vol: 0.0008, spread: 2.4, pip: 0.1,    group: 'Metal', contract: 100 },
   { symbol: 'XAG/USD', base: 'XAG', quote: 'USD', price: 28.423,  decimals: 3, vol: 0.001,  spread: 2.8, pip: 0.01,   group: 'Metal', contract: 5000 },
   // Indices
-  { symbol: 'US100',   base: 'NQ',  quote: 'USD', price: 19847.5, decimals: 1, vol: 0.0011, spread: 2.5, pip: 1, group: 'Index' },
+  { symbol: 'US100',   base: 'NQ',  quote: 'USD', price: 19847.5, decimals: 1, vol: 0.0011, spread: 0.68, pip: 1, group: 'Index' },
   { symbol: 'US500',   base: 'ES',  quote: 'USD', price: 5943.2,  decimals: 1, vol: 0.0008, spread: 1.8, pip: 1, group: 'Index' },
   { symbol: 'US30',    base: 'YM',  quote: 'USD', price: 44820.0, decimals: 1, vol: 0.0007, spread: 3.0, pip: 1, group: 'Index' },
   { symbol: 'GER40',   base: 'FDX', quote: 'EUR', price: 19784.5, decimals: 1, vol: 0.001,  spread: 2.5, pip: 1, group: 'Index' },
@@ -118,6 +118,7 @@ const defaults = {
   telegramNotifySignals: true,
   pairs: [...DEFAULT_ENABLED],
   autoTrade: [],
+  tradingPausedUntil: 0,
 };
 
 // localStorage is an outside input, not our own object: a corrupted, hand-edited
@@ -203,6 +204,21 @@ export function saveSettings(patch) {
   return next;
 }
 
+export function isTradingPaused(at = Date.now()) {
+  return at < (loadSettings().tradingPausedUntil || 0);
+}
+
+export function stopTradingForToday() {
+  const now = new Date();
+  const until = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  saveSettings({ tradingPausedUntil: until });
+  return until;
+}
+
+export function resumeTrading() {
+  return saveSettings({ tradingPausedUntil: 0 }).tradingPausedUntil;
+}
+
 export function resetSettings() {
   localStorage.removeItem(SETTINGS_KEY);
   emitSettings();
@@ -238,11 +254,6 @@ export const AI_PROVIDERS = {
     base: 'http://localhost:11434/v1',
     // The light text model stays the default because it loads in seconds on an
     // 8 GB machine; the two vision presets sit beside it in `models` below.
-    // Qwen3-VL is ChartVerse-2B's own base architecture — ChartVerse ships
-    // safetensors only and Ollama refuses it as "not GGUF". The `-instruct` tag
-    // is deliberate: the plain `qwen3-vl:2b` is a thinking model that spends the
-    // whole 4096-token window on reasoning and returns an empty `content`, and
-    // neither `thinking:false` nor `/nothink` stops it (verified on this box).
     model: 'llama3.2:latest',
     keyRequired: false,
     // The provider is text-first; only models carrying a projector take images.
@@ -251,7 +262,7 @@ export const AI_PROVIDERS = {
     models: [
       { model: 'llama3.2:latest', label: 'Llama 3.2 · 3B', note: 'Fast, text only', vision: false },
       { model: 'moondream:latest', label: 'Moondream · 1.8B', note: 'Reads chart screenshots', vision: true },
-      { model: 'qwen3-vl:2b-instruct', label: 'Qwen3-VL · 2B', note: 'Chart reasoning, reads screenshots', vision: true },
+      { model: 'qwen3-vl:8b', label: 'Qwen3-VL · 8B', note: 'Chart reasoning, reads screenshots', vision: true },
     ],
   },
 };

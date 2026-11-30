@@ -6,7 +6,7 @@ const mod = await import('../src/data/telegram.js');
 
 const sig = {
   id: 'SIG-T1', symbol: 'XAU/USD', side: 'SHORT', tf: '15m', entry: 2400, sl: 2410, tp: 2355,
-  decimals: 2, rr: 4.5, confidence: 70, expiresAt: Date.now() + 6 * 3600e3,
+  decimals: 2, rr: 4.5, confidence: 70,
   strategyRules: { name: 'Liquidity Sweep Reversal' },
 };
 
@@ -21,7 +21,7 @@ describe('alertText', () => {
     expect(t).toContain('SL 2,410.00 · TP 2,355.00');
     expect(t).toContain('R:R 1:4.5');
     expect(t).toContain('Strategy: Liquidity Sweep Reversal');
-    expect(t).toContain('Expires in 6h');
+    expect(t).not.toContain('Expires in');
   });
 });
 

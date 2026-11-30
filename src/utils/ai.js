@@ -48,8 +48,36 @@ export function aiErrorText(settings, err) {
 
 export const aiJsonMode = (s) => (aiProviderOf(s) === 'ollama' ? { response_format: { type: 'json_object' } } : {});
 
+// The 8B vision model can take over five minutes to cold-load on this 8 GB machine.
+export const aiTimeoutMs = (s) =>
+  aiProviderOf(s) === 'ollama' && aiModelOf(s) === 'qwen3-vl:8b' ? 900_000 : AI_TIMEOUT_MS;
+
 export const chatEndpoint = (settings) => aiEndpoint(settings, '/chat/completions');
 export const modelsEndpoint = (settings) => aiEndpoint(settings, '/models');
+
+const isQwen3Vl8b = (settings) => aiProviderOf(settings) === 'ollama' && aiModelOf(settings) === 'qwen3-vl:8b';
+const nativeChatEndpoint = (settings) => `${aiEndpoint(settings, '').replace(/\/v1$/, '')}/api/chat`;
+
+function nativeMessages(messages) {
+  const converted = messages.map((message) => {
+    if (typeof message.content === 'string') return { role: message.role, content: message.content };
+    const text = [];
+    const images = [];
+    for (const part of message.content ?? []) {
+      if (part.type === 'text') text.push(part.text);
+      if (part.type === 'image_url' && String(part.image_url?.url ?? '').startsWith('data:')) {
+        images.push(String(part.image_url.url).split(',')[1]);
+      }
+    }
+    return { role: message.role, content: text.join('\n'), ...(images.length ? { images } : {}) };
+  });
+  // This tag's bare template ignores think:false, so raw ChatML must force a
+  // non-thinking answer before the app parses JSON or shows the reply.
+  const lastUser = converted.findLastIndex((message) => message.role === 'user');
+  if (lastUser >= 0) converted[lastUser].content += '\n\n/no_think';
+  converted.push({ role: 'assistant', content: '<think>\n\n</think>\n\n' });
+  return converted;
+}
 
 export function aiReady(s = {}) {
   return AI_PROVIDERS[aiProviderOf(s)].keyRequired ? !!s.aiApiKey : true;
@@ -221,18 +249,29 @@ export function attachmentContent(prompt, files, { vision = true } = {}) {
   ];
 }
 
-// One OpenAI-compatible chat call for every flow in the app. Content parts may
-// be a string or the multimodal array built by attachmentContent().
-export async function aiChat(settings, messages, { temperature = 0.2, json = false } = {}) {
-  const body = await fetchJson(chatEndpoint(settings), {
+// The native route controls runner memory; mmap keeps CPU-only weights file-backed instead of anonymous.
+export async function aiChat(settings, messages, { temperature = 0.2, json = false, maxTokens, timeoutMs } = {}) {
+  const qwen = isQwen3Vl8b(settings);
+  const payload = qwen
+    ? {
+        model: aiModelOf(settings), temperature, messages: nativeMessages(messages),
+        stream: false, raw: true, think: false, ...(json ? { format: 'json' } : {}), keep_alive: '10m',
+        options: {
+          num_ctx: 4096, num_gpu: 0, num_thread: 8, use_mmap: true, temperature,
+          ...(maxTokens ? { num_predict: maxTokens } : {}),
+        },
+      }
+    : {
+        model: aiModelOf(settings), temperature, messages,
+        ...(maxTokens ? { max_tokens: maxTokens } : {}), ...(json ? aiJsonMode(settings) : {}),
+      };
+  const body = await fetchJson(qwen ? nativeChatEndpoint(settings) : chatEndpoint(settings), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...aiAuthHeaders(settings) },
-    body: JSON.stringify({
-      model: aiModelOf(settings), temperature, messages, ...(json ? aiJsonMode(settings) : {}),
-    }),
-    timeoutMs: AI_TIMEOUT_MS,
+    body: JSON.stringify(payload),
+    timeoutMs: timeoutMs ?? aiTimeoutMs(settings),
   });
-  return body.choices?.[0]?.message?.content ?? '';
+  return qwen ? body.message?.content ?? '' : body.choices?.[0]?.message?.content ?? '';
 }
 
 // Local models wrap JSON in prose and sometimes emit more than one object, so a

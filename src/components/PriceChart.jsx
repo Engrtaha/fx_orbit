@@ -334,7 +334,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
         </div>
         <div className="stat-tile">
           <div className="k">Spread</div>
-          <div className="v">{fmt(pair.spread, 1)} pips</div>
+          <div className="v">{fmt(pair.spread, 2)} pips</div>
         </div>
         <div className="stat-tile">
           <div className="k">24h High</div>

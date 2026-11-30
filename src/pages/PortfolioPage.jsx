@@ -88,9 +88,8 @@ export default function PortfolioPage() {
 
   const baseInitial = +settings.initialBalance;
   const previewInitial = editing ? Math.max(0, +draft.initialBalance || 0) : baseInitial;
-  // Balance is never typed in: it is the user's anchor plus realized P&L, so it
-  // only moves when a trade hits TP or SL. While editing it previews the anchor
-  // being typed so the effect is visible before saving.
+  // Balance is the user's anchor plus realized P&L, which changes when a trade
+  // hits TP/SL, closes manually or closes for the weekend. Editing previews the anchor only.
   const balance = accountBalance({ initialBalance: previewInitial }, stats.netPnl);
   const totalPnl = stats.netPnl;
   const enabled = engine.getSnapshot();
@@ -181,7 +180,7 @@ export default function PortfolioPage() {
           <p className="field-hint">
             Balance is not editable — it is your initial balance plus realized trade P&amp;L:
             {' '}{money(previewInitial)} + {signed(stats.netPnl)} = <b>{money(balance)}</b>.
-            After saving it moves only as trades hit TP or SL.
+            After saving it moves only as trades hit TP/SL, close manually or close for the weekend.
           </p>
           <p className="field-hint">
             {+settings.accountSince

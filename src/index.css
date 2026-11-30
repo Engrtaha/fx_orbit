@@ -1499,6 +1499,15 @@ select.inp { appearance: none; cursor: pointer; }
 .nd-key-sm { flex: 0 0 160px; }
 
 /* ── Active signal book (signals page) ─────────────────────────────────────── */
+.sig-controls {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px;
+  padding: 15px 18px; margin-bottom: 14px;
+}
+.sig-controls-copy { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.sig-controls-copy > span:last-child { color: var(--muted); font-size: 11.5px; line-height: 1.55; }
+.sig-controls-status { display: inline-flex; align-items: center; gap: 7px; color: var(--green); font-size: 12.5px; font-weight: 700; }
+.sig-controls-status.paused { color: var(--amber); }
+.sig-controls > .btn { flex-shrink: 0; }
 .sig-active { margin-top: 14px; }
 .sig-row { padding: 13px 0 11px; border-top: 1px solid rgba(148, 163, 184, 0.08); }
 .sig-row:first-of-type { border-top: 0; padding-top: 4px; }
@@ -1510,11 +1519,20 @@ select.inp { appearance: none; cursor: pointer; }
 .sig-prog { height: 6px; margin-top: 11px; border-radius: 99px; background: rgba(148, 163, 184, 0.1); overflow: hidden; }
 .sig-prog i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--cyan), var(--green)); transition: width 0.35s ease; }
 .sig-row-foot { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px; font-size: 11px; color: var(--faint); font-family: var(--mono); }
+.sig-row-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 11px; }
+.sig-switch {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  margin-top: 10px; padding: 11px 12px; border-radius: 10px;
+  background: rgba(34, 211, 238, 0.045); border: 1px solid rgba(34, 211, 238, 0.18);
+}
+.sig-switch label { color: var(--muted); font-size: 11px; font-weight: 700; }
+.sig-switch .inp { width: min(260px, 100%); padding: 7px 10px; }
+.sig-switch > span { flex-basis: 100%; color: var(--faint); font-size: 10.5px; }
 .sig-outcomes { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px dashed rgba(148, 163, 184, 0.14); }
 .sig-outcomes-k { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); margin-right: 2px; }
 .sig-outcome { font-size: 11px; font-family: var(--mono); padding: 3px 10px; border-radius: 99px; }
 .sig-outcome.tp { color: var(--green); background: rgba(45, 212, 167, 0.1); border: 1px solid rgba(45, 212, 167, 0.28); }
-.sig-outcome.expired { color: #94a3b8; background: rgba(148, 163, 184, 0.1); border: 1px solid rgba(148, 163, 184, 0.28); }
+.sig-outcome.expired, .sig-outcome.weekend, .sig-outcome.manual { color: #94a3b8; background: rgba(148, 163, 184, 0.1); border: 1px solid rgba(148, 163, 184, 0.28); }
 .sig-outcome.sl { color: var(--red); background: rgba(251, 75, 106, 0.1); border: 1px solid rgba(251, 75, 106, 0.28); }
 
 /* ── Active signal overlay (charts page) ───────────────────────────────────── */

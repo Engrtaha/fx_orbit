@@ -5,10 +5,8 @@
 
 import { engine, volatilityPips } from './marketEngine';
 import { UNIVERSE, loadSettings } from './settings';
-import {
-  parseJsonLoose, aiReady, aiAuthHeaders, aiErrorText, aiJsonMode, aiModelOf, chatEndpoint,
-} from '../utils/ai';
-import { fetchJson, BRIDGE_TIMEOUT_MS, AI_TIMEOUT_MS } from '../utils/http';
+import { parseJsonLoose, aiReady, aiErrorText, aiChat } from '../utils/ai';
+import { fetchJson, BRIDGE_TIMEOUT_MS } from '../utils/http';
 
 export const NEWS_PROVIDERS = [
   { id: 'rss', label: 'RSS — FXStreet / ForexLive / Investing.com', hint: 'no key needed · headlines land within minutes' },
@@ -387,21 +385,11 @@ const ANALYST_SYSTEM = [
 
 async function callAnalyst(settings, item, context) {
   const allowed = context.map((c) => c.symbol).join(', ');
-  const body = await fetchJson(chatEndpoint(settings), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...aiAuthHeaders(settings) },
-    body: JSON.stringify({
-      model: aiModelOf(settings),
-      temperature: 0.2,
-      ...aiJsonMode(settings),
-      messages: [
-        { role: 'system', content: `${ANALYST_SYSTEM} The only instruments you may use are: ${allowed}.` },
-        { role: 'user', content: JSON.stringify({ item, market: context }) },
-      ],
-    }),
-    timeoutMs: AI_TIMEOUT_MS,
-  });
-  const parsed = parseJsonLoose(body.choices?.[0]?.message?.content ?? '');
+  const content = await aiChat(settings, [
+    { role: 'system', content: `${ANALYST_SYSTEM} The only instruments you may use are: ${allowed}.` },
+    { role: 'user', content: JSON.stringify({ item, market: context }) },
+  ], { json: true });
+  const parsed = parseJsonLoose(content);
   if (!parsed) throw new Error('Could not parse the model response.');
   return parsed;
 }
@@ -519,8 +507,8 @@ export async function analyzeItem(item) {
 }
 
 // ── Trade placement + management ─────────────────────────────────────────────
-// A news trade is held for the horizon the desk planned it on, not the engine's
-// 4-hour default: a "1-3 days" read time-stopped after hours never played out.
+// Keep the planned horizon on the archived trade for context. Live positions
+// remain open until TP/SL, except FX/index positions close for the weekend.
 const HORIZON_HOLD_MS = { minutes: 3600e3, hours: 8 * 3600e3, '1-3 days': 72 * 3600e3 };
 export const newsHoldMs = (horizon) => {
   const h = String(horizon ?? '').toLowerCase();

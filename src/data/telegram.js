@@ -55,13 +55,6 @@ export const looksLikeBotToken = (token) => /^\d+:[\w-]{20,}$/.test(String(token
 
 const price = (v, d) => (Number.isFinite(Number(v)) ? fmt(Number(v), Number(d) || 0) : '—');
 
-function expiryLabel(sig) {
-  const ms = Number(sig?.expiresAt) - Date.now();
-  if (!Number.isFinite(ms) || ms <= 0) return null;
-  const hours = ms / 3600e3;
-  return hours >= 1 ? `${+hours.toFixed(1)}h` : `${Math.max(1, Math.round(ms / 60e3))}m`;
-}
-
 export function alertText(sig) {
   if (!sig) return '';
   const lines = [
@@ -71,8 +64,6 @@ export function alertText(sig) {
     `${sig.tf} · R:R ${rrLabel(sig.rr)} · confidence ${Math.round(Number(sig.confidence) || 0)}%`,
   ];
   if (sig.strategyRules?.name) lines.push(`Strategy: ${sig.strategyRules.name}`);
-  const expires = expiryLabel(sig);
-  if (expires) lines.push(`Expires in ${expires}`);
   lines.push('Sent by the FxOrbit desk — not financial advice.');
   return lines.join('\n');
 }

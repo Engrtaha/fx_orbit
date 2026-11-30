@@ -5,10 +5,18 @@ import { seedStorage } from './setup.js';
 seedStorage({ pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100' });
 const { engine } = await import('../src/data/marketEngine.js');
 const mod = await import('../src/data/signalEngine.js');
+const { stopTradingForToday, resumeTrading } = await import('../src/data/settings.js');
 
 engine.start();
 clearInterval(engine.timer);
 engine.timer = null; // keep prices frozen so assertions stay deterministic
+engine.markAllTv(true); // signal outcomes require a live mark, never the random walk
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-10-12T16:00:00Z')); // Monday, FX open
+});
+afterEach(() => vi.useRealTimers());
 
 const pip = 0.0001;
 const makeState = (over = {}) => ({
@@ -93,36 +101,157 @@ describe('normalizeSignal', () => {
   });
 });
 
-describe('active signal lifecycle', () => {
-  // The monitor does nothing while the tape is shut, so pin the clock to an
-  // open window (Monday 16:00 UTC). Only Date is faked — timers stay real.
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-10-12T16:00:00Z'));
+describe('Qwen signal adapter', () => {
+  it('returns the engine signal quickly when the model is slow', async () => {
+    seedStorage({
+      pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100',
+      aiProvider: 'ollama', aiModel: 'qwen3-vl:8b', aiBaseUrl: 'http://localhost:11434/v1',
+    });
+    vi.stubGlobal('fetch', vi.fn((_url, init = {}) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('Timed out', 'AbortError')));
+    })));
+    try {
+      const out = await mod.generateAiSignal('EUR/USD', '15m', null, { fast: true });
+      expect(out.simulated).toBe(true);
+      expect(out.fastFallback).toBe(true);
+      expect(out.aiError).toContain('Fast mode');
+    } finally {
+      vi.unstubAllGlobals();
+      const state = engine.getState('EUR/USD');
+      state.detail = null;
+      state.detailTick = -1;
+      seedStorage({ pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100' });
+    }
   });
-  afterEach(() => vi.useRealTimers());
 
-  it('stores tradable signals, one per symbol, and skips WAIT', () => {
+  it('routes Qwen3-VL 8B through native CPU-only ChatML', async () => {
+    seedStorage({
+      pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100',
+      aiProvider: 'ollama', aiModel: 'qwen3-vl:8b', aiBaseUrl: 'http://localhost:11434/v1',
+    });
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
+      calls.push({ url: String(url), body: JSON.parse(init.body) });
+      return {
+        ok: true,
+        json: async () => ({
+          message: {
+            content: JSON.stringify({
+              side: 'LONG', confidence: 70, slPips: 20, tpPips: 50,
+              reasons: ['RSI 58 bullish', 'momentum rising'], summary: 'Momentum supports longs.',
+            }),
+          },
+        }),
+      };
+    }));
+    try {
+      const out = await mod.generateAiSignal('EUR/USD', '15m');
+      expect(out.simulated).toBe(false);
+      expect(calls[0].url).toBe('http://localhost:11434/api/chat');
+      expect(calls[0].body).toMatchObject({
+        model: 'qwen3-vl:8b', raw: true, think: false, format: 'json',
+        options: { num_gpu: 0, use_mmap: true, temperature: 0.2 },
+      });
+      expect(calls[0].body.messages.at(-1)).toEqual({
+        role: 'assistant', content: '<think>\n\n</think>\n\n',
+      });
+      expect(calls[0].body.messages[1].content).toContain('\n\n/no_think');
+    } finally {
+      vi.unstubAllGlobals();
+      const state = engine.getState('EUR/USD');
+      state.detail = null;
+      state.detailTick = -1;
+      seedStorage({ pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100' });
+    }
+  });
+});
+
+describe('active signal lifecycle', () => {
+  beforeEach(() => {
+    for (const sig of [...mod.activeSignals()]) mod.discardSignal(sig.id);
+  });
+
+  it('stores one tradable signal per symbol, skips WAIT and blocks replacement', async () => {
     expect(mod.saveSignal({ side: 'WAIT', sl: null, tp: null, symbol: 'US100' }, 'ai')).toBeNull();
 
     const s = engine.getState('US100');
     const first = mod.saveSignal(sigResult('US100', 'LONG', s.mid, 1000, 1000), 'ai');
-    const again = mod.saveSignal(sigResult('US100', 'SHORT', s.mid, 1000, 1000), 'my');
+    const blocked = mod.saveSignal(sigResult('US100', 'SHORT', s.mid, 1000, 1000), 'my');
     mod.saveSignal(sigResult('XAU/USD', 'LONG', engine.getState('XAU/USD').mid, 1000, 1000), 'ai');
 
+    expect(blocked).toBeNull();
     expect(mod.activeSignals()).toHaveLength(2);
-    expect(mod.activeSignalFor('US100').id).toBe(again.id);
-    expect(mod.activeSignalFor('US100').id).not.toBe(first.id);
-    expect(mod.activeSignalFor('US100').side).toBe('SHORT');
-    expect(mod.activeSignalFor('US100').mode).toBe('my');
+    expect(mod.activeSignalFor('US100').id).toBe(first.id);
+    expect(mod.activeSignalFor('US100').side).toBe('LONG');
+    expect(mod.activeSignalFor('US100').mode).toBe('ai');
+    expect(first.lastPrice).toBeCloseTo(s.mid, 8);
+    expect(await mod.generateAiSignal('US100', '15m', null, { fast: true })).toBeNull();
     expect(JSON.parse(localStorage.getItem('fxorbit-signals')).active).toHaveLength(2);
+  });
+
+  it('blocks signal generation and storage while a real trade is open', async () => {
+    engine.setTvLive('EUR/USD', true);
+    const s = engine.getState('EUR/USD');
+    const trade = engine.openTrade({ symbol: 'EUR/USD', side: 'BUY', slPips: 20, tpPips: 50 });
+    expect(trade).not.toBeNull();
+    expect(await mod.generateAiSignal('EUR/USD', '15m', null, { fast: true })).toBeNull();
+    expect(mod.saveSignal(sigResult('EUR/USD', 'LONG', s.mid, 20, 50), 'ai')).toBeNull();
+    expect(mod.activeSignalFor('EUR/USD')).toBeNull();
+    engine.closeTrade(trade, trade.entry, 'cleanup');
+  });
+
+  it('pauses new signals and regeneration but still closes an active signal at TP', async () => {
+    const st = engine.getState('US100');
+    st.score = 2;
+    const plan = mod.saveSignal(sigResult('US100', 'LONG', st.mid, 50, 80), 'ai');
+    stopTradingForToday();
+    try {
+      expect(mod.saveSignal(sigResult('EUR/USD', 'LONG', engine.getState('EUR/USD').mid, 20, 50), 'ai')).toBeNull();
+      expect(await mod.generateAiSignal('EUR/USD', '15m', null, { fast: true })).toBeNull();
+
+      st.mid = plan.tp;
+      await mod.tickSignals();
+      expect(mod.recentOutcomes(10).find((o) => o.id === plan.id)).toMatchObject({ status: 'tp', pips: 80 });
+      expect(mod.activeSignalFor('US100')).toBeNull();
+    } finally {
+      resumeTrading();
+    }
+  });
+
+  it('closes a signal manually at the live mark and books the realized P&L without regenerating', async () => {
+    const st = engine.getState('US100');
+    const plan = mod.saveSignal(sigResult('US100', 'LONG', st.mid, 50, 80), 'ai');
+    const exit = plan.entry + 5 * st.pip;
+    engine.applyTvTick('US100', { price: exit });
+
+    const closed = await mod.closeSignalManually(plan.id);
+    expect(closed).toMatchObject({ id: plan.id, status: 'manual', exitPrice: exit, pips: 5 });
+    expect(mod.activeSignalFor('US100')).toBeNull();
+    expect(engine.getTrades().find((t) => t.id === plan.id)).toMatchObject({ status: 'closed', exitReason: 'Manual Close', pips: 5 });
+  });
+
+  it('refuses to manually close a signal without a live or retained mark', async () => {
+    const st = engine.getState('US100');
+    const plan = mod.saveSignal(sigResult('US100', 'LONG', st.mid, 50, 80), 'ai');
+    delete plan.lastPrice;
+    engine.setTvLive('US100', false);
+    st.lastLiveMid = null;
+    try {
+      expect(await mod.closeSignalManually(plan.id)).toBeNull();
+      expect(mod.activeSignalFor('US100')?.id).toBe(plan.id);
+      expect(mod.recentOutcomes(10).find((o) => o.id === plan.id)).toBeUndefined();
+    } finally {
+      engine.setTvLive('US100', true);
+      mod.discardSignal(plan.id);
+    }
   });
 
   it('keeps a signal open while price stays between SL and TP', async () => {
     const before = mod.activeSignals().length;
+    const outcomesBefore = mod.recentOutcomes(50).filter((o) => o.symbol === 'US100').length;
     await mod.tickSignals();
     expect(mod.activeSignals()).toHaveLength(before);
-    expect(mod.recentOutcomes(10).filter((o) => o.symbol === 'US100')).toHaveLength(0);
+    expect(mod.recentOutcomes(50).filter((o) => o.symbol === 'US100')).toHaveLength(outcomesBefore);
   });
 
   it('closes a LONG at TP, records the outcome and regenerates the next signal', async () => {
@@ -169,16 +298,88 @@ describe('active signal lifecycle', () => {
     expect(mod.activeSignalFor('EUR/USD')).not.toBeNull();
   });
 
-  it('holds signals untouched while the market is closed', async () => {
-    vi.setSystemTime(new Date('2026-10-10T16:00:00Z')); // Saturday afternoon
+  it('closes an FX signal at the weekend close, books live P&L and does not regenerate', async () => {
+    vi.setSystemTime(new Date('2026-10-09T21:59:00Z'));
     const st = engine.getState('US100');
     const plan = mod.saveSignal(sigResult('US100', 'LONG', st.mid, 50, 80), 'ai');
-    st.mid = plan.tp + 10 * st.pip; // would have scored a TP hit on a live tape
+    const exit = plan.entry + 12 * st.pip;
+    engine.applyTvTick('US100', { price: exit });
+    const tradesBefore = engine.getTrades().length;
+
+    vi.setSystemTime(new Date('2026-10-10T16:00:00Z'));
+    await mod.tickSignals();
+
+    const hit = mod.recentOutcomes(10).find((o) => o.id === plan.id);
+    expect(hit).toMatchObject({ status: 'weekend', exitPrice: exit, pips: 12 });
+    const booked = engine.getTrades().find((t) => t.id === plan.id);
+    expect(booked).toMatchObject({ status: 'closed', exitReason: 'Weekend Close', pips: 12, source: 'Trade Signal' });
+    expect(booked.pnl).toBeGreaterThan(0);
+    expect(mod.activeSignalFor('US100')).toBeNull();
+    expect(engine.getTrades()).toHaveLength(tradesBefore + 1);
+  });
+
+  it('blocks new FX signals and generation throughout the weekend', async () => {
+    vi.setSystemTime(new Date('2026-10-10T16:00:00Z'));
+    const st = engine.getState('US100');
+    expect(mod.saveSignal(sigResult('US100', 'LONG', st.mid, 50, 80), 'ai')).toBeNull();
+    expect(await mod.generateAiSignal('US100', '15m', null, { fast: true })).toBeNull();
+    expect(mod.activeSignalFor('US100')).toBeNull();
+  });
+
+  it('removes an unscorable legacy FX signal at the weekend without inventing P&L', async () => {
+    vi.setSystemTime(new Date('2026-10-09T21:59:00Z'));
+    const st = engine.getState('US100');
+    const plan = mod.saveSignal(sigResult('US100', 'LONG', st.mid, 50, 80), 'ai');
+    delete plan.lastPrice;
+    engine.setTvLive('US100', false);
+    st.lastLiveMid = null;
+    st.mid = plan.tp + 10 * st.pip;
+    const tradesBefore = engine.getTrades().length;
+
+    vi.setSystemTime(new Date('2026-10-10T16:00:00Z'));
+    await mod.tickSignals();
+
+    expect(mod.activeSignalFor('US100')).toBeNull();
+    expect(mod.recentOutcomes(10).find((o) => o.id === plan.id)).toBeUndefined();
+    expect(engine.getTrades()).toHaveLength(tradesBefore);
+    engine.setTvLive('US100', true);
+  });
+
+  it('closes at the retained live mark when the feed disconnects before the weekend', async () => {
+    vi.setSystemTime(new Date('2026-10-09T21:59:00Z'));
+    const st = engine.getState('XAU/USD');
+    const plan = mod.saveSignal(sigResult('XAU/USD', 'SHORT', st.mid, 50, 80), 'ai');
+    const exit = plan.entry - 12 * st.pip;
+    engine.applyTvTick('XAU/USD', { price: exit });
+    await mod.tickSignals(); // retain Friday's live mark on the signal
+    expect(plan.lastPrice).toBe(exit);
+    engine.setTvLive('XAU/USD', false);
+    st.lastLiveMid = null;
+
+    vi.setSystemTime(new Date('2026-10-10T16:00:00Z'));
+    await mod.tickSignals();
+
+    const hit = mod.recentOutcomes(10).find((o) => o.id === plan.id);
+    expect(hit).toMatchObject({ status: 'weekend', exitPrice: exit, pips: 12 });
+    expect(mod.activeSignalFor('XAU/USD')).toBeNull();
+    engine.setTvLive('XAU/USD', true);
+  });
+
+  it('keeps crypto signals on the normal TP/SL cycle during the weekend', async () => {
+    vi.setSystemTime(new Date('2026-10-10T16:00:00Z'));
+    engine.applyUniverse(['US100', 'XAU/USD', 'EUR/USD', 'BTC/USD']);
+    engine.setTvLive('BTC/USD', true);
+    const st = engine.getState('BTC/USD');
+    const plan = mod.saveSignal(sigResult('BTC/USD', 'LONG', st.mid, 150, 400), 'ai');
+    st.mid = plan.tp + st.pip;
+    st.lastLiveMid = st.mid;
 
     await mod.tickSignals();
 
-    expect(mod.activeSignalFor('US100').id).toBe(plan.id);
-    expect(mod.recentOutcomes(10).find((o) => o.symbol === 'US100')).toBeUndefined();
+    const hit = mod.recentOutcomes(10).find((o) => o.id === plan.id);
+    expect(hit).toMatchObject({ status: 'tp', pips: 400 });
+    expect(engine.getTrades().find((t) => t.id === plan.id)?.exitReason).toBe('TP Hit');
+    engine.applyUniverse(['US100', 'XAU/USD', 'EUR/USD']);
   });
 
   it('reports live pips and the entry-to-target fraction', () => {
@@ -289,34 +490,31 @@ describe('explicit strategy fields on signals', () => {
   });
 });
 
-describe('signal expiry', () => {
+describe('signals stay active until TP or SL', () => {
   beforeEach(() => {
+    for (const sig of [...mod.activeSignals()]) mod.discardSignal(sig.id);
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-12T16:00:00Z')); // Monday, tape open
   });
   afterEach(() => vi.useRealTimers());
 
-  it('lives for the book\'s hold time, else 16 bars of its timeframe', () => {
-    expect(mod.signalLifetimeMs({ tf: '15m' })).toBe(4 * 3600e3);
-    expect(mod.signalLifetimeMs({ tf: '1H' })).toBe(16 * 3600e3);
-    expect(mod.signalLifetimeMs({ tf: '15m', strategyRules: { rules: '', holdHours: 2 } })).toBe(2 * 3600e3);
-    expect(mod.signalLifetimeMs({ tf: '15m', strategyRules: 'Time-stop: exit after 6 hours' })).toBe(6 * 3600e3);
-  });
-
-  it('closes a stale signal as expired at the live price, then regenerates', async () => {
+  it('ignores elapsed time and legacy expiry fields, then regenerates after TP', async () => {
     const s = engine.getState('EUR/USD');
+    s.score = 2;
     const sig = mod.saveSignal(sigResult('EUR/USD', 'LONG', s.mid, 1000, 1000), 'ai');
-    expect(sig.expiresAt).toBe(sig.createdAt + 4 * 3600e3);
-    await mod.tickSignals();
-    expect(mod.activeSignalFor('EUR/USD')?.id).toBe(sig.id); // not yet
+    expect(sig.expiresAt).toBeUndefined();
+    sig.expiresAt = Date.now() - 1000; // legacy records may still carry one
 
-    vi.setSystemTime(new Date(Date.parse('2026-10-12T16:00:00Z') + 4 * 3600e3 + 1000));
-    const pip = engine.pipFor('EUR/USD');
-    s.mid = sig.entry + 7 * pip; // between SL and TP
+    vi.setSystemTime(new Date(Date.parse('2026-10-12T16:00:00Z') + 30 * 24 * 3600e3));
+    s.mid = sig.entry + 7 * engine.pipFor('EUR/USD');
+    await mod.tickSignals();
+    expect(mod.activeSignalFor('EUR/USD')?.id).toBe(sig.id);
+    expect(mod.recentOutcomes(20).find((o) => o.id === sig.id)).toBeUndefined();
+
+    s.mid = sig.tp;
     await mod.tickSignals();
     const out = mod.recentOutcomes(20).find((o) => o.id === sig.id);
-    expect(out.status).toBe('expired');
-    expect(out.pips).toBeCloseTo(7, 1); // booked at the live price, not at a level
+    expect(out.status).toBe('tp');
     expect(mod.activeSignalFor('EUR/USD')?.id).not.toBe(sig.id);
   });
 });

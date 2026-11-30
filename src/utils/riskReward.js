@@ -1,10 +1,8 @@
 // ── Strategy rule readers ────────────────────────────────────────────────────
 // A strategy's numbers live in its own rule text: its target R:R ("TP at 1:4.5
-// risk to reward", "target 4.5R"), how long a trade may sit ("time-stop after 4
-// hours"), and whether it trades reversals. Every place that sizes a
-// take-profit, a time stop or picks a setup — the signal desk, its engine
-// fallback and armed strategies — reads them from here, so a book that says
-// 1:4.5 is never traded at the engine's default 2.5.
+// risk to reward", "target 4.5R"), its planned hold horizon, and whether it
+// trades reversals. Signal sizing and setup selection read these from here, so
+// a book that says 1:4.5 is never traded at the engine's default 2.5.
 
 // A line only counts when it talks about risk/reward or the target: "1:1"
 // in "move the stop to break-even at 1:1" is not the book's target.

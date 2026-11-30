@@ -547,7 +547,7 @@ export default function NewsPage() {
                       <button className="btn primary" disabled={!!placed[selected.id]} onClick={() => place(selected)}>
                         <Check size={14} /> {placed[selected.id] ? `Placed as ${placed[selected.id]}` : 'Place trade'}
                       </button>
-                      <span className="field-hint">The terminal manages stop, target and time-stop from here; watch it in the desk book below.</span>
+                      <span className="field-hint">The terminal manages stop, target, manual close and the FX/index weekend close; watch it in the desk book below.</span>
                     </div>
                   ) : (
                     <div className="news-plan wait">
