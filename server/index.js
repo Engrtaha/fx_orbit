@@ -12,14 +12,14 @@ import {
   watchQuotes,
 } from './vendor/Tradingview-API/dist/data/index.js';
 import {
-  isLoopback, hostAllowed, allowedOrigin, foreignOrigin, requestUrl, sanitizeSubscribe, hasOwn,
+  isLoopback, hostAllowed, allowedOrigin, foreignRequest, brokerRefusal, requestUrl, sanitizeSubscribe, hasOwn,
 } from './security.js';
 import {
   TF_TO_TV, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES, BACKTEST_MAX_CANDLES, createResubscriber,
 } from './feed.js';
 import { deepCandles, deepInstrument } from './history.js';
 import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
-import { brokerStatus, closeTrade as closeBrokerTrade, openTrades as brokerTrades, placeOrder } from './broker.js';
+import { brokerStatus, placeOrder } from './broker.js';
 import {
   backend, initDb, closeDb, dbStatus,
   saveNewsItems, recentNews, newsCount, saveTrades, loadTrades, tradeCount,
@@ -536,7 +536,7 @@ async function handle(req, res) {
   if (!hostAllowed(req.headers.host, ALLOW_LAN)) {
     return REFUSED(res, 'Host header must be a loopback name');
   }
-  if (foreignOrigin(req.headers.origin, ALLOW_LAN)) {
+  if (foreignRequest(req.headers)) {
     return REFUSED(res, 'requests from other sites are refused');
   }
   applyCors(req, res);
@@ -671,18 +671,16 @@ async function handle(req, res) {
   // OANDA practice account (server/broker.js): off unless configured; every
   // order comes from a click in the trade view. Errors come back as 502.
   if (url.pathname.startsWith('/api/broker/')) {
-    // Orders reach a brokerage account: this machine only, even with TV_ALLOW_LAN.
-    if (!isLoopback(req.socket.remoteAddress)) return json(res, 403, { ok: false, error: 'broker routes are local-only' });
+    // Orders reach a brokerage account: this machine and a loopback Host only,
+    // even with TV_ALLOW_LAN, and a JSON body (which a page on another site
+    // cannot send without a preflight this bridge refuses).
+    const refusal = brokerRefusal(req);
+    if (refusal) return json(res, 403, { ok: false, error: refusal });
     try {
       if (url.pathname === '/api/broker/status' && req.method === 'GET') return json(res, 200, { ok: true, ...(await brokerStatus()) });
-      if (url.pathname === '/api/broker/trades' && req.method === 'GET') return json(res, 200, { ok: true, trades: await brokerTrades() });
       if (url.pathname === '/api/broker/orders' && req.method === 'POST') {
         const b = await readJson(req);
         return json(res, 200, { ok: true, fill: await placeOrder({ symbol: b?.symbol, side: b?.side, units: b?.units, sl: b?.sl, tp: b?.tp }) });
-      }
-      if (url.pathname === '/api/broker/close' && req.method === 'POST') {
-        const b = await readJson(req);
-        return json(res, 200, { ok: true, close: await closeBrokerTrade(b?.id) });
       }
       return json(res, 404, { ok: false, error: 'not found' });
     } catch (err) {
@@ -745,7 +743,7 @@ wss.on('connection', (socket, request) => {
   if (
     (!ALLOW_LAN && !isLoopback(request.socket?.remoteAddress))
     || !hostAllowed(request.headers.host, ALLOW_LAN)
-    || foreignOrigin(request.headers.origin, ALLOW_LAN)
+    || foreignRequest(request.headers)
   ) {
     socket.close(4003, 'bridge accepts local clients only');
     return;

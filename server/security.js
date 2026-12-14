@@ -33,12 +33,17 @@ export const allowedOrigin = (origin) => {
 // CORS only stops a foreign page from READING a response. It still lets that
 // page send a text/plain POST with no preflight (readJson parses it anyway) and
 // open a websocket, and both pass the peer and Host checks because the browser
-// itself is local. A request that carries a foreign Origin is refused outright;
-// no Origin at all is a non-browser client (curl, scripts) and stays allowed.
-// TV_ALLOW_LAN=1 already shares the bridge on purpose, so it skips this too.
-export const foreignOrigin = (origin, allowLan = false) => (
-  !allowLan && origin != null && allowedOrigin(origin) == null
-);
+// itself is local. A request that carries a foreign Origin is refused outright.
+// No Origin is a non-browser client (curl, scripts) and stays allowed, except
+// when the browser itself says the request is cross-site: an <img> or <script>
+// GET from another site carries no Origin but does carry Sec-Fetch-Site.
+// TV_ALLOW_LAN=1 does not lift this: LAN users run the terminal page from their
+// own localhost, so only other websites are refused.
+export const foreignRequest = (headers = {}) => {
+  const origin = headers.origin;
+  if (origin != null) return allowedOrigin(origin) == null;
+  return headers['sec-fetch-site'] === 'cross-site';
+};
 
 // A malformed or missing Host must not throw inside the request handler: an
 // async handler rejection with no listener kills the process, and `concurrently
@@ -73,3 +78,14 @@ export function sanitizeSubscribe(msg, tfMap) {
 // '__proto__' or 'toString' and returns an object or a function where a symbol
 // string is expected. Every lookup of an attacker-supplied key goes through this.
 export const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+
+// The OANDA routes place orders: loopback peer, loopback Host, no cross-site
+// request, and a POST must be JSON. Returns why a request is refused, or null.
+export function brokerRefusal(req) {
+  const h = req.headers ?? {};
+  if (!isLoopback(req.socket?.remoteAddress)) return 'broker routes are local-only';
+  if (!hostAllowed(h.host, false)) return 'broker routes need a loopback Host';
+  if (foreignRequest(h)) return 'requests from other sites are refused';
+  if (req.method === 'POST' && !/^application\/json\b/i.test(String(h['content-type'] ?? ''))) return 'broker orders must be JSON';
+  return null;
+}

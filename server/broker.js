@@ -42,7 +42,10 @@ export function orderBody({ symbol, side, units, sl, tp }) {
   const dp = /_JPY$/.test(instrument) || instrument.startsWith('XAU') ? 3 : 5;
   const price = (v) => String(+Number(v).toFixed(dp));
   const order = {
-    type: 'MARKET', instrument, units: String(side === 'BUY' ? n : -n), timeInForce: 'FOK', positionFill: 'DEFAULT',
+    type: 'MARKET', instrument, units: String(side === 'BUY' ? n : -n), timeInForce: 'FOK',
+    // Never reduce or close an existing position: on a netting account a
+    // mirrored SELL would otherwise close an earlier mirrored BUY.
+    positionFill: 'OPEN_ONLY',
     stopLossOnFill: { price: price(sl), timeInForce: 'GTC' },
   };
   if (Number(tp) > 0) order.takeProfitOnFill = { price: price(tp), timeInForce: 'GTC' };
@@ -78,23 +81,7 @@ export async function placeOrder(req, { env, fetchFn } = {}) {
   const data = await call(cfg, '/orders', { method: 'POST', body: orderBody(req), fetchFn });
   const fill = data.orderFillTransaction;
   if (!fill) throw new Error(data.orderCancelTransaction?.reason || 'the order was not filled');
-  return { id: fill.tradeOpened?.tradeID ?? fill.id, price: Number(fill.price), units: Number(fill.units) };
+  // A fill that opened no trade reduced a position instead, with no stop attached.
+  if (!fill.tradeOpened?.tradeID) throw new Error('the order reduced an existing position instead of opening a trade');
+  return { id: fill.tradeOpened.tradeID, price: Number(fill.price), units: Number(fill.units) };
 }
-
-export async function openTrades({ env, fetchFn } = {}) {
-  const cfg = brokerConfig(env);
-  if (!cfg.enabled) return [];
-  const { trades = [] } = await call(cfg, '/openTrades', { fetchFn });
-  return trades.map((t) => ({
-    id: t.id, instrument: t.instrument, units: Number(t.currentUnits), price: Number(t.price), pl: Number(t.unrealizedPL),
-  }));
-}
-
-export async function closeTrade(id, { env, fetchFn } = {}) {
-  const cfg = brokerConfig(env);
-  if (!cfg.enabled) throw new Error(cfg.reason);
-  if (!/^\d{1,20}$/.test(String(id))) throw new Error('bad trade id');
-  const data = await call(cfg, `/trades/${id}/close`, { method: 'PUT', body: {}, fetchFn });
-  return { price: Number(data.orderFillTransaction?.price), pl: Number(data.orderFillTransaction?.pl) };
-}
-

@@ -33,5 +33,12 @@ describe('OANDA practice account', () => {
     expect(fill).toEqual({ id: '8', price: 1.08512, units: 1000 });
     expect(calls[0].url).toBe(`${PRACTICE_HOST}/v3/accounts/101-004-1234567-001/orders`);
     expect(calls[0].init.headers.Authorization).toBe('Bearer test-token');
+    expect(JSON.parse(calls[0].init.body).order.positionFill).toBe('OPEN_ONLY');
+  });
+
+  it('reports a fill that opened no trade as an error, not a mirrored trade', async () => {
+    const fetchFn = async () => ({ ok: true, json: async () => ({ orderFillTransaction: { id: '9', price: '1.085', units: '-1000' } }) });
+    await expect(placeOrder({ symbol: 'EUR/USD', side: 'SELL', units: 1000, sl: 1.09 }, { env, fetchFn }))
+      .rejects.toThrow(/reduced an existing position/);
   });
 });
