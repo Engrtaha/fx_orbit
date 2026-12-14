@@ -109,6 +109,9 @@ async function rawQuery(text, params) {
     // constraint) used to mark the whole archive down for 30 s and drop every
     // other write in that window.
     if (!isOutage(err)) {
+      // 42P01 undefined table: the tables were dropped under a running bridge
+      // (docker compose down -v); create them again on the next query.
+      if (err?.code === '42P01') ready = false;
       console.warn(`[db] query failed — ${err.message}`);
       return null;
     }

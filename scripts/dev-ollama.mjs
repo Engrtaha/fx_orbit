@@ -41,8 +41,15 @@ function findBinary() {
     '/opt/homebrew/bin/ollama',
   ].filter(Boolean);
   try {
-    candidates.unshift(execFileSync('sh', ['-c', 'command -v ollama'], { encoding: 'utf8' }).trim());
+    // Windows has no `sh` or `command -v`: ask `where`, which prints one path per line.
+    const found = process.platform === 'win32'
+      ? execFileSync('where', ['ollama'], { encoding: 'utf8' }).split(/\r?\n/)[0]
+      : execFileSync('sh', ['-c', 'command -v ollama'], { encoding: 'utf8' });
+    candidates.unshift(found.trim());
   } catch { /* not on PATH */ }
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+    candidates.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'Ollama', 'ollama.exe'));
+  }
   return candidates.find((p) => p && fs.existsSync(p)) ?? null;
 }
 

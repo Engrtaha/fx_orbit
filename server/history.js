@@ -14,7 +14,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { hasOwn } from './security.js';
-import { toTvSymbol } from './feed.js';
+import { toTvSymbol, vol4 } from './feed.js';
 
 const DEEP_TF = { '1m': 'm1', '5m': 'm5', '15m': 'm15', '1H': 'h1', '4H': 'h1' };
 // How far back each timeframe goes (≈ 50k bars at most). The first fetch of
@@ -44,7 +44,7 @@ export function toCandles(rows) {
     const c = {
       time: Math.floor(r.timestamp / 1000),
       open: +r.open, high: +r.high, low: +r.low, close: +r.close,
-      volume: Number.isFinite(Number(r.volume)) ? +Number(r.volume).toFixed(4) : 0,
+      volume: vol4(r.volume),
     };
     if (out.length && out[out.length - 1].time >= c.time) continue; // ascending, unique
     out.push(c);

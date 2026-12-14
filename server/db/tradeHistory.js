@@ -29,8 +29,8 @@ export const FIELDS = [
 
 // null/undefined/'' stay SQL NULL; a real 0 must never be swallowed into null.
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
-const int = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
-const str = (v) => (v == null || v === '' ? null : String(v));
+export const int = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
+export const str = (v) => (v == null || v === '' ? null : String(v));
 // The entry context is a small object; stored as JSON text so both stores
 // (TEXT in SQLite and PostgreSQL) read it back the same way.
 const json = (v) => {

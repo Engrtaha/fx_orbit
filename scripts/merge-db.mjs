@@ -29,6 +29,18 @@ export function mergeDb(ours, theirs) {
     const has = (table) => db.prepare("SELECT 1 FROM theirs.sqlite_master WHERE type = 'table' AND name = ?").get(table);
     const q = (c) => `"${c}"`;
     db.exec('BEGIN');
+    // Bring ours up to theirs' schema first: a file from before a column (or
+    // the tombstone table) existed would otherwise drop theirs' values for it,
+    // or fail the merge outright.
+    db.exec('CREATE TABLE IF NOT EXISTS main.deleted_trades (id TEXT PRIMARY KEY, deleted_at INTEGER NOT NULL, reason TEXT)');
+    for (const table of ['news_items', 'trade_history']) {
+      if (!has(table)) continue;
+      const mine = new Set(cols('main', table));
+      if (!mine.size) continue;
+      for (const c of db.prepare(`PRAGMA theirs.table_info(${table})`).all()) {
+        if (!mine.has(c.name)) db.exec(`ALTER TABLE main.${table} ADD COLUMN ${q(c.name)} ${c.type || ''}`);
+      }
+    }
     if (has('news_items')) {
       const c = shared('news_items').map(q).join(', ');
       db.exec(`INSERT OR IGNORE INTO main.news_items (${c}) SELECT ${c} FROM theirs.news_items`);
@@ -41,8 +53,10 @@ export function mergeDb(ours, theirs) {
       const c = names.map(q).join(', ');
       // Theirs wins when ours is missing, or theirs is closed and ours open, or
       // both have the same status and theirs was updated later.
+      // A winning row without a context keeps ours (an older checkout sends none).
+      const pick = (n) => (n === 'context' ? 'COALESCE(t."context", m."context")' : `t.${q(n)}`);
       db.exec(`INSERT OR REPLACE INTO main.trade_history (${c})
-        SELECT ${names.map((n) => `t.${q(n)}`).join(', ')} FROM theirs.trade_history t
+        SELECT ${names.map(pick).join(', ')} FROM theirs.trade_history t
         LEFT JOIN main.trade_history m ON m.id = t.id
         WHERE m.id IS NULL
            OR (t.status = 'closed' AND m.status <> 'closed')

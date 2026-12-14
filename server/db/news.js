@@ -11,8 +11,7 @@ export const COLS = [
   'estimate', 'previous', 'unit',
 ];
 
-const str = (v) => (v == null || v === '' ? null : String(v));
-const int = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
+import { int, str } from './tradeHistory.js';
 const list = (v) => (Array.isArray(v) ? v.map((x) => String(x)).slice(0, 32) : []);
 
 // Pure row mapper — one normalized news item in, one database row out.

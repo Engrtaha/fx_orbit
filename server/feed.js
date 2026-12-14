@@ -40,7 +40,7 @@ export function toTvSymbol(sym) {
 // unix-second time, plain floats, volume to 4 decimals, ascending unique order.
 // Volume was rounded to an integer, which turned crypto volume (fractions of a
 // coin per minute) into 0 and made built 15m/1H bars disagree with the feed's.
-const vol4 = (v) => (Number.isFinite(Number(v)) ? +Number(v).toFixed(4) : 0);
+export const vol4 = (v) => (Number.isFinite(Number(v)) ? +Number(v).toFixed(4) : 0);
 
 export function normCandle(c) {
   return {

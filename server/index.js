@@ -13,6 +13,7 @@ import {
 } from './vendor/Tradingview-API/dist/data/index.js';
 import {
   isLoopback, hostAllowed, allowedOrigin, foreignRequest, brokerRefusal, requestUrl, sanitizeSubscribe, hasOwn,
+  MAX_SUBSCRIBE_SYMBOLS,
 } from './security.js';
 import {
   TF_TO_TV, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES, BACKTEST_MAX_CANDLES, createResubscriber,
@@ -49,6 +50,8 @@ const AV_FRESH_MS = 15 * 60 * 1000;
 
 const IMPACT_BY_CODE = { H: 'high', HIGH: 'high', M: 'medium', MEDIUM: 'medium', L: 'low', LOW: 'low' };
 const normImpact = (v) => IMPACT_BY_CODE[String(v ?? '').trim().toUpperCase()] ?? null;
+// How sure a calendar listing's impact tier is, by tier.
+const EVENT_CONFIDENCE = { high: 80, medium: 62, low: 48 };
 
 const toUnix = (v) => {
   const n = typeof v === 'number' ? v * (v < 1e11 ? 1000 : 1) : Date.parse(v);
@@ -209,7 +212,7 @@ async function finnhubItems({ token, category, from, to }) {
         impact: normImpact(e.impact) ?? 'low',
         sentiment: 'neutral',
         sentimentScore: null,
-        confidence: { high: 80, medium: 62, low: 48 }[normImpact(e.impact) ?? 'low'],
+        confidence: EVENT_CONFIDENCE[normImpact(e.impact) ?? 'low'],
         currencies: String(e.currency ?? '').toUpperCase() ? [String(e.currency).toUpperCase()] : [],
         currency: String(e.currency ?? '').toUpperCase() || null,
         actual: e.actual ?? null,
@@ -271,7 +274,7 @@ function ffItem(e) {
     impact,
     sentiment: 'neutral',
     sentimentScore: null,
-    confidence: { high: 80, medium: 62, low: 48 }[impact],
+    confidence: EVENT_CONFIDENCE[impact],
     currencies: currency ? [currency] : [],
     currency,
     actual: null,
@@ -885,6 +888,13 @@ wss.on('connection', (socket, request) => {
     const key = `${symbols.join(',')}|${tfs.join(',')}`;
     if (key === session.subsKey) return;
     session.subsKey = key;
+    // Say which instruments the cap left out, instead of leaving them on the
+    // simulated walk with no word.
+    const dropped = [...new Set(Array.isArray(msg.symbols) ? msg.symbols : [])]
+      .filter((x) => typeof x === 'string' && !symbols.includes(x.trim()));
+    if (dropped.length) {
+      send({ type: 'error', message: `Only ${MAX_SUBSCRIBE_SYMBOLS} instruments stream at once; simulated: ${dropped.slice(0, 20).join(', ')}${dropped.length > 20 ? '…' : ''}` });
+    }
 
     queue = queue.then(() => applySubscribe(symbols, tfs))
       .catch((err) => send({ type: 'error', message: String(err?.message ?? err) }));

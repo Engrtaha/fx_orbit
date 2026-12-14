@@ -120,6 +120,24 @@ watches are free, and logs instead of crashing if it still hits the limit.
 permanent fix is a higher limit: `sudo sysctl fs.inotify.max_user_watches=524288`
 (add `fs.inotify.max_user_watches=524288` to `/etc/sysctl.d/99-inotify.conf` to keep it).
 
+## Environment variables
+
+All optional. Set them before `npm run dev`.
+
+| Variable | What it does |
+|---|---|
+| `TV_PORT` | Bridge port (default `5178`). The app keeps looking at `:5178` until Settings → backend URL is changed. |
+| `TV_HOST` | Address the bridge binds (default all interfaces; only loopback clients are served unless `TV_ALLOW_LAN=1`). |
+| `TV_ALLOW_LAN` | `1` serves other machines on the network. Requests from other websites are still refused, and the OANDA routes stay local-only. |
+| `DATABASE_URL` | Use PostgreSQL instead of `data/fxorbit.db`. |
+| `FXORBIT_DB_FILE` | Use another SQLite file (tests use this). |
+| `FXORBIT_HISTORY_CACHE` | Where Dukascopy history is cached (default `~/.cache/fxorbit/dukascopy`). |
+| `FXORBIT_SENTIMENT` / `FXORBIT_SENTIMENT_MODEL` | `1` turns on the FinBERT headline model; the second picks another model id. |
+| `FXORBIT_POLL` | `1` forces Vite to poll for file changes, `0` forbids it. |
+| `OANDA_PRACTICE_TOKEN` / `OANDA_PRACTICE_ACCOUNT` | Turn on the OANDA practice mirror (see above). |
+| `OLLAMA_BIN` / `OLLAMA_HOST` | Where `npm run dev` finds and serves Ollama for local AI. |
+| `FH_BASE` / `AV_BASE` / `FF_BASE` | Override the Finnhub, Alpha Vantage and ForexFactory URLs (for a proxy or a test server). Your news API key is sent to whatever `FH_BASE`/`AV_BASE` names, so only point them at a server you trust. |
+
 ## PostgreSQL in Docker (optional)
 
 `docker compose up -d` runs the project's PostgreSQL as a container (seeded

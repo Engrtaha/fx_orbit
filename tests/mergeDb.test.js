@@ -44,6 +44,27 @@ afterAll(() => {
 });
 
 describe('database merge driver', () => {
+  it('upgrades an older copy before merging, keeping theirs\' context and tombstones', () => {
+    const ours = path.join(dir, 'old-ours.db');
+    const theirs = path.join(dir, 'new-theirs.db');
+    fs.copyFileSync(base, theirs);
+    // Ours: the schema from before the context column and the tombstone table.
+    sql(ours, `CREATE TABLE trade_history (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, side TEXT NOT NULL,
+      status TEXT NOT NULL, updated_at INTEGER NOT NULL);
+      CREATE TABLE news_items (id TEXT PRIMARY KEY, time INTEGER, title TEXT, saved_at INTEGER);
+      ${ins('T-OLD', 'open', 1)}`);
+    sql(theirs, `UPDATE trade_history SET context = '{"setup":"trend"}' WHERE id = 'T-BASE';
+      INSERT INTO deleted_trades (id, deleted_at, reason) VALUES ('T-OLD', 2, 'bad');`);
+    mergeDb(ours, theirs);
+    const d = new DatabaseSync(ours, { readOnly: true });
+    const ctx = d.prepare("SELECT context FROM trade_history WHERE id = 'T-BASE'").get()?.context;
+    const ids = d.prepare('SELECT id FROM trade_history ORDER BY id').all().map((r) => r.id);
+    d.close();
+    expect(ctx).toBe('{"setup":"trend"}');
+    expect(ids).not.toContain('T-OLD'); // theirs' tombstone applied
+    expect(ids).toContain('T-BASE');
+  });
+
   it('keeps both sides: new trades, headlines, closes and deletions', async () => {
     const ours = path.join(dir, 'ours.db');
     const theirs = path.join(dir, 'theirs.db');
