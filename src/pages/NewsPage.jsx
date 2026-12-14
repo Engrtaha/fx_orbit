@@ -435,7 +435,7 @@ export default function NewsPage() {
                         <span className="nr-body">
                           <b>{itemTitle(item)}</b>
                           <span className="nr-meta">
-                            {clock(item.time)} · {relTime(item.time, nowSec)}
+                            {clock(item.time)} UTC · {relTime(item.time, nowSec)}
                             {item.currency ? ` · ${item.currency}` : item.source ? ` · ${item.source}` : ''}
                             {item.actual != null ? ` · act ${item.actual}` : ''}
                             {item.estimate != null ? ` · fcst ${item.estimate}` : ''}

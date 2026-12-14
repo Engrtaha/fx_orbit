@@ -49,7 +49,9 @@ function computeStats(settings = loadSettings()) {
     netPnl: +netPnl.toFixed(2),
     weekPnl: +thisWeek.reduce((a, t) => a + t.pnl, 0).toFixed(2),
     daily,
-    recent: thisWeek.slice(0, 8),
+    // Newest close first: the book is ordered by open time, so a trade opened
+    // Monday and closed today fell out of the first 8.
+    recent: [...thisWeek].sort((a, b) => b.closedAt - a.closedAt).slice(0, 8),
   };
 }
 
@@ -69,7 +71,9 @@ export default function DashboardPage() {
     });
     const unsubSettings = subscribeSettings((next) => { setSettings(next); setStats(computeStats(next)); });
     const t = setInterval(() => setNow(new Date()), 1000);
-    return () => { unsub(); unsubSettings(); clearInterval(t); };
+    // "This week" rolls over at Sunday 00:00 UTC with no trade event to tell it.
+    const roll = setInterval(() => setStats(computeStats()), 60_000);
+    return () => { unsub(); unsubSettings(); clearInterval(t); clearInterval(roll); };
   }, []);
 
   const balance = accountBalance(settings, stats.netPnl);
@@ -84,7 +88,7 @@ export default function DashboardPage() {
       <ArchiveNotice />
       <div className="dash-hero rise">
         <div>
-          <h2 className="dash-hello">{greeting(now.getUTCHours())}, {firstName}!</h2>
+          <h2 className="dash-hello">{greeting(now.getHours())}, {firstName}!</h2>
           <p className="dash-sub">Here's your trading overview for the week</p>
         </div>
         <div className="dash-tags">

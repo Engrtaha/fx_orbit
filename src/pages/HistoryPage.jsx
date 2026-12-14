@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { timeAgo } from '../utils/time';
 import { TrendingUp, Percent, Layers, Activity, Sigma, Lightbulb, BarChart3, Crosshair } from 'lucide-react';
 import { GROUPINGS, breakdown, equitySeries, journalStats, rBuckets, tradeR } from '../utils/tradeStats';
 import { EquityChart, ExcursionScatter, RHistogram } from '../components/TradeCharts';
@@ -11,13 +12,6 @@ const FILTERS = ['All', 'Open', 'Wins', 'Losses'];
 // Every source the engines book under (marketEngine.js, newsEngine.js).
 const SOURCES = ['All Sources', 'Manual', 'AI Signal', 'Trade Signal', 'News AI', 'Strategy'];
 
-function timeAgo(ts) {
-  const m = Math.max(1, Math.round((Date.now() - ts) / 60000));
-  if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.round(h / 24)}d ago`;
-}
 
 // Cumulative P&L of the closed book, in time order, with its drawdown.
 function accountCurve(trades) {

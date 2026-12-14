@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { timeAgo } from '../utils/time';
 import { useToast } from '../utils/useToast';
 import {
   Brain, RefreshCw, ShieldCheck, FileText, Upload, Sparkles, X, AlertTriangle,
@@ -216,13 +217,6 @@ const tradeSummary = (s) => [
 
 const lines = (text) => String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
 
-const relTime = (ts) => {
-  const mins = Math.max(0, Math.round((Date.now() - ts) / 60000));
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  if (mins < 1440) return `${Math.round(mins / 60)}h ago`;
-  return new Date(ts).toISOString().slice(0, 10);
-};
 
 // What the backtest ran on: anything that changes which trades the book takes.
 const tradingSig = (s) => JSON.stringify([s.pair, s.timeframes, s.rr, s.holdHours, s.setup, !!s.adxFilter, !!s.chandelier, s.sessions ?? [], s.entryRules, s.riskRules]);
@@ -833,7 +827,7 @@ export default function StrategiesPage() {
                   <span>{tradeSummary(s)}</span>
                   <span>{s.entryRules.length} entries</span>
                   <span>{s.riskRules.length} risk</span>
-                  <span>{relTime(s.updatedAt)}</span>
+                  <span>{timeAgo(s.updatedAt)}</span>
                 </div>
                 <p className="strat-card-sum">{s.analysis[0]}</p>
                 {s.backtest && (

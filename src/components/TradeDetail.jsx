@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { crosshairTime } from '../utils/time';
 import {
   createChart, CandlestickSeries, ColorType, CrosshairMode, LineStyle, createSeriesMarkers,
 } from 'lightweight-charts';
@@ -163,12 +164,7 @@ export default function TradeDetail({ trade, onClose }) {
         rightOffset: 4,
       },
       localization: {
-        timeFormatter: (t) => {
-          const d = new Date(t * 1000);
-          const hh = String(d.getUTCHours()).padStart(2, '0');
-          const mm = String(d.getUTCMinutes()).padStart(2, '0');
-          return `${hh}:${mm}`;
-        },
+        timeFormatter: crosshairTime,
       },
     });
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { timeAgo } from '../utils/time';
 import { useToast } from '../utils/useToast';
 import {
   Zap, ChevronDown, ArrowDownRight, ArrowUpRight, Loader2, Minus, Radio, History, Moon, Clock, Bitcoin, RotateCcw,
@@ -15,10 +16,6 @@ import {
   generateAiSignal, saveSignal, activeSignals, recentOutcomes, subscribeSignals, signalProgress, closeSignalManually,
 } from '../data/signalEngine';
 
-const ago = (ts) => {
-  const m = Math.max(1, Math.round((Date.now() - ts) / 60000));
-  return m < 60 ? `${m}m ago` : `${Math.round(m / 60)}h ago`;
-};
 
 const untilLabel = (d) => {
   const mins = Math.max(0, Math.round((d - Date.now()) / 60000));
@@ -454,7 +451,7 @@ export default function SignalsPage() {
               <div className="sig-row-foot">
                 {livePrice != null && trade.tp > 0 && <span>to TP {(Math.abs(trade.tp - mark) / pip).toFixed(1)}p</span>}
                 {livePrice != null && <span>to SL {(Math.abs(trade.sl - mark) / pip).toFixed(1)}p</span>}
-                <span>opened {ago(trade.openedAt)}</span>
+                <span>opened {timeAgo(trade.openedAt)}</span>
                 <span>{Number(trade.lots || 0).toFixed(4)} lots</span>
                 <span>{livePrice != null ? `live ${fmt(livePrice, dec)}` : 'price unavailable'}</span>
               </div>
@@ -532,7 +529,7 @@ export default function SignalsPage() {
               <div className="sig-row-foot">
                 {toTp != null && <span>to TP {toTp}p</span>}
                 {toSl != null && <span>to SL {toSl}p</span>}
-                <span>opened {ago(sig.createdAt)}</span>
+                <span>opened {timeAgo(sig.createdAt)}</span>
                 <span>TP, SL, manual or weekend close</span>
                 <span>{prog.mid != null ? `live ${fmt(prog.mid, prog.decimals)}` : 'price unavailable'}</span>
               </div>
@@ -557,7 +554,7 @@ export default function SignalsPage() {
             <span className="sig-outcomes-k"><History size={11} /> recent results</span>
             {outcomes.map((o) => (
               <span key={`${o.id}-${o.closedAt}`} className={`sig-outcome ${o.status}`}>
-                {o.symbol} {o.status === 'weekend' ? 'WEEKEND CLOSE' : o.status === 'manual' ? 'MANUAL CLOSE' : o.status.toUpperCase()} {o.pips >= 0 ? '+' : ''}{o.pips}p · {ago(o.closedAt)}
+                {o.symbol} {o.status === 'weekend' ? 'WEEKEND CLOSE' : o.status === 'manual' ? 'MANUAL CLOSE' : o.status.toUpperCase()} {o.pips >= 0 ? '+' : ''}{o.pips}p · {timeAgo(o.closedAt)}
               </span>
             ))}
           </div>

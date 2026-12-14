@@ -54,7 +54,7 @@ function computeStats(settings = loadSettings()) {
     avgLoss: losses.length ? +(grossLoss / losses.length).toFixed(2) : 0,
     weekPnl: +closed.filter((t) => (t.closedAt ?? 0) >= weekAgo).reduce((a, t) => a + t.pnl, 0).toFixed(2),
     thisWeek: trades.filter((t) => (t.openedAt ?? 0) >= weekAgo).length,
-    recentClosed: closed.slice(0, 6),
+    recentClosed: [...closed].sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0)).slice(0, 6),
     best,
     worst,
     excluded: allClosed.length - closed.length,
@@ -98,6 +98,11 @@ export default function PortfolioPage() {
     });
   }, []);
   useEffect(() => subscribeSettings((next) => { setSettings(next); setStats(computeStats(next)); }), []);
+  // The 7-day window moves with the clock, not only with trades.
+  useEffect(() => {
+    const id = setInterval(() => setStats(computeStats()), 60_000);
+    return () => clearInterval(id);
+  }, []);
 
   const baseInitial = +settings.initialBalance;
   const previewInitial = editing ? Math.max(0, +draft.initialBalance || 0) : baseInitial;

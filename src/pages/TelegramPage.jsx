@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { timeAgo } from '../utils/time';
 import { useToast } from '../utils/useToast';
 import {
   Bot, Send, Save, Check, Eye, EyeOff, Activity, MessageSquare, Trash2,
@@ -18,11 +19,6 @@ const sampleSignal = () => ({
   strategyRules: { name: 'My strategy' },
 });
 
-const ago = (ts) => {
-  const mins = Math.max(0, Math.round((Date.now() - ts) / 60000));
-  if (mins < 1) return 'just now';
-  return mins < 60 ? `${mins}m ago` : `${Math.round(mins / 60)}h ago`;
-};
 
 export default function TelegramPage() {
   const [settings, setSettings] = useState(() => loadSettings());
@@ -228,7 +224,7 @@ export default function TelegramPage() {
                 <span className={`tg-log-dot ${e.ok ? 'ok' : 'bad'}`} />
                 <b>{e.symbol} {e.side}</b>
                 <span className={`tg-log-k${e.ok ? '' : ' bad'}`}>{e.ok ? 'Delivered' : e.error || 'Failed'}</span>
-                <span className="tg-log-at">{ago(e.at)}</span>
+                <span className="tg-log-at">{timeAgo(e.at)}</span>
               </div>
             ))}
           </div>
