@@ -54,9 +54,12 @@ export async function fetchNewsFeed() {
   const settings = loadSettings();
   const token = (settings.newsApiKey || '').trim();
   const provider = settings.newsProvider || 'alphavantage';
-  const params = new URLSearchParams({ token, newsProvider: provider, sources: 'calendar,news' });
+  const params = new URLSearchParams({ newsProvider: provider, sources: 'calendar,news' });
   if (provider === 'finnhub') params.set('category', settings.newsCategory || 'forex');
-  const body = await fetchJson(`${bridgeUrl()}/api/news?${params.toString()}`, { timeoutMs: BRIDGE_TIMEOUT_MS })
+  // The key travels in a header, not the URL (URLs end up in logs and history),
+  // and only to a provider that needs one: RSS is keyless.
+  const headers = token && provider !== 'rss' ? { 'X-News-Key': token } : {};
+  const body = await fetchJson(`${bridgeUrl()}/api/news?${params.toString()}`, { timeoutMs: BRIDGE_TIMEOUT_MS, headers })
     .catch((err) => { throw new Error(`News fetch failed — ${err.message}`); });
   if (!body.ok) throw new Error(body.error ?? 'News fetch failed.');
   const items = (body.items ?? []).filter((i) => i.time && i.title).sort((a, b) => b.time - a.time);

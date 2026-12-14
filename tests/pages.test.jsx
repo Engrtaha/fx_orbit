@@ -245,3 +245,13 @@ describe('this release\'s screens, drawn with data', () => {
     localStorage.setItem('fxorbit-settings', JSON.stringify(s));
   });
 });
+
+describe('news screenshot upload', () => {
+  it('accepts images up to 25 MB only', async () => {
+    const { imageRefusal } = await import('../src/utils/ai.js');
+    expect(imageRefusal({ type: 'image/png', size: 2e6 })).toBeNull();
+    expect(imageRefusal({ type: 'video/mp4', size: 4e7 })).toMatch(/Only images/);
+    expect(imageRefusal({ type: 'image/png', size: 30 * 1024 * 1024 })).toMatch(/over 25 MB/);
+    expect(imageRefusal({})).toMatch(/Only images/);
+  });
+});

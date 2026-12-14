@@ -388,3 +388,28 @@ describe('model sentiment as a tie-breaker', () => {
     expect(mod.deskAnalysis({ ...worded, modelSentiment: 'bearish' }).sentiment).toBe(mod.deskAnalysis(worded).sentiment);
   });
 });
+
+describe('news key handling', () => {
+  it('sends the key in a header, never in the URL, and not at all for RSS', async () => {
+    const { fetchNewsFeed } = await import('../src/data/newsEngine.js');
+    const { saveSettings } = await import('../src/data/settings.js');
+    const { vi } = await import('vitest');
+    const seen = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      seen.push({ url: String(url), key: init?.headers?.['X-News-Key'] });
+      return new Response(JSON.stringify({ ok: true, items: [{ id: 'a', time: 1, title: 'x' }] }), { status: 200 });
+    }));
+    try {
+      saveSettings({ newsApiKey: 'secret-key', newsProvider: 'finnhub' });
+      await fetchNewsFeed();
+      saveSettings({ newsProvider: 'rss' });
+      await fetchNewsFeed();
+    } finally {
+      vi.unstubAllGlobals();
+      saveSettings({ newsApiKey: '', newsProvider: 'rss' });
+    }
+    expect(seen[0].key).toBe('secret-key');
+    expect(seen.every((s) => !s.url.includes('secret-key'))).toBe(true);
+    expect(seen[1].key).toBeUndefined();
+  });
+});

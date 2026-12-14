@@ -58,6 +58,9 @@ class PageBoundary extends Component {
             The rest of the terminal still works — open another page, or reload if the
             message came back. Settings → Reset preferences clears a bad saved value.
           </p>
+          {/* A page whose code failed to load (dev server restarting) stays failed:
+              React.lazy and the browser both keep the failed import until a reload. */}
+          <button className="btn primary" onClick={() => window.location.reload()}>Reload the terminal</button>
         </section>
       </div>
     );

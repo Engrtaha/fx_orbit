@@ -300,3 +300,11 @@ export function parseJsonLoose(text) {
   }
   return null;
 }
+
+const MAX_SHOT_MB = 25;
+// Why a dropped or picked file cannot be a chart screenshot, or null.
+export function imageRefusal(file) {
+  if (!String(file?.type ?? '').startsWith('image/')) return 'Only images can be analysed — try a PNG or JPG screenshot.';
+  if (file.size > MAX_SHOT_MB * 1024 * 1024) return `That image is over ${MAX_SHOT_MB} MB — crop it or save it smaller.`;
+  return null;
+}

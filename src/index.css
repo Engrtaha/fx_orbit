@@ -1596,7 +1596,8 @@ select.inp { appearance: none; cursor: pointer; }
 /* Reversal backtest line under the chart's top-left caption */
 .td-sim { color: var(--amber); }
 .chart-sim {
-  position: absolute; top: 30px; left: 14px; z-index: 3; pointer-events: none;
+  /* Below the active-signal chip (top 28px), which shares the left edge. */
+  position: absolute; top: 60px; left: 14px; z-index: 3; pointer-events: none;
   padding: 4px 10px; border-radius: 6px; font-size: 10.5px; font-family: var(--mono);
   color: var(--amber); background: rgba(251, 191, 36, 0.1); border: 1px solid rgba(251, 191, 36, 0.35);
 }

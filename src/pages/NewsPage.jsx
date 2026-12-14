@@ -13,6 +13,7 @@ import {
 import { ingestNews } from '../data/newsWatch';
 import {
   downscale, readFile, parseJsonLoose, aiReady, aiChat, aiErrorText, aiSupportsVision,
+  imageRefusal,
 } from '../utils/ai';
 
 const SCREENSHOT_PROMPT = [
@@ -173,6 +174,13 @@ export default function NewsPage() {
 
   const pickFile = async (file) => {
     if (!file) return;
+    // A drop skips the input's accept="image/*": a 40 MB video was read into
+    // memory and sent to the model.
+    const refusal = imageRefusal(file);
+    if (refusal) {
+      setShotError(refusal);
+      return;
+    }
     // readFile resolves null on a failed read; the hand-rolled promise awaited
     // here before had no onerror, so an unreadable file hung the page forever.
     const raw = await readFile(file);

@@ -6,6 +6,10 @@ import { useRef, useState } from 'react';
 // never stretch. Win/loss use the app's up/down colours, always next to a label
 // or a shape (filled = win, hollow = loss), never colour alone.
 
+// The tooltip is centred on the hovered point; near either edge it would be
+// half cut off by the card's overflow, so keep its centre 10-90% across.
+const tipLeft = (pct) => `${Math.min(90, Math.max(10, pct))}%`;
+
 const UP = '#2dd4a7';
 const DOWN = '#fb4b6a';
 const GRID = 'rgba(148, 163, 184, 0.16)';
@@ -60,7 +64,7 @@ export function EquityChart({ points, unit = 'R', height = 150, label = 'Equity'
       <span className="tc-axis" style={{ top: 2 }}>{signed(hi, unit)}</span>
       <span className="tc-axis" style={{ top: top + gap }}>drawdown {signed(worst, unit)}</span>
       {h && (
-        <div className="tc-tip" style={{ left: `${(hoverAt / (points.length - 1)) * 100}%` }}>
+        <div className="tc-tip" style={{ left: tipLeft((hoverAt / (points.length - 1)) * 100) }}>
           <b>{dateOf(h.t)}</b>
           <span>{label} {signed(h.v, unit)}</span>
           <span>Drawdown {signed(h.dd, unit)}</span>
@@ -100,7 +104,7 @@ export function RHistogram({ buckets, height = 130 }) {
         <span style={{ right: 0 }}>&gt; {buckets.at(-1).from}R</span>
       </div>
       {h && (
-        <div className="tc-tip" style={{ left: `${((hoverAt + 0.5) / buckets.length) * 100}%` }}>
+        <div className="tc-tip" style={{ left: tipLeft(((hoverAt + 0.5) / buckets.length) * 100) }}>
           <b>{edgeLabel(h, hoverAt)}</b>
           <span>{h.count} trade{h.count === 1 ? '' : 's'} ({Math.round((h.count / total) * 100)}%)</span>
         </div>
@@ -140,7 +144,7 @@ export function ExcursionScatter({ dots, height = 170 }) {
       <span className="tc-axis" style={{ top: 2 }}>best move {maxY.toFixed(1)}R</span>
       <div className="tc-legend"><span><i className="dot win" /> win</span><span><i className="dot loss" /> loss</span></div>
       {tip && (
-        <div className="tc-tip" style={{ left: `${(px(tip.mae) / W) * 100}%`, top: `${(py(tip.mfe) / height) * 100}%` }}>
+        <div className="tc-tip" style={{ left: tipLeft((px(tip.mae) / W) * 100), top: `${(py(tip.mfe) / height) * 100}%` }}>
           <b>{tip.id}</b>
           <span>Closed {signed(tip.r, 'R')}</span>
           <span>Best {signed(tip.mfe, 'R')} · worst {signed(tip.mae, 'R')}</span>

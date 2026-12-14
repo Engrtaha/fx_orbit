@@ -563,7 +563,7 @@ async function handle(req, res) {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers': 'Content-Type, X-News-Key',
       'Access-Control-Max-Age': '86400',
     });
     return res.end();
@@ -636,7 +636,8 @@ async function handle(req, res) {
     const date = (offset) => new Date(now + offset * day).toISOString().slice(0, 10);
     const params = {
       sources: url.searchParams.get('sources') || 'calendar,news',
-      token: (url.searchParams.get('token') ?? '').trim(),
+      // Header first (the app); ?token= still works for scripts and old tabs.
+      token: String(req.headers['x-news-key'] ?? url.searchParams.get('token') ?? '').trim(),
       newsProvider: ['finnhub', 'rss'].includes(url.searchParams.get('newsProvider')) ? url.searchParams.get('newsProvider') : 'alphavantage',
       topics: url.searchParams.get('topics') || undefined,
       category: url.searchParams.get('category') || 'forex',
