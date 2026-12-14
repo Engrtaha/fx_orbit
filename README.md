@@ -48,6 +48,21 @@ FXORBIT_SENTIMENT=1 npm run dev
 `/api/status` reports whether the model is ready. Its read only breaks ties:
 it counts where the keyword read found no direction.
 
+## OANDA practice account (optional)
+
+Mirror an open paper trade onto an OANDA **practice** (demo) account, to see real
+fills and spreads with no money at stake. Create a practice account and an API
+token at OANDA, then start the bridge with:
+
+```bash
+OANDA_PRACTICE_TOKEN=... OANDA_PRACTICE_ACCOUNT=101-004-xxxxxxx-001 npm run dev
+```
+
+An open trade's detail view then shows **Mirror on practice account**. Every
+order needs that click and a confirmation. The bridge only ever calls
+`api-fxpractice.oanda.com`, refuses a live (fxtrade) host, and keeps the token
+server-side.
+
 ## Shared database (SQLite, in the repo)
 
 Trade history and the news archive live in **`data/fxorbit.db`**, a SQLite file

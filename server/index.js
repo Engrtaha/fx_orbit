@@ -19,6 +19,7 @@ import {
 } from './feed.js';
 import { deepCandles, deepInstrument } from './history.js';
 import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
+import { brokerStatus, closeTrade as closeBrokerTrade, openTrades as brokerTrades, placeOrder } from './broker.js';
 import {
   backend, initDb, closeDb, dbStatus,
   saveNewsItems, recentNews, newsCount, saveTrades, loadTrades, tradeCount,
@@ -665,6 +666,26 @@ async function handle(req, res) {
       stored: stored ?? 0,
       received: trades.length,
     });
+  }
+
+  // OANDA practice account (server/broker.js): off unless configured; every
+  // order comes from a click in the trade view. Errors come back as 502.
+  if (url.pathname.startsWith('/api/broker/')) {
+    try {
+      if (url.pathname === '/api/broker/status' && req.method === 'GET') return json(res, 200, { ok: true, ...(await brokerStatus()) });
+      if (url.pathname === '/api/broker/trades' && req.method === 'GET') return json(res, 200, { ok: true, trades: await brokerTrades() });
+      if (url.pathname === '/api/broker/orders' && req.method === 'POST') {
+        const b = await readJson(req);
+        return json(res, 200, { ok: true, fill: await placeOrder({ symbol: b?.symbol, side: b?.side, units: b?.units, sl: b?.sl, tp: b?.tp }) });
+      }
+      if (url.pathname === '/api/broker/close' && req.method === 'POST') {
+        const b = await readJson(req);
+        return json(res, 200, { ok: true, close: await closeBrokerTrade(b?.id) });
+      }
+      return json(res, 404, { ok: false, error: 'not found' });
+    } catch (err) {
+      return json(res, 502, { ok: false, error: String(err?.message ?? err).slice(0, 300) });
+    }
   }
 
   if (url.pathname === '/api/news/archive') {

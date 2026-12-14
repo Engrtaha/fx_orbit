@@ -4,6 +4,40 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-15 — Honest costs, forward tests, safe collaboration
+
+### Added
+
+- **Database merges:** a git merge driver (`scripts/merge-db.mjs`, registered
+  on `npm install`) combines both collaborators' trades, headlines and deletions
+  when both committed `data/fxorbit.db`.
+- **Overnight swap:** financing per 17:00 New York rollover (Wednesday ×3) from
+  policy-rate differences minus a markup. It is charged in backtests and on
+  closed paper trades. Rates and markup are editable in Settings (defaults read
+  2026-12-14; exotics blank until filled in).
+- **Real spreads:** Dukascopy history carries ask − bid at each close, and a
+  backtest entry pays the wider of that and the configured spread.
+- **Forward tests:** each armed strategy's live paper trades are compared with
+  its backtest. After 20 trades, a result more than 2 standard errors below the
+  backtest disarms it.
+- **8 years of 4H history** (Dukascopy 1H folded onto TradingView's 4H hours).
+- **News pause in backtests**, from the archived high-impact calendar, with the
+  coverage shown. High-impact events are no longer pruned from the archive.
+- **Session filter** per strategy (Sydney / Tokyo / London / New York), live and
+  in the backtest.
+- **Backtest run counter:** after the first run, the card warns that the recent
+  period is no longer unseen.
+- **Test together:** armed strategies are replayed side by side: combined
+  drawdown, positions open at once, and monthly correlation.
+- **WebKit (Safari engine) browser tests** on macOS in CI.
+- **Optional OANDA practice account:** an open paper trade can be mirrored on
+  click, practice server only.
+
+### Changed
+
+- `marketEngine.js` is split into `rules.js` (shared trading rules),
+  `backtest.js` and the live engine. Imports are unchanged.
+
 ## 2026-12-15 — Long backtest history, consistency check, trade charts
 
 ### Added

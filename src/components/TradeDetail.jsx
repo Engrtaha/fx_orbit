@@ -5,6 +5,8 @@ import {
 import { wheelScrollsPage } from '../utils/chartWheel';
 import { X } from 'lucide-react';
 import { engine, fmt } from '../data/marketEngine';
+import { contractSize, loadSettings } from '../data/settings';
+import { fetchBrokerStatus, sendBrokerOrder } from '../data/tvClient';
 import { Badges } from './shared';
 import { pickTf, sliceWindow, nearestTime } from '../utils/tradeWindow';
 
@@ -25,6 +27,42 @@ function Cell({ k, children }) {
     <div className="td-cell">
       <div className="k">{k}</div>
       <div className="v">{children}</div>
+    </div>
+  );
+}
+
+// Mirrors an open paper trade onto the OANDA practice account, when the bridge
+// has one configured: same side, size (lots × contract) and stop/target. Only
+// on a click, after a confirmation that names the order.
+function BrokerMirror({ trade }) {
+  const [status, setStatus] = useState(null);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let on = true;
+    if (trade.status === 'open') fetchBrokerStatus(loadSettings().tvBackendUrl).then((s) => { if (on) setStatus(s); });
+    return () => { on = false; };
+  }, [trade.status]);
+  if (trade.status !== 'open' || !status?.enabled) return null;
+  const units = Math.round((Number(trade.lots) || 0) * contractSize(engine.defs.get(trade.symbol)));
+  const send = async () => {
+    const what = `${trade.side} ${units.toLocaleString()} units of ${trade.symbol}, stop ${trade.sl}${trade.tp > 0 ? `, target ${trade.tp}` : ''}`;
+    if (!window.confirm(`Send this order to your OANDA PRACTICE account?\n\n${what}\n\nPractice account only — no real money.`)) return;
+    setBusy(true);
+    try {
+      const fill = await sendBrokerOrder(loadSettings().tvBackendUrl, { symbol: trade.symbol, side: trade.side, units, sl: trade.sl, tp: trade.tp });
+      setMsg(`Filled on the practice account at ${fill.price} (trade ${fill.id}).`);
+    } catch (err) {
+      setMsg(`Not sent: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="td-broker">
+      <span>OANDA practice account · balance {status.balance?.toFixed?.(2)} {status.currency} · {status.openTrades} open</span>
+      <button className="btn ghost sm" onClick={send} disabled={busy || units < 1}>{busy ? 'Sending…' : 'Mirror on practice account'}</button>
+      {msg && <span className="dim">{msg}</span>}
     </div>
   );
 }
@@ -208,6 +246,8 @@ export default function TradeDetail({ trade, onClose }) {
           <Cell k="Duration"><span className="num">{duration(view.endMs - trade.openedAt)}</span></Cell>
           <Cell k="Source"><span>{trade.source}</span></Cell>
         </div>
+
+        <BrokerMirror trade={trade} />
 
         {trade.note && (
           <div className="td-note">

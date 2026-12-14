@@ -79,6 +79,17 @@ export async function fetchHighImpactEvents(baseUrl) {
   }
 }
 
+// OANDA practice account through the bridge (server/broker.js).
+const bridge = (baseUrl, path) => `${(baseUrl || '').replace(/\/$/, '')}${path}`;
+export const fetchBrokerStatus = (baseUrl) => fetchJson(bridge(baseUrl, '/api/broker/status'), { timeoutMs: 15_000 }).catch(() => ({ enabled: false }));
+export async function sendBrokerOrder(baseUrl, order) {
+  const body = await fetchJson(bridge(baseUrl, '/api/broker/orders'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(order), timeoutMs: 20_000,
+  });
+  if (!body.ok) throw new Error(body.error || 'the order failed');
+  return body.fill;
+}
+
 // The engine asks for a timeframe's real bars the first time something needs
 // them (signal levels, reversal detection, armed strategies); the feed itself
 // only streams 1-minute bars.
