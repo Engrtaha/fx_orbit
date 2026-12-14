@@ -9,7 +9,7 @@ import { fetchBacktestBars, fetchHighImpactEvents } from '../data/tvClient';
 import { swapCost } from '../data/costs';
 import { UNIVERSE, loadSettings } from '../data/settings';
 import {
-  ORIGINS, addStrategy, applyActive, armStrategy, bookDirections, findStrategy, loadLibrary, mergeStrategies,
+  ORIGINS, addStrategy, applyActive, armStrategy, bookDirections, findStrategy, forModel, fromModel, loadLibrary, mergeStrategies,
   normalizeStrategy, removeStrategy, saveLibrary, timeframeLabel, updateStrategy,
 } from '../data/strategyBook';
 import PriceChart from '../components/PriceChart';
@@ -130,7 +130,6 @@ function genAiPlan(symbol, salt) {
   const bias = s ? (s.score >= 0 ? 'long' : 'short') : 'long';
   const atrMultSl = (1 + rng() * 1.2).toFixed(1);
   const atrMultTp = (2 + rng() * 1.6).toFixed(1);
-  const winRate = Math.round(52 + rng() * 26);
   return {
     style,
     thesis: `${style} on ${symbol}: the engine reads ${bias} pressure building on the ${TIMES[Math.floor(rng() * TIMES.length)]} ` +
@@ -147,12 +146,6 @@ function genAiPlan(symbol, salt) {
       `Take profit at ${atrMultTp}× ATR(14); trail the stop once up ${(atrMultSl * 0.8).toFixed(1)}× ATR`,
       `Risk 0.5–1% of equity per trade; daily loss cap of 3%`,
       `Time-stop: exit any trade still open after 4 hours of stagnation`,
-    ],
-    stats: [
-      { label: 'Backtest win rate', value: `${winRate}%` },
-      { label: 'Avg R : R', value: (atrMultTp / atrMultSl).toFixed(2) },
-      { label: 'Trades / week', value: String(3 + Math.floor(rng() * 9)) },
-      { label: 'Max drawdown', value: `${(4 + rng() * 9).toFixed(1)}%` },
     ],
     levels: d && s ? {
       entry: fmt(d.entry, s.decimals), sl: fmt(d.sl, s.decimals), tp: fmt(d.tp, s.decimals),
@@ -512,10 +505,10 @@ export default function StrategiesPage() {
         try {
           const text = await aiChat(settings, [
             { role: 'system', content: MERGE_PROMPT },
-            { role: 'user', content: `Strategy A:\n${JSON.stringify(a, null, 1)}\n\nStrategy B:\n${JSON.stringify(b, null, 1)}` },
+            { role: 'user', content: `Strategy A:\n${JSON.stringify(forModel(a), null, 1)}\n\nStrategy B:\n${JSON.stringify(forModel(b), null, 1)}` },
           ], { temperature: 0.1, json: true });
           const parsed = parseJsonLoose(text);
-          const modelBook = parsed ? normalizeStrategy(parsed) : null;
+          const modelBook = parsed ? normalizeStrategy(fromModel(parsed)) : null;
           // A reply that collapses a long-only + short-only pair into one side
           // would delete half the user's strategy, so it is rejected and the
           // full union is kept instead.
@@ -526,7 +519,7 @@ export default function StrategiesPage() {
           if (modelBook?.entryRules.length && !lostSide) {
             merged = normalizeStrategy({
               ...merged,
-              ...modelBook,
+              ...fromModel(modelBook),
               id: merged.id,
               parents: [a.id, b.id],
               origin: 'merged',
@@ -596,7 +589,7 @@ export default function StrategiesPage() {
         const parsed = parseJsonLoose(text);
         if (!parsed) throw new Error('Could not parse the model response.');
         setDraft(normalizeStrategy({
-          ...parsed,
+          ...fromModel(parsed),
           pair: resolvePair(parsed.pair, desc, pairs.length ? pairs : engine.getSnapshot(), settings),
           origin: 'ai',
           simulated: false,
@@ -733,14 +726,6 @@ export default function StrategiesPage() {
               <ShieldCheck size={14} />
               {autoSet.has(genSymbol) ? 'Auto-trade ON — disarm' : 'Enable auto-trade'}
             </button>
-          </div>
-          <div className="ai-plan-stats">
-            {plan.stats.map((s) => (
-              <div key={s.label} className="mini-stat">
-                <div className="v">{s.value}</div>
-                <div className="k">{s.label}</div>
-              </div>
-            ))}
           </div>
           {plan.levels && (
             <div className="sig-levels">

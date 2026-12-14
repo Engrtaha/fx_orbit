@@ -92,6 +92,23 @@ function tradeFields(s) {
   };
 }
 
+// Fields only the app sets. A model reply (or a document the model read) that
+// echoes `"armed": true` and a passing backtest must not arm a book that never
+// ran one, and a model-chosen id must not overwrite another book.
+const APP_ONLY = ['id', 'armed', 'backtest', 'backtestRuns', 'forward', 'createdAt', 'updatedAt', 'simulated'];
+export function fromModel(parsed) {
+  const out = { ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+  for (const k of APP_ONLY) delete out[k];
+  return out;
+}
+
+// What a model is shown of a book: its rules, not its app state.
+export function forModel(book) {
+  const out = { ...book };
+  for (const k of APP_ONLY) delete out[k];
+  return out;
+}
+
 // One shape for everything the rest of the app touches, so a half-written model
 // response or a legacy record can't leak undefined arrays into the UI.
 export function normalizeStrategy(s = {}) {

@@ -1066,7 +1066,6 @@ table.watch { width: 100%; border-collapse: collapse; }
 .file-chip button:hover { color: #fb4b6a; }
 .gen-bar { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
 .gen-bar .field { min-width: 190px; flex: 1; max-width: 280px; }
-.ai-plan-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin: 2px 0 0; }
 .mini-stat {
   padding: 11px 13px; border-radius: 10px;
   background: rgba(6, 10, 20, 0.55); border: 1px solid rgba(148, 163, 184, 0.09);
@@ -1438,7 +1437,6 @@ select.inp { appearance: none; cursor: pointer; }
   .stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ot-levels { grid-template-columns: 1fr; }
   .strat-cols { grid-template-columns: 1fr; }
-  .ai-plan-stats { grid-template-columns: repeat(2, 1fr); }
   .portfolio-summary { grid-template-columns: repeat(2, 1fr); }
   .session-cards { grid-template-columns: 1fr; }
 }

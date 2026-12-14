@@ -284,3 +284,24 @@ describe('backtest run counter', () => {
     expect(normalizeStrategy({}).backtestRuns).toBe(0);
   });
 });
+
+describe('model replies cannot arm a book', () => {
+  it('drops app-only fields a reply echoes back', () => {
+    const reply = {
+      id: 'st-existing', title: 'Echo', pair: 'EUR/USD', entryRules: ['Buy the 9/21 EMA cross'],
+      armed: true, backtest: { version: 99, passed: true, avgR: 1 }, backtestRuns: 7, forward: { n: 30 }, simulated: true,
+    };
+    const b = book.normalizeStrategy(book.fromModel(reply));
+    expect(b).toMatchObject({ armed: false, backtest: null, backtestRuns: 0, forward: null, simulated: false, title: 'Echo' });
+    expect(b.id).not.toBe('st-existing');
+    expect(b.entryRules).toEqual(['Buy the 9/21 EMA cross']);
+  });
+
+  it('shows a model only the rules, not the backtest or armed state', () => {
+    const shown = book.forModel(book.normalizeStrategy({ id: 'st-1', title: 'T', armed: true, backtest: { passed: true } }));
+    expect(shown).not.toHaveProperty('armed');
+    expect(shown).not.toHaveProperty('backtest');
+    expect(shown).not.toHaveProperty('id');
+    expect(shown.title).toBe('T');
+  });
+});
