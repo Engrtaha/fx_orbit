@@ -364,6 +364,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
             <button
               key={t}
               className={`tf-tab${t === tf ? ' active' : ''}`}
+              aria-pressed={t === tf}
               onClick={() => onTfChange(t)}
             >
               {t}

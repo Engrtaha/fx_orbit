@@ -131,3 +131,13 @@ test('the Settings link is reachable in a short window', async ({ page }) => {
   await link.click();
   await expect(page).toHaveURL(/#\/settings$/);
 });
+
+test('Settings toggles take keyboard focus and switch with the space bar', async ({ page }) => {
+  await page.goto('/#/settings');
+  const box = page.locator('label.tv-toggle input[type=checkbox]').first();
+  const before = await box.isChecked();
+  await box.focus();
+  await expect(box).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(box).toBeChecked({ checked: !before });
+});

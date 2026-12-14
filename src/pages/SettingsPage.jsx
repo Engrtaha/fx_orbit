@@ -284,12 +284,12 @@ export default function SettingsPage() {
         </div>
         <div className="field">
           <label>Default Risk Per Trade (%)</label>
-          <input className="inp" type="number" min="0.1" max="10" step="0.1"
+          <input aria-label="Default Risk Per Trade (%)" className="inp" type="number" min="0.1" max="10" step="0.1"
             value={settings.riskPerTrade} onChange={setField('riskPerTrade')} />
         </div>
         <div className="field">
           <label>Default Trading Pair</label>
-          <select className="inp" value={settings.defaultPair} onChange={setField('defaultPair')}>
+          <select aria-label="Default Trading Pair" className="inp" value={settings.defaultPair} onChange={setField('defaultPair')}>
             {UNIVERSE.map((d) => <option key={d.symbol} value={d.symbol}>{d.symbol}</option>)}
           </select>
         </div>
@@ -387,7 +387,7 @@ export default function SettingsPage() {
         </label>
         <div className="field">
           <label>Bridge server URL</label>
-          <input
+          <input aria-label="Bridge server URL"
             className="inp"
             placeholder="http://localhost:5178"
             value={settings.tvBackendUrl}
@@ -423,14 +423,14 @@ export default function SettingsPage() {
         </p>
         <div className="pills ai-provider-pills">
           {Object.entries(AI_PROVIDERS).map(([id, p]) => (
-            <button key={id} className={`pill${provider === id ? ' active' : ''}`} onClick={() => switchProvider(id)}>
+            <button key={id} className={`pill${provider === id ? ' active' : ''}`} aria-pressed={provider === id} onClick={() => switchProvider(id)}>
               {p.label}
             </button>
           ))}
         </div>
         <div className="field">
           <label>Model</label>
-          <input
+          <input aria-label="Model"
             className="inp"
             list="ai-model-options"
             placeholder={prov.model}
@@ -460,6 +460,7 @@ export default function SettingsPage() {
                     key={m.model}
                     type="button"
                     className={`pill${chosen ? ' active' : ''}`}
+                    aria-pressed={chosen}
                     onClick={() => { setSettings({ ...settings, aiModel: m.model }); setAiTest(null); }}
                   >
                     <b>{m.label}</b>
@@ -484,7 +485,7 @@ export default function SettingsPage() {
           <div className="field">
             <label>API Key</label>
             <div className="inp-wrap">
-              <input
+              <input aria-label="AI API key"
                 className="inp"
                 type={showAiKey ? 'text' : 'password'}
                 placeholder="sk-xxxxxxxxxxxxxxxx"
@@ -503,7 +504,7 @@ export default function SettingsPage() {
         )}
         <div className="field">
           <label>Base URL (OpenAI-compatible)</label>
-          <input className="inp" placeholder={prov.base} value={settings.aiBaseUrl} onChange={setField('aiBaseUrl')} />
+          <input aria-label="Base URL (OpenAI-compatible)" className="inp" placeholder={prov.base} value={settings.aiBaseUrl} onChange={setField('aiBaseUrl')} />
         </div>
         <div className="btn-row">
           <button className="btn primary" onClick={saveAiModel}><Save size={14} /> Save AI Settings</button>
@@ -540,7 +541,7 @@ export default function SettingsPage() {
         </div>
         <div className="inp-wrap search-settings">
           <Search size={14} />
-          <input className="inp" placeholder="Search pairs, indices, stocks…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="inp" aria-label="Search instruments to enable" placeholder="Search pairs, indices, stocks…" value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
         <div className="groups">
           {grouped.map(({ group, items }) => {
@@ -570,7 +571,7 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {toast && <div className="toast"><Check size={14} /> {toast}</div>}
+      {toast && <div className="toast" role="status"><Check size={14} /> {toast}</div>}
     </div>
   );
 }

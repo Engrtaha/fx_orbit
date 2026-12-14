@@ -638,6 +638,7 @@ export default function StrategiesPage() {
             <span className="panel-sub">{files.length}/{MAX_FILES} attached</span>
           </div>
           <textarea
+            aria-label="Describe your strategy"
             className="inp strat-desc"
             placeholder="e.g. liquidity sweep of buy side, inverse fair value gap on inversion, stop loss on the sweep wick, take profit at opposite-side liquidity…"
             value={desc}
@@ -710,7 +711,7 @@ export default function StrategiesPage() {
           <div className="gen-bar">
             <div className="field">
               <label>Instrument</label>
-              <select className="inp" value={genSymbol} onChange={(e) => { setAiSymbol(e.target.value); setSalt(1); }}>
+              <select aria-label="Instrument" className="inp" value={genSymbol} onChange={(e) => { setAiSymbol(e.target.value); setSalt(1); }}>
                 {pairs.map((p) => <option key={p.symbol} value={p.symbol}>{p.symbol} · {p.group}</option>)}
               </select>
             </div>
@@ -879,11 +880,11 @@ export default function StrategiesPage() {
           <div className="field-row">
             <div className="field grow">
               <label>Title</label>
-              <input className="inp" value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} />
+              <input aria-label="Title" className="inp" value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} />
             </div>
             <div className="field">
               <label>Pair</label>
-              <select className="inp" value={edit.pair} onChange={(e) => setEdit({ ...edit, pair: e.target.value })}>
+              <select aria-label="Pair" className="inp" value={edit.pair} onChange={(e) => setEdit({ ...edit, pair: e.target.value })}>
                 {(pairs.length ? pairs : engine.getSnapshot()).map((p) => <option key={p.symbol} value={p.symbol}>{p.symbol}</option>)}
               </select>
             </div>
@@ -919,7 +920,7 @@ export default function StrategiesPage() {
           <div className="field-row">
             <div className="field">
               <label>Setup</label>
-              <select className="inp" value={edit.setup} onChange={(e) => setEdit({ ...edit, setup: e.target.value })}>
+              <select aria-label="Setup" className="inp" value={edit.setup} onChange={(e) => setEdit({ ...edit, setup: e.target.value })}>
                 <option value="reversal">Reversal — enters on sweeps / exhaustion</option>
                 <option value="trend">Trend — enters with the move (EMA cross)</option>
                 <option value="breakout">Breakout — closes beyond the 20-bar range (Donchian)</option>
@@ -948,12 +949,12 @@ export default function StrategiesPage() {
             </div>
             <div className="field">
               <label>Reward : risk (1 : x)</label>
-              <input className="inp" type="number" min="0.5" max="20" step="0.1" placeholder="2.5 (default)"
+              <input aria-label="Reward : risk (1 : x)" className="inp" type="number" min="0.5" max="20" step="0.1" placeholder="2.5 (default)"
                 value={edit.rr} onChange={(e) => setEdit({ ...edit, rr: e.target.value })} />
             </div>
             <div className="field">
               <label>Max hold (hours)</label>
-              <input className="inp" type="number" min="0.1" max="720" step="0.5" placeholder="4 (default)"
+              <input aria-label="Max hold (hours)" className="inp" type="number" min="0.1" max="720" step="0.5" placeholder="4 (default)"
                 value={edit.holdHours} onChange={(e) => setEdit({ ...edit, holdHours: e.target.value })} />
             </div>
           </div>
@@ -963,16 +964,16 @@ export default function StrategiesPage() {
           </span>
           <div className="field">
             <label>Analysis — one paragraph per line</label>
-            <textarea className="inp strat-desc" value={edit.analysis} onChange={(e) => setEdit({ ...edit, analysis: e.target.value })} />
+            <textarea aria-label="Analysis — one paragraph per line" className="inp strat-desc" value={edit.analysis} onChange={(e) => setEdit({ ...edit, analysis: e.target.value })} />
           </div>
           <div className="strat-cols">
             <div className="field">
               <label>Entry rules — one per line</label>
-              <textarea className="inp strat-desc" value={edit.entryRules} onChange={(e) => setEdit({ ...edit, entryRules: e.target.value })} />
+              <textarea aria-label="Entry rules — one per line" className="inp strat-desc" value={edit.entryRules} onChange={(e) => setEdit({ ...edit, entryRules: e.target.value })} />
             </div>
             <div className="field">
               <label>Risk rules — one per line</label>
-              <textarea className="inp strat-desc" value={edit.riskRules} onChange={(e) => setEdit({ ...edit, riskRules: e.target.value })} />
+              <textarea aria-label="Risk rules — one per line" className="inp strat-desc" value={edit.riskRules} onChange={(e) => setEdit({ ...edit, riskRules: e.target.value })} />
             </div>
           </div>
           <div className="btn-row">
@@ -1039,7 +1040,7 @@ export default function StrategiesPage() {
       <input ref={fileRef} type="file" multiple hidden
         onChange={(e) => { const picked = [...e.target.files]; e.target.value = ''; pickFiles(picked); }} />
 
-      {toast && <div className="toast"><Check size={14} /> {toast}</div>}
+      {toast && <div className="toast" role="status"><Check size={14} /> {toast}</div>}
     </div>
   );
 }

@@ -180,10 +180,10 @@ export default function HistoryPage() {
       <div className="hist-controls">
         <div className="pills">
           {FILTERS.map((f) => (
-            <button key={f} className={`pill${filter === f ? ' active' : ''}`} onClick={() => setFilter(f)}>{f}</button>
+            <button key={f} className={`pill${filter === f ? ' active' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f}</button>
           ))}
         </div>
-        <select className="inp sm" value={source} onChange={(e) => setSource(e.target.value)}>
+        <select className="inp sm" aria-label="Filter by source" value={source} onChange={(e) => setSource(e.target.value)}>
           {SOURCES.map((s) => <option key={s}>{s}</option>)}
         </select>
       </div>

@@ -182,19 +182,19 @@ export default function PortfolioPage() {
           <div className="field-row">
             <div className="field">
               <label>Initial Balance ($)</label>
-              <input className="inp" type="number" min="0" step="1"
+              <input aria-label="Initial Balance ($)" className="inp" type="number" min="0" step="1"
                 value={draft.initialBalance}
                 onChange={(e) => setDraft({ ...draft, initialBalance: e.target.value })} />
             </div>
             <div className="field">
               <label>Risk Per Trade (%)</label>
-              <input className="inp" type="number" min="0.1" max="10" step="0.1"
+              <input aria-label="Risk Per Trade (%)" className="inp" type="number" min="0.1" max="10" step="0.1"
                 value={draft.riskPerTrade}
                 onChange={(e) => setDraft({ ...draft, riskPerTrade: e.target.value })} />
             </div>
             <div className="field">
               <label>Active Pair</label>
-              <select className="inp" value={draft.defaultPair}
+              <select aria-label="Active Pair" className="inp" value={draft.defaultPair}
                 onChange={(e) => setDraft({ ...draft, defaultPair: e.target.value })}>
                 {enabled.map((p) => <option key={p.symbol} value={p.symbol}>{p.symbol}</option>)}
               </select>
@@ -335,7 +335,7 @@ export default function PortfolioPage() {
         )}
       </section>
 
-      {toast && <div className="toast"><Check size={14} /> {toast}</div>}
+      {toast && <div className="toast" role="status"><Check size={14} /> {toast}</div>}
     </div>
   );
 }

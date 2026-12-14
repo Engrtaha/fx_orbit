@@ -11,7 +11,8 @@
   --text: #e9effc;
   --ink: #eef4ff;
   --muted: #8291ab;
-  --faint: #55637e;
+  /* 4.5:1 on the panels for small text (was #55637e, 3.1:1). */
+  --faint: #7584a0;
   --cyan: #22d3ee;
   --violet: #8b5cf6;
   --green: #2dd4a7;
@@ -1238,7 +1239,7 @@ table.watch { width: 100%; border-collapse: collapse; }
 .tv-pill {
   display: inline-flex; align-items: center; gap: 6px;
   font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--faint); border: 1px solid var(--line); border-radius: 99px; padding: 3px 10px;
+  color: var(--faint); border: 1px solid var(--border); border-radius: 99px; padding: 3px 10px;
 }
 .tv-pill.on { color: var(--green); border-color: rgba(45, 212, 167, 0.35); background: rgba(45, 212, 167, 0.07); }
 .tv-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
@@ -1413,14 +1414,17 @@ select.inp { appearance: none; cursor: pointer; }
 .group-head .btn:first-of-type { margin-left: auto; }
 .group-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 7px; }
 .pair-check {
-  display: flex; align-items: center; gap: 7px;
+  position: relative; display: flex; align-items: center; gap: 7px;
   font-family: var(--mono); font-size: 11px; color: #9fb0cc;
   background: rgba(6, 10, 20, 0.5); border: 1px solid rgba(148, 163, 184, 0.12);
   padding: 6px 9px; border-radius: 8px; cursor: pointer; transition: all 0.18s ease;
 }
 .pair-check:hover { border-color: rgba(148, 163, 184, 0.35); color: var(--ink); }
 .pair-check.on { color: var(--cyan); border-color: rgba(34, 211, 238, 0.4); background: rgba(34, 211, 238, 0.06); }
-.pair-check input { display: none; }
+/* Hidden from sight, not from the keyboard: display:none took every toggle out
+   of the Tab order. The label shows the focus ring instead. */
+.pair-check input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.pair-check:focus-within { outline: 2px solid var(--cyan); outline-offset: 2px; }
 .toast {
   position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%);
   display: inline-flex; align-items: center; gap: 9px;

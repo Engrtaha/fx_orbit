@@ -315,7 +315,7 @@ export default function NewsPage() {
         <div className="nd-key-row">
           <div className="nd-key">
             <label>Headline provider</label>
-            <select className="inp" value={settings.newsProvider} onChange={(e) => setProvider(e.target.value)}>
+            <select aria-label="Headline provider" className="inp" value={settings.newsProvider} onChange={(e) => setProvider(e.target.value)}>
               {NEWS_PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
             <span className="field-hint">{NEWS_PROVIDERS.find((p) => p.id === settings.newsProvider)?.hint}</span>
@@ -323,7 +323,7 @@ export default function NewsPage() {
           <div className="nd-key">
             <label>News API key</label>
             <div className="inp-wrap">
-              <input
+              <input aria-label="News API key"
                 className="inp"
                 type={showKey ? 'text' : 'password'}
                 placeholder="Paste your provider key"
@@ -344,7 +344,7 @@ export default function NewsPage() {
           {settings.newsProvider === 'finnhub' && (
             <div className="nd-key nd-key-sm">
               <label>Category</label>
-              <select className="inp" value={settings.newsCategory} onChange={(e) => setCategory(e.target.value)}>
+              <select aria-label="Category" className="inp" value={settings.newsCategory} onChange={(e) => setCategory(e.target.value)}>
                 {NEWS_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
@@ -708,7 +708,7 @@ export default function NewsPage() {
       <input ref={fileRef} type="file" accept="image/*" hidden
         onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} />
 
-      {toast && <div className="toast"><Check size={14} /> {toast}</div>}
+      {toast && <div className="toast" role="status"><Check size={14} /> {toast}</div>}
     </div>
   );
 }

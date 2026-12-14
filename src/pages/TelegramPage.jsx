@@ -116,7 +116,7 @@ export default function TelegramPage() {
         <div className="field">
           <label>Bot token</label>
           <div className="inp-wrap">
-            <input
+            <input aria-label="Telegram bot token"
               className="inp"
               type={showToken ? 'text' : 'password'}
               placeholder="123456789:AAH…"
@@ -134,7 +134,7 @@ export default function TelegramPage() {
 
         <div className="field">
           <label>Chat ID</label>
-          <input
+          <input aria-label="Chat ID"
             className="inp"
             placeholder="123456789 or -1001234567890"
             value={settings.telegramChatId}
@@ -231,7 +231,7 @@ export default function TelegramPage() {
         )}
       </section>
 
-      {toast && <div className="toast"><Check size={14} /> {toast}</div>}
+      {toast && <div className="toast" role="status"><Check size={14} /> {toast}</div>}
     </div>
   );
 }

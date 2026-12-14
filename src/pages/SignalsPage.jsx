@@ -257,7 +257,7 @@ export default function SignalsPage() {
         </p>
 
         <div className="sig-select-wrap">
-          <select className="sig-select" value={pair} onChange={(e) => { setPair(e.target.value); setResult(null); }}>
+          <select className="sig-select" aria-label="Instrument" value={pair} onChange={(e) => { setPair(e.target.value); setResult(null); }}>
             {pairs.map((p) => {
               const shut = weekend && !p.alwaysOpen;
               return (
@@ -271,7 +271,7 @@ export default function SignalsPage() {
         </div>
 
         <div className="sig-select-wrap">
-          <select className="sig-select" value={effTf} onChange={(e) => setTf(e.target.value)}>
+          <select className="sig-select" aria-label="Timeframe" value={effTf} onChange={(e) => setTf(e.target.value)}>
             {TIMEFRAMES.map((t) => {
               const ok = allowedTfs.includes(t);
               return (
@@ -305,8 +305,8 @@ export default function SignalsPage() {
         )}
 
         <div className="sig-mode">
-          <button className={`mode-btn${mode === 'my' ? ' on' : ''}`} onClick={() => setMode('my')}>My Strategy</button>
-          <button className={`mode-btn${mode === 'ai' ? ' on' : ''}`} onClick={() => setMode('ai')}>AI Best Strategy</button>
+          <button className={`mode-btn${mode === 'my' ? ' on' : ''}`} aria-pressed={mode === 'my'} onClick={() => setMode('my')}>My Strategy</button>
+          <button className={`mode-btn${mode === 'ai' ? ' on' : ''}`} aria-pressed={mode === 'ai'} onClick={() => setMode('ai')}>AI Best Strategy</button>
         </div>
 
         {weekend && (
@@ -614,7 +614,7 @@ export default function SignalsPage() {
         </section>
       )}
 
-      {toast && <div className="toast"><Check size={14} /> {toast}</div>}
+      {toast && <div className="toast" role="status"><Check size={14} /> {toast}</div>}
     </div>
   );
 }
