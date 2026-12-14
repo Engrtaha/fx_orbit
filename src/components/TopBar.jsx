@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, Globe, Moon } from 'lucide-react';
-import { SESSIONS, fmt, marketClosed, reopenLabel, sessionOpen } from '../data/marketEngine';
+import { SESSIONS, engine, fmt, marketClosed, reopenLabel, sessionOpen } from '../data/marketEngine';
+import { loadSettings } from '../data/settings';
 import { getTvStatus, subscribeTvStatus } from '../data/tvClient';
 import { Badges, Delta } from './shared';
 
-export default function TopBar({ pairs, selected, eyebrow = 'FxOrbit Terminal', title = 'Market Analysis' }) {
+// Holds the price subscription itself, so a tick re-renders the bar and not the
+// whole layout and the page under it (History recomputed every stat 4x a second).
+export default function TopBar({ eyebrow = 'FxOrbit Terminal', title = 'Market Analysis' }) {
+  const [pairs, setPairs] = useState(() => engine.getSnapshot());
+  useEffect(() => engine.subscribe(setPairs), []);
+  const { defaultPair } = loadSettings();
+  const selected = pairs.find((p) => p.symbol === defaultPair) ?? pairs[0];
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
   const [now, setNow] = useState(() => new Date());

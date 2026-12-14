@@ -17,7 +17,7 @@ const SessionsPage = lazy(() => import('./pages/SessionsPage'));
 const TelegramPage = lazy(() => import('./pages/TelegramPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 import { engine } from './data/marketEngine';
-import { loadSettings, subscribeSettings } from './data/settings';
+import { subscribeSettings } from './data/settings';
 import { loadLibrary } from './data/strategyBook';
 import { syncTvFeed } from './data/tvClient';
 import { tickSignals, syncSignalOutcomes } from './data/signalEngine';
@@ -128,21 +128,15 @@ function useEngineLock() {
 }
 
 function Layout() {
-  const [pairs, setPairs] = useState(() => engine.getSnapshot());
   const location = useLocation();
   const role = useEngineLock();
-
-  useEffect(() => engine.subscribe(setPairs), []);
-
-  const { defaultPair } = loadSettings();
-  const selected = pairs.find((p) => p.symbol === defaultPair) ?? pairs[0];
   const t = TITLES[location.pathname] ?? TITLES['/'];
 
   return (
     <div className="app">
       <Sidebar />
       <div className="main">
-        <TopBar pairs={pairs} selected={selected} eyebrow={t.eyebrow} title={t.title} />
+        <TopBar eyebrow={t.eyebrow} title={t.title} />
         {/* keyed by route so navigating away from a failed page clears its error */}
         {role === 'waiting' ? (
           <div className="page">
