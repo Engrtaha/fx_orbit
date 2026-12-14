@@ -12,5 +12,5 @@ const sqlite = usePg ? null : await import('./sqlite.js');
 
 export const backend = usePg ? 'postgres' : 'sqlite';
 export const { initDb, closeDb, dbStatus } = usePg ? pg : sqlite;
-export const { saveNewsItems, recentNews, newsCount } = usePg ? pgNews : sqlite;
+export const { saveNewsItems, recentNews, newsCount, pruneCalendar } = usePg ? pgNews : sqlite;
 export const { saveTrades, loadTrades, tradeCount } = usePg ? pgTrades : sqlite;

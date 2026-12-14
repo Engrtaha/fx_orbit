@@ -56,11 +56,16 @@ export async function scoreHeadlines(items) {
     return items;
   }
   const heads = items.filter((i) => i.kind === 'headline' && i.title);
-  const todo = [...new Set(heads.map((i) => i.title).filter((t) => !reads.has(t)))];
+  let todo = [...new Set(heads.map((i) => i.title).filter((t) => !reads.has(t)))];
+  // Clear a full cache before deciding what to score: clearing after dropped
+  // the labels of this response's already-cached headlines.
+  if (todo.length && reads.size + todo.length > MAX_CACHE) {
+    reads.clear();
+    todo = [...new Set(heads.map((i) => i.title))];
+  }
   if (todo.length) {
     try {
       const out = await classify(todo);
-      if (reads.size + todo.length > MAX_CACHE) reads.clear();
       todo.forEach((t, k) => {
         const r = out[k];
         reads.set(t, r && r.score >= MIN_SCORE ? LABELS[String(r.label).toLowerCase()] ?? null : null);

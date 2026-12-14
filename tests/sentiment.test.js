@@ -23,4 +23,14 @@ describe('optional headline sentiment model', () => {
     await scoreHeadlines([{ kind: 'headline', title: 'Euro area GDP beats forecasts' }]);
     expect(seen.filter((t) => t === 'Euro area GDP beats forecasts')).toHaveLength(1); // read once
   });
+
+  it('keeps every label of a response when the full cache is cleared', async () => {
+    setClassifier(async (texts) => texts.map(() => ({ label: 'positive', score: 0.99 })));
+    // Fill the cache to its 5000-title cap, then send 180 cached + 20 new.
+    const old = Array.from({ length: 4990 }, (_, k) => ({ kind: 'headline', title: `old ${k}` }));
+    await scoreHeadlines(old);
+    const batch = [...old.slice(0, 180), ...Array.from({ length: 20 }, (_, k) => ({ kind: 'headline', title: `new ${k}` }))];
+    const out = await scoreHeadlines(batch);
+    expect(out.filter((i) => i.modelSentiment === 'bullish')).toHaveLength(200);
+  });
 });

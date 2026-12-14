@@ -75,7 +75,18 @@ export async function recentNews({ limit = 100, feed = null, currency = null, im
      ORDER BY time DESC LIMIT $${params.length}`,
     params,
   );
-  return res?.rows ?? [];
+  // pg returns BIGINT as a string; the client filters on Number.isFinite(time).
+  return (res?.rows ?? []).map((r) => ({ ...r, time: Number(r.time) }));
+}
+
+// Same as the SQLite store: drop a calendar source's rows in [from, to] that
+// the latest pull no longer lists.
+export async function pruneCalendar(prefix, keepIds, from, to) {
+  const res = await query(
+    `DELETE FROM news_items WHERE kind = 'event' AND id LIKE $1 AND time BETWEEN $2 AND $3 AND NOT (id = ANY($4))`,
+    [`${prefix}%`, from, to, keepIds],
+  );
+  return res?.rowCount ?? 0;
 }
 
 export async function newsCount() {

@@ -18,11 +18,12 @@ import {
   TF_TO_TV, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES, BACKTEST_MAX_CANDLES, createResubscriber,
 } from './feed.js';
 import { deepCandles, deepInstrument } from './history.js';
+import { decodeEntities, orderFeed, utcUnix } from './newsParse.js';
 import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
 import { brokerStatus, placeOrder } from './broker.js';
 import {
   backend, initDb, closeDb, dbStatus,
-  saveNewsItems, recentNews, newsCount, saveTrades, loadTrades, tradeCount,
+  saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades, tradeCount,
 } from './db/store.js';
 
 const PORT = Number(process.env.TV_PORT || 5178);
@@ -76,15 +77,17 @@ const AV_FX_LINK = /\b(dollar|euro|yen|pound|franc|loonie|aud|nzd|usd|eur|jpy|gb
 
 // Plain-English names for the codes. Multi-word names first, and each match is
 // masked, so "Canadian dollar" tags CAD without also tagging USD.
+// Keep in step with the currency rows of NAME_PATTERNS in src/data/newsEngine.js:
+// the server tagged "BoC holds rates" with no currency, so the desk hid it.
 const CCY_NAMES = [
-  ['CAD', /\b(?:canadian dollar|loonie|bank of canada)\b/gi],
-  ['AUD', /\b(?:australian dollar|aussie|reserve bank of australia|rba)\b/gi],
+  ['CAD', /\b(?:canadian dollar|loonie|bank of canada|boc)\b/gi],
+  ['AUD', /\b(?:australian dollar|aussie dollar|aussie|rba|reserve bank of australia)\b/gi],
   ['NZD', /\b(?:new zealand dollar|kiwi|rbnz)\b/gi],
-  ['CHF', /\b(?:swiss franc|franc|snb)\b/gi],
-  ['GBP', /\b(?:sterling|pound|bank of england|boe)\b/gi],
-  ['JPY', /\b(?:yen|bank of japan|boj)\b/gi],
-  ['EUR', /\b(?:euro area|eurozone|euro|ecb)\b/gi],
-  ['USD', /\b(?:dollar|greenback|federal reserve|fomc|fed)\b/gi],
+  ['CHF', /\b(?:swiss franc|swissie|snb|franc)\b/gi],
+  ['GBP', /\b(?:british pound|pound sterling|sterling|pound|cable|bank of england|boe|gilts?)\b/gi],
+  ['JPY', /\b(?:japanese yen|yen|bank of japan|boj)\b/gi],
+  ['EUR', /\b(?:euro area|eurozone|euro|ecb|lagarde)\b/gi],
+  ['USD', /\b(?:u\.?s\.? dollar|us dollar|dollar|greenback|federal reserve|fomc|fed|powell|treasur(?:y|ies))\b/gi],
   ['XAU', /\b(?:gold|bullion)\b/gi],
   ['XAG', /\bsilver\b/gi],
 ];
@@ -177,7 +180,10 @@ async function avItems({ token, topics, limit }) {
   if (!res.ok) throw new Error(`Alpha Vantage HTTP ${res.status}`);
   if (body?.['Error Message']) throw new Error(String(body['Error Message']));
   if (body?.Information) throw new Error(String(body.Information));
-  return (body?.feed ?? []).map(avItem).filter((i) => i.time && i.title).sort((a, b) => b.time - a.time);
+  // A throttle reply under 'Note' (or any other shape) has no feed: an error,
+  // so the cached desk is served instead of an empty one.
+  if (!Array.isArray(body?.feed)) throw new Error(String(body?.Note ?? 'Alpha Vantage returned no feed'));
+  return body.feed.map(avItem).filter((i) => i.time && i.title).sort((a, b) => b.time - a.time);
 }
 
 async function finnhubItems({ token, category, from, to }) {
@@ -187,7 +193,7 @@ async function finnhubItems({ token, category, from, to }) {
   try {
     const cal = await fhGet('/calendar/economic', { from, to }, token);
     for (const e of cal.economicCalendar ?? []) {
-      const time = toUnix(e.time ?? e.date);
+      const time = utcUnix(e.time ?? e.date);
       const title = String(e.event ?? e.title ?? '').trim();
       if (!time || !title) continue;
       items.push({
@@ -301,12 +307,6 @@ const RSS_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.
 const RSS_HIGH = /\b(FED|FOMC|ECB|BOJ|BOE|SNB|RBA|RBNZ|CENTRAL BANK|INTEREST RATES?|RATE CUT|RATE HIKE|RATE DECISION|CPI|PPI|INFLATION|PAYROLLS?|NFP|UNEMPLOYMENT|JOBLESS|GDP|RECESSION|YIELDS?|TREASUR\w*|TARIFFS?|SANCTIONS?|INTERVENTION|DEFAULTS?|CRISIS)\b/i;
 const RSS_MED = /\b(PMI|RETAIL|PRODUCTION|MANUFACTURING|TRADE|SENTIMENT|CONFIDENCE|BONDS?|STOCKS?|EQUITIES|EARNINGS|OILS?|GOLD|SILVER|DOLLAR|EURO|YEN|POUND|FRANC|BUDGET|HOUSING|CONSUMER|JOBS|EMPLOYMENT|INVENTORIES|CRYPTO|BITCOIN|NASDAQ|DOW)\b/i;
 
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-const decodeEntities = (s) => s
-  .replace(/&#x([0-9a-f]+);/gi, (m, h) => String.fromCodePoint(parseInt(h, 16)))
-  .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
-  .replace(/&(amp|lt|gt|quot|apos|nbsp);/gi, (m, e) => ENTITIES[e.toLowerCase()]);
-
 const rssText = (v) => decodeEntities(
   String(v ?? '')
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
@@ -391,9 +391,25 @@ async function rssItems() {
 // pulls are cached and stale data beats an empty desk when the quota runs out.
 const newsCache = new Map();
 
-async function cachedFeed(name, freshMs, load) {
+// Two tabs opening the News page at once share one upstream call (one of
+// Alpha Vantage's 25 a day), not one each.
+const newsLoading = new Map();
+
+function cachedFeed(name, freshMs, load) {
   const hit = newsCache.get(name);
-  if (hit && Date.now() - hit.at < freshMs) return { items: hit.items, warnings: hit.warnings ?? [], at: hit.at, stale: false };
+  if (hit && Date.now() - hit.at < freshMs) return Promise.resolve({ items: hit.items, warnings: hit.warnings ?? [], at: hit.at, stale: false });
+  let pending = newsLoading.get(name);
+  if (!pending) {
+    pending = loadFeed(name, load).finally(() => newsLoading.delete(name));
+    newsLoading.set(name, pending);
+  }
+  return pending;
+}
+
+async function loadFeed(name, load) {
+  const hit = newsCache.get(name);
+  // A key or topic list seen once must not stay in memory forever.
+  if (newsCache.size > 20) for (const k of [...newsCache.keys()].slice(0, newsCache.size - 20)) newsCache.delete(k);
   try {
     const loaded = await load();
     const items = Array.isArray(loaded) ? loaded : loaded.items;
@@ -466,9 +482,7 @@ async function newsFeed({ sources, token, newsProvider, topics, category, from, 
   // Current and recent items lead the feed; scheduled events follow soonest-first,
   // so the desk reads what happened before what is coming.
   const nowSec = Math.floor(Date.now() / 1000);
-  const past = deduped.filter((i) => i.time <= nowSec).sort((a, b) => b.time - a.time);
-  const future = deduped.filter((i) => i.time > nowSec).sort((a, b) => a.time - b.time);
-  return { items: await scoreHeadlines([...past, ...future].slice(0, 200)), warnings, meta };
+  return { items: await scoreHeadlines(orderFeed(deduped, nowSec)), warnings, meta };
 }
 
 const json = (res, code, body) => {
@@ -629,7 +643,14 @@ async function handle(req, res) {
     try {
       const feed = await newsFeed(params);
       // Archive every pulled item into PostgreSQL; the response never blocks on it.
-      void saveNewsItems(feed.items).catch(() => { /* offline mode */ });
+      void saveNewsItems(feed.items)
+        .then(() => {
+          // ForexFactory ids carry the time, so a rescheduled event arrives as a
+          // new row; drop archived FF rows in the pulled week it no longer lists.
+          const ff = feed.items.filter((i) => String(i.id).startsWith('FF:'));
+          return ff.length ? pruneCalendar('FF:', ff.map((i) => i.id), Math.min(...ff.map((i) => i.time)), Math.max(...ff.map((i) => i.time))) : 0;
+        })
+        .catch(() => { /* offline mode */ });
       return json(res, 200, {
         ok: true,
         fetchedAt: Math.floor(now / 1000),

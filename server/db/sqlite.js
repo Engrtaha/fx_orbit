@@ -251,6 +251,21 @@ export async function recentNews({ limit = 100, feed = null, currency = null, im
   }));
 }
 
+// Deletes rows of one calendar source (id prefix) inside [from, to] whose ids
+// the latest pull no longer lists: the old times of rescheduled events.
+export async function pruneCalendar(prefix, keepIds, from, to) {
+  const keep = new Set(keepIds);
+  return withDb((d) => {
+    const rows = d.prepare("SELECT id FROM news_items WHERE kind = 'event' AND id LIKE ? AND time BETWEEN ? AND ?")
+      .all(`${prefix}%`, from, to);
+    const gone = rows.map((r) => r.id).filter((id) => !keep.has(id));
+    if (!gone.length) return 0;
+    const del = d.prepare('DELETE FROM news_items WHERE id = ?');
+    inTransaction(d, () => { for (const id of gone) del.run(id); });
+    return gone.length;
+  }) ?? 0;
+}
+
 export async function newsCount() {
   return withDb((d) => d.prepare('SELECT count(*) AS n FROM news_items').get().n) ?? 0;
 }
