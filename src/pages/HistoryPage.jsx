@@ -216,7 +216,7 @@ export default function HistoryPage() {
                   <td><span className={`side-badge ${t.side === 'BUY' ? 'buy' : 'sell'}`}>{t.side}</span></td>
                   <td className="num">{fmt(t.entry, dec)}</td>
                   <td className="num">{t.status === 'open' ? <span className="pulse-dot" /> : fmt(t.exit, dec)}</td>
-                  <td className="num dim">{fmt(t.sl, dec)} / {fmt(t.tp, dec)}</td>
+                  <td className="num dim">{fmt(t.sl, dec)} / {t.tp > 0 ? fmt(t.tp, dec) : 'trail'}</td>
                   <td className={`num ${t.status === 'open' ? '' : t.pips >= 0 ? 'up' : 'down'}`}>
                     {t.status === 'open' ? '—' : `${t.pips >= 0 ? '+' : ''}${t.pips}`}
                   </td>

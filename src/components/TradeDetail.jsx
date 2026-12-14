@@ -126,6 +126,7 @@ export default function TradeDetail({ trade, onClose }) {
     if (view.closed) lines.push([trade.exit, '#fbbf24', LineStyle.Dotted, 'Exit']);
     else if (view.s) lines.push([view.s.mid, '#e9effc', LineStyle.Dotted, 'Live']);
     for (const [price, color, style, title] of lines) {
+      if (!(price > 0)) continue; // no target on a trailing trade
       cs.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title });
     }
 
@@ -161,8 +162,9 @@ export default function TradeDetail({ trade, onClose }) {
     };
   }, [trade, view]);
 
-  const risk = Math.abs(trade.entry - trade.sl);
-  const reward = Math.abs(trade.tp - trade.entry);
+  // The first stop: a trailing stop moves sl. A trailing trade has no target.
+  const risk = Math.abs(trade.entry - (trade.context?.initialSl ?? trade.sl));
+  const reward = trade.tp > 0 ? Math.abs(trade.tp - trade.entry) : null;
 
   return (
     <div className="td-overlay" onClick={onClose} role="presentation">
@@ -193,11 +195,11 @@ export default function TradeDetail({ trade, onClose }) {
           <Cell k="Entry"><span className="num">{fmt(trade.entry, view.dec)}</span></Cell>
           <Cell k="Exit">{view.closed ? <span className="num">{fmt(trade.exit, view.dec)}</span> : <span className="dim">—</span>}</Cell>
           <Cell k="Stop loss"><span className="num" style={{ color: 'var(--red)' }}>{fmt(trade.sl, view.dec)}</span></Cell>
-          <Cell k="Take profit"><span className="num" style={{ color: 'var(--green)' }}>{fmt(trade.tp, view.dec)}</span></Cell>
+          <Cell k="Take profit"><span className="num" style={{ color: 'var(--green)' }}>{trade.tp > 0 ? fmt(trade.tp, view.dec) : 'Trailing stop'}</span></Cell>
           <Cell k="Pips">{view.closed ? <span className={`num ${trade.pips >= 0 ? 'up' : 'down'}`}>{trade.pips >= 0 ? '+' : ''}{trade.pips}</span> : <span className="dim">—</span>}</Cell>
           <Cell k="P&L">{view.closed ? <span className={`num ${trade.pnl >= 0 ? 'up' : 'down'}`}>{trade.pnl >= 0 ? '+' : ''}{fmt(trade.pnl, 2)} USD</span> : <span className="dim">—</span>}</Cell>
           <Cell k="Lots"><span className="num">{trade.lots}</span></Cell>
-          <Cell k="Planned R:R"><span className="num">{(reward / Math.max(risk, 1e-9)).toFixed(2)}</span></Cell>
+          <Cell k="Planned R:R"><span className="num">{reward == null ? '—' : (reward / Math.max(risk, 1e-9)).toFixed(2)}</span></Cell>
           <Cell k="Opened"><span className="num">{utc(trade.openedAt)} UTC</span></Cell>
           <Cell k="Closed">{view.closed ? <span className="num">{utc(trade.closedAt)} UTC</span> : <span className="dim">still open</span>}</Cell>
           <Cell k="Duration"><span className="num">{duration(view.endMs - trade.openedAt)}</span></Cell>

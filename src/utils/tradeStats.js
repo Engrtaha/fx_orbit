@@ -140,14 +140,15 @@ export function sampleSeries(points, max = 160) {
   return [...keep].sort((a, b) => a - b).map((i) => points[i]);
 }
 
-// Counts of results per R bucket (width `step`), clamped to [lo, hi] so one
-// outlier does not flatten the rest: [{ from, to, count }].
+// Counts of results per R bucket (from, to] of width `step`, clamped to
+// [lo, hi] so one outlier does not flatten the rest: [{ from, to, count }].
+// Right-closed, so a flat 0R exit sits with the losses, as the win rate counts it.
 export function rBuckets(rs, { step = 0.5, lo = -2, hi = 5 } = {}) {
   const n = Math.round((hi - lo) / step);
   const out = Array.from({ length: n }, (_, i) => ({ from: +(lo + i * step).toFixed(2), to: +(lo + (i + 1) * step).toFixed(2), count: 0 }));
   for (const r of rs) {
     if (!Number.isFinite(r)) continue;
-    const i = Math.min(n - 1, Math.max(0, Math.floor((r - lo) / step)));
+    const i = Math.min(n - 1, Math.max(0, Math.ceil((r - lo) / step - 1e-9) - 1));
     out[i].count += 1;
   }
   return out;

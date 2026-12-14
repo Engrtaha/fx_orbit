@@ -20,10 +20,12 @@ describe('chart data', () => {
   });
 
   it('counts results per half-R, clamping outliers into the end buckets', () => {
-    const b = rBuckets([-1, -1, 2.5, 2.6, 40, -9]);
+    const b = rBuckets([-1, -1, 0, 2.5, 2.6, 40, -9]);
     expect(b[0]).toMatchObject({ from: -2, count: 1 }); // -9
-    expect(b.find((x) => x.from === -1).count).toBe(2);
-    expect(b.find((x) => x.from === 2.5).count).toBe(2);
+    expect(b.find((x) => x.to === -1).count).toBe(2); // (-1.5, -1]
+    expect(b.find((x) => x.to === 0).count).toBe(1); // a flat exit sits with the losses
+    expect(b.find((x) => x.to === 2.5).count).toBe(1);
+    expect(b.find((x) => x.to === 3).count).toBe(1);
     expect(b.at(-1).count).toBe(1); // 40
   });
 

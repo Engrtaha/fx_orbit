@@ -37,8 +37,10 @@ date and commit while it stays pre-1.0.
 - Lab rerun on the long history (pair spread, weekend close, 48-bar time stop,
   200 bars for trailing books): 4 pairs × 15m/1H/4H × 9 rule versions = 108
   combinations. 13 passed.
-  - **None passed on 15m** over 2 years, so the earlier 15m passes on 2.5 months
-    of bars were luck.
+  - **None passed on 15m** over 2 years. The earlier 15m passes on 2.5 months of
+    bars did not hold up on longer history.
+  - Every failure was on average R or profit factor; the rolling-window check
+    decided none of them.
   - On 1H, only USD/JPY SuperTrend passed (483 trades over 5 years).
   - Most passes are XAU/USD 4H (8 of 9 versions). That history is TradingView's
     2023–2026, which spans gold's long rally.

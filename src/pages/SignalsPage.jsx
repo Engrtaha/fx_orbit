@@ -423,7 +423,8 @@ export default function SignalsPage() {
           const pips = +live.pips.toFixed(1);
           const pnl = +live.pnl.toFixed(2);
           const dir = trade.side === 'BUY' ? 1 : -1;
-          const span = Math.abs(trade.tp - trade.entry) || 1;
+          // A trailing trade has no target: progress reads against the first stop's distance × 2.
+          const span = (trade.tp > 0 ? Math.abs(trade.tp - trade.entry) : 2 * Math.abs(trade.entry - (trade.context?.initialSl ?? trade.sl))) || 1;
           const frac = Math.min(1, Math.max(0, ((mark - trade.entry) * dir) / span));
           const pip = engine.pipFor(trade.symbol);
           const SideIcon = trade.side === 'BUY' ? ArrowUpRight : ArrowDownRight;
@@ -442,11 +443,11 @@ export default function SignalsPage() {
               <div className="ot-levels">
                 <div className="ot-box"><span>Entry</span><b>{fmt(trade.entry, dec)}</b></div>
                 <div className="ot-box"><span>Stop Loss</span><b className="dn">{fmt(trade.sl, dec)}</b></div>
-                <div className="ot-box"><span>Take Profit</span><b className="up">{fmt(trade.tp, dec)}</b></div>
+                <div className="ot-box"><span>Take Profit</span><b className="up">{trade.tp > 0 ? fmt(trade.tp, dec) : 'Trailing'}</b></div>
               </div>
               <div className="sig-prog"><i style={{ width: `${Math.round(frac * 100)}%` }} /></div>
               <div className="sig-row-foot">
-                <span>to TP {(Math.abs(trade.tp - mark) / pip).toFixed(1)}p</span>
+                {trade.tp > 0 && <span>to TP {(Math.abs(trade.tp - mark) / pip).toFixed(1)}p</span>}
                 <span>to SL {(Math.abs(trade.sl - mark) / pip).toFixed(1)}p</span>
                 <span>opened {ago(trade.openedAt)}</span>
                 <span>{Number(trade.lots || 0).toFixed(4)} lots</span>

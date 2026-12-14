@@ -79,8 +79,8 @@ export function RHistogram({ buckets, height = 130 }) {
   const max = Math.max(...buckets.map((b) => b.count));
   const bw = W / buckets.length;
   const h = hoverAt == null ? null : buckets[hoverAt];
-  const zeroAt = buckets.findIndex((b) => b.from >= 0);
-  const edgeLabel = (b, k) => (k === 0 ? `≤ ${b.to}R` : k === buckets.length - 1 ? `≥ ${b.from}R` : `${b.from} to ${b.to}R`);
+  const zeroAt = buckets.findIndex((b) => b.from >= 0); // first bucket above 0R
+  const edgeLabel = (b, k) => (k === 0 ? `≤ ${b.to}R` : k === buckets.length - 1 ? `> ${b.from}R` : `over ${b.from} to ${b.to}R`);
   return (
     <div className="tc-wrap" style={{ height: height + 18 }}>
       <svg ref={ref} viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" className="tc-svg" style={{ height }}
@@ -97,7 +97,7 @@ export function RHistogram({ buckets, height = 130 }) {
       <div className="tc-ticks abs">
         <span style={{ left: 0 }}>≤ {buckets[0].to}R</span>
         {zeroAt > 0 && zeroAt < buckets.length && <span style={{ left: `${(zeroAt / buckets.length) * 100}%`, transform: 'translateX(-50%)' }}>0R</span>}
-        <span style={{ right: 0 }}>≥ {buckets.at(-1).from}R</span>
+        <span style={{ right: 0 }}>&gt; {buckets.at(-1).from}R</span>
       </div>
       {h && (
         <div className="tc-tip" style={{ left: `${((hoverAt + 0.5) / buckets.length) * 100}%` }}>
