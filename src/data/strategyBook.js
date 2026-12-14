@@ -99,6 +99,9 @@ export function normalizeStrategy(s = {}) {
       : (detectTimeframes(s) ?? []),
     armed: !!s.armed,
     simulated: !!s.simulated,
+    // Last backtest summary (StrategiesPage); the engine trades an armed book
+    // only while this says passed.
+    backtest: s.backtest && typeof s.backtest === 'object' && !Array.isArray(s.backtest) ? s.backtest : null,
     ...tradeFields(s),
     createdAt: Number.isFinite(s.createdAt) ? s.createdAt : stamp,
     updatedAt: Number.isFinite(s.updatedAt) ? s.updatedAt : stamp,
@@ -150,8 +153,13 @@ const BEAR_WORDS = /\b(?:bear(?:ish)?s?|short(?:ing)?s?|sell(?:ing)?s?|red|downs
 
 // The directions a strategy's own rules trade (['bull'], ['bear'] or both).
 // A book with neither word set is treated as direction-neutral, not broken.
+// Phrases that use a direction word without naming a trade direction:
+// "short-term", "sell-side liquidity", "long wick" would otherwise make a
+// sell-only book also buy.
+const NOT_DIRECTION = /\b(?:(?:short|long)[- ]?(?:term|dated|range)|(?:buy|sell)[- ]side|(?:long|short)(?:er|est)?\s+(?:wicks?|tails?|shadows?|bodies|body|candles?|bars?|lookbacks?|periods?|emas?|smas?|ma))\b/gi;
+
 export function bookDirections(s) {
-  const text = [...toList(s?.entryRules), ...toList(s?.riskRules)].join(' ');
+  const text = [...toList(s?.entryRules), ...toList(s?.riskRules)].join(' ').replace(NOT_DIRECTION, ' ');
   const dirs = [];
   if (BULL_WORDS.test(text)) dirs.push('bull');
   if (BEAR_WORDS.test(text)) dirs.push('bear');

@@ -5,7 +5,7 @@
 
 import { query } from './index.js';
 
-const COLS = [
+export const COLS = [
   'id', 'kind', 'feed', 'time', 'title', 'summary', 'url', 'source', 'impact',
   'sentiment', 'confidence', 'currencies', 'topics', 'currency', 'actual',
   'estimate', 'previous', 'unit',

@@ -4,6 +4,169 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-15 — Honest numbers and account risk limits
+
+### Added
+
+- **Backtests you can trust more:** a strategy must also make money on the most
+  recent 30% of its history (held out), reach a minimum profit factor (default
+  1.2) and trade at least 30 times (both settings). Results show the win rate
+  next to the win rate needed to break even at the R actually made, and a
+  95th-percentile drawdown from 1000 reshuffles of the trades (marked rough under
+  200 trades). Backtests close FX/index trades before the weekend, as live does.
+- **Account risk limits** (Settings → Trading Preferences): a daily loss limit
+  (default 3% of the day's starting balance, open losses included) that stops new
+  entries until 00:00 UTC, and a cap on positions leaning the same way on one
+  currency (default 2; active signals count). Refused trades and signals say why.
+- **Journal:** each trade's best and worst move (MFE/MAE, in R) is stored when it
+  closes; History shows expectancy, breakeven vs actual win rate, average win and
+  loss in R, the longest losing streak and the average best move.
+
+### Changed
+
+- **Time stops are enforced:** a trade with a maximum hold (a strategy's
+  "exit after N hours", the News desk horizon) closes at the market when it runs
+  out, and the backtest applies the same rule.
+- **No more blur layers:** the ~15 `backdrop-filter` panels over the fixed
+  full-screen background were re-composited on every price tick and froze the
+  app in macOS fullscreen; panels are now opaque enough to stand without them.
+- **Live fills pay the spread:** buys fill at mid + spread, sells at mid − spread,
+  for trades and signals, matching the backtest. Paper P&L is lower and honest.
+- Reversal strategies size their stop from their own timeframe's ATR, as the
+  backtest does.
+
+### Fixed
+
+- A price tick can no longer open a higher-timeframe bar at the tick price; the
+  feed's next 1m candle rolls bars with its own open. The chart repaints when the
+  engine swaps in TradingView's own bars.
+- The News desk says why a trade was refused (limits, no live price) instead of
+  "Instrument unavailable". A trade placed from the News desk is not held by the
+  news pause, which exists for automatic entries and signals.
+- The same-currency cap counts FX pairs and metals only; an index, stock or coin
+  quoted in USD is not a dollar bet.
+- A daily-loss pause says so on Signals, with today's figure.
+- A restored open trade whose stop was passed while the app was closed fills at
+  its stop on the first live price, not at the whole gap.
+- Strategy entries happen only on the bar that just closed (reversals no longer
+  enter up to 3 bars late; a reload or a late arm no longer re-trades an old
+  cross). A backtest that finishes after its book was edited is dropped.
+- An empty calendar reply no longer switches the news pause off; headlines with
+  no identifiable currency no longer move every pair's news bias.
+- The refetch on bar close runs once at a time and keeps the forming bar when
+  the reply lags; an older client can no longer erase a trade's stored context.
+
+## 2026-12-15 — Backtested strategies, trade reasons, news pause, true charts
+
+### Added
+
+- **Strategies are backtested before they trade.** Auto-trade runs the book's own
+  rule over up to 5000 past bars of its timeframe (TradingView history through the
+  bridge), with the live stop/target math and the spread charged. It arms only with
+  at least 20 trades and a positive average R; the card shows trades, win rate,
+  R/trade, profit factor and max drawdown. Changing a book's trading rules disarms
+  it until it passes again, and the engine ignores an armed book without a pass.
+- **Every trade records why it was taken** (`trade_history.context`): RSI,
+  momentum, score, spread, ATR, session, hour, news bias, and the caller's setup
+  (strategy, momentum, news, AI vs engine signal). History → *What works* groups
+  closed trades by setup, source, AI vs engine, session, news alignment or
+  instrument, in R and P&L.
+- **Entries pause around high-impact news.** No new trade or signal on an
+  instrument from 15 minutes before to 15 minutes after a high-impact release on
+  either currency (Settings → Trading Preferences; 0 turns it off). The calendar is
+  refreshed every 5 minutes on every page, and Signals shows the pause.
+- `npm run db:delete-trade -- <id>` removes a trade and blocks it from being
+  written back by a stale browser tab (T-1023 had come back that way).
+
+### Fixed
+
+- Higher-timeframe bars built from live 1m candles now match TradingView's own
+  15m and 1H bars exactly in a replay of real XAU/USD, EUR/USD, BTC/USD and US100
+  data. A new bar opens at its first 1m open, not the previous close (US100 was off
+  on every bar), and volume accumulates instead of staying 0. Crypto volume keeps
+  4 decimals. After a market closure the first bar starts at the session open
+  (US100 4H restarts at 23:00 on Sunday). TradingView's own 1m history can miss a
+  session's first minutes, so when a built bar closes the timeframe is refetched
+  and the closed bar becomes the feed's own.
+- A live quote tick past a minute boundary no longer lands in the closed 1m bar
+  (the feed sends ticks without a time; the clock decides). Verified against a
+  4-minute live stream: every closed 1m bar matched the REST bars.
+- The news pause reads the calendar from its own request, so a long headline
+  feed can no longer push upcoming releases out of it. Headlines are polled only
+  from the keyless RSS source, to spare quota-limited providers.
+- The chart labels simulated bars and redraws when the real bars arrive; it used
+  to show the walk unlabelled until the pair or timeframe changed. Same for the
+  trade detail chart.
+- Trend strategies cross the EMAs on their own timeframe's closed bars, once per
+  cross (they used 1m closes whatever the timeframe).
+- The signal-detail cache is keyed on score and price, not only the tick count.
+
+## 2026-12-14 — Shared SQLite archive, bridge hardening
+
+### Changed
+
+- **Trade history and the news archive live in `data/fxorbit.db`** (SQLite, built-in
+  `node:sqlite`, Node >= 22.13), committed with the repo so collaborators share one
+  history through git. `DATABASE_URL` still selects PostgreSQL. `npm run db:import`
+  copies the Docker snapshot or a live PostgreSQL database in. News keeps the newest
+  5000 items.
+- **Trade ids are `T-` + time + random** instead of `T-001…`, so two machines
+  sharing the archive never mint the same id.
+
+### Fixed
+
+- The bridge refuses requests and websockets that carry a foreign `Origin`. CORS
+  alone still let any site POST into `/api/trades` and open TradingView sessions.
+  `TV_ALLOW_LAN=1` lifts the check along with the others.
+- A websocket closing mid-subscribe no longer leaves TradingView watchers running.
+- A higher-timeframe backfill no longer lets trades exit or fill on the seeded
+  catalog price before the first live 1m price.
+- Signal closes are not booked twice when a manual close races the tick loop.
+  A model reply of `null` for stop or confidence now falls back to the defaults
+  instead of 0.
+- Live EMA-20 recomputes the forming bar from the last closed bar, instead of
+  compounding on every tick.
+- Strategy merge writes into the current library. A disarm or delete made while
+  the model ran is no longer reverted.
+- A malformed screenshot-analysis reply no longer crashes the News page.
+- The History source filter lists Trade Signal and News AI, and unknown routes go to
+  the dashboard.
+- Signals are saved only on a live price, with their levels moved onto it. Before
+  the feed connected, a signal priced off the simulated walk could be booked into
+  the balance as a phantom TP or SL.
+- A restored open trade whose stop or target is NULL no longer closes at price 0.
+- When the feed drops, loaded timeframes are refetched on reconnect instead of
+  keeping the walk's invented highs and lows in the 15m ATR and reversal scan.
+- On a live symbol, stops and reversal reads use real bars only, never the seeded
+  walk that stands in until a timeframe loads.
+- Stops fill at the gapped price, not exactly at the level, for trades and
+  signals. A 1m wick through a level counts for trades opened before that bar.
+- A sell-only book no longer also buys because its rules say "short-term",
+  "sell-side" or "long wick"; "close 1/2 at the target" is no longer read as 2R.
+- The news desk closes and marks trades at the last live price.
+- News feed: a slower, older refresh no longer overwrites a newer one.
+- Trade detail updates when the trade closes, and picks a timeframe whose bars
+  reach back to the open.
+- Toasts no longer cut each other short (one shared `useToast` hook). Search
+  results, History rows and show/hide-key buttons work from the keyboard and
+  have accessible names.
+- Dashboard, Portfolio and History recompute only when the trade book changes,
+  not on every price tick. Portfolio's unrealized P&L uses the live price.
+- PostgreSQL mode backs off only on an outage, not after one bad statement, and
+  de-duplicates ids within an upsert.
+- Default profile is a generic "Trader" with no email.
+- Higher-timeframe bars roll from the feed's own last bar, so 4H/1D bars anchored
+  at 22:00 UTC keep updating. A quote tick past a 1m boundary no longer lands in
+  the closed bar.
+- One position per symbol both ways: a manual, strategy, auto or news trade is
+  refused while that symbol has an active signal.
+- Signals use the same exits as trades: real 1m wicks count, the stop is assumed
+  first, and a target fills at its level.
+- List keys built from AI-written text include the index, so duplicate rules no
+  longer drop items.
+- CI (GitHub Actions, Node 22 and 24): lint, tests, build and an integrity check
+  of `data/fxorbit.db` on every push and pull request.
+
 ## 2026-10-20 — Known limits closed
 
 ### Changed

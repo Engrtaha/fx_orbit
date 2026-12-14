@@ -1,0 +1,2 @@
+# The shared SQLite archive: never diff or merge it as text.
+data/*.db binary

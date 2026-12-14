@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useToast } from '../utils/useToast';
 import {
   Brain, RefreshCw, ShieldCheck, FileText, Upload, Sparkles, X, AlertTriangle,
   Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock,
 } from 'lucide-react';
-import { engine, fmt, TIMEFRAMES } from '../data/marketEngine';
+import { backtestStrategy, engine, fmt, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
+import { fetchBacktestBars } from '../data/tvClient';
 import { UNIVERSE, loadSettings } from '../data/settings';
 import {
   ORIGINS, addStrategy, applyActive, armStrategy, bookDirections, findStrategy, loadLibrary, mergeStrategies,
@@ -14,7 +16,7 @@ import {
   downscale, parseJsonLoose, aiReady, aiChat, aiErrorText, aiSupportsVision, attachmentContent,
   fileKind, readFile, clipText, videoFrames,
 } from '../utils/ai';
-import { isReversalBook, rrLabel } from '../utils/riskReward';
+import { rrLabel, strategyMaxHoldMs } from '../utils/riskReward';
 
 const MAX_FILES = 8;
 const MAX_MB = 25;
@@ -224,6 +226,23 @@ const relTime = (ts) => {
   return new Date(ts).toISOString().slice(0, 10);
 };
 
+// What the backtest ran on: anything that changes which trades the book takes.
+const tradingSig = (s) => JSON.stringify([s.pair, s.timeframes, s.rr, s.holdHours, s.setup, s.entryRules, s.riskRules]);
+
+const pct = (x) => `${Math.round((x ?? 0) * 100)}%`;
+const signedR = (x) => `${x >= 0 ? '+' : ''}${(x ?? 0).toFixed(2)}R`;
+// Win rate always next to the rate needed to break even at the R the trades
+// made: 32% wins is a profit at 2.5R and a loss at 1R.
+const backtestLine = (b) => [
+  `${b.count} trades`,
+  `win ${pct(b.winRate)}${b.breakevenWinRate != null ? ` (breakeven ${pct(b.breakevenWinRate)})` : ''}`,
+  `${signedR(b.avgR)}/trade`,
+  `PF ${b.profitFactor}`,
+  `max DD ${b.maxDrawdownR}R`,
+  b.outOfSample ? `recent 30%: ${b.outOfSample.count} trades ${signedR(b.outOfSample.avgR)}` : null,
+  b.monteCarlo?.runs ? `bad-luck DD (95%) ${b.monteCarlo.p95DrawdownR}R${b.monteCarlo.reliable ? '' : ' — under 200 trades, rough'}` : null,
+].filter(Boolean).join(' · ');
+
 export default function StrategiesPage() {
   // Read once: the library may import a strategy saved before it existed, and
   // the active pointer is matched by id first, by title second.
@@ -239,6 +258,7 @@ export default function StrategiesPage() {
   const [files, setFiles] = useState([]); // {id, name, kind, size, dataUrl?|frames?|text?|unsupported}
   const [busy, setBusy] = useState(false);
   const [merging, setMerging] = useState(false);
+  const [testingId, setTestingId] = useState(null);
   const [error, setError] = useState(null);
   const [drag, setDrag] = useState(false);
   const [library, setLibrary] = useState(boot.list);
@@ -246,7 +266,7 @@ export default function StrategiesPage() {
   const [draft, setDraft] = useState(null); // analysed on request, not saved until asked
   const [mergeSel, setMergeSel] = useState([]);
   const [edit, setEdit] = useState(null); // {id,title,pair,analysis,entryRules,riskRules} as text
-  const [toast, setToast] = useState(null);
+  const [toast, flash] = useToast(2600);
   const [pairs, setPairs] = useState(() => engine.getSnapshot());
   const [tf, setTf] = useState('15m');
   const [aiSymbol, setAiSymbol] = useState(() => engine.getSnapshot()[0]?.symbol ?? 'EUR/USD');
@@ -271,10 +291,6 @@ export default function StrategiesPage() {
   const active = findStrategy(library, activeId);
   const chartPair = pairs.find((p) => p.symbol === (edit?.pair ?? active?.pair)) ?? pairs[0];
 
-  const flash = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2600);
-  };
 
   // Every library mutation goes through here so localStorage and the engine's
   // execution list can never drift apart.
@@ -325,7 +341,8 @@ export default function StrategiesPage() {
   });
 
   const saveEdit = () => {
-    const next = write(updateStrategy(library, edit.id, {
+    const before = library.find((s) => s.id === edit.id);
+    const next0 = updateStrategy(library, edit.id, {
       title: edit.title,
       pair: edit.pair,
       timeframes: edit.timeframes,
@@ -337,17 +354,61 @@ export default function StrategiesPage() {
       analysis: lines(edit.analysis),
       entryRules: lines(edit.entryRules),
       riskRules: lines(edit.riskRules),
-    }));
+    });
+    // A changed trading rule makes the last backtest describe a different book:
+    // drop it and disarm, so the new rule is tested before it trades.
+    const after = next0.find((s) => s.id === edit.id);
+    const changed = before && tradingSig(before) !== tradingSig(after);
+    const next = write(changed
+      ? next0.map((s) => (s.id === edit.id ? { ...s, backtest: null, armed: false } : s))
+      : next0);
     if (edit.id === activeId) applyActive(next, activeId); // keep the mirror other pages read in step
     setEdit(null);
-    flash('Strategy updated');
+    flash(changed && before.armed ? 'Strategy updated — disarmed until it passes a new backtest' : 'Strategy updated');
   };
 
-  const toggleArm = (s) => {
-    write(armStrategy(library, s.id, !s.armed));
-    flash(s.armed
-      ? `“${s.title}” disarmed`
-      : `“${s.title}” armed — it trades ${s.pair} ${isReversalBook(s) ? 'on live reversals (sweeps / RSI exhaustion)' : 'off the EMA cross'}`);
+  // Arming runs the book's own rule over up to 5000 past bars of its timeframe
+  // first (backtestStrategy) and arms only on a pass: at least 20 trades and a
+  // positive average R after the spread.
+  const toggleArm = async (s) => {
+    if (s.armed) {
+      write(armStrategy(loadLibrary(), s.id, false));
+      flash(`“${s.title}” disarmed`);
+      return;
+    }
+    if (testingId) return;
+    setTestingId(s.id);
+    try {
+      const tf = s.timeframes?.[0] ?? '15m';
+      const bars = await fetchBacktestBars(loadSettings().tvBackendUrl, s.pair, tf);
+      const def = engine.defs.get(s.pair);
+      const pip = engine.pipFor(s.pair);
+      const cfg = loadSettings();
+      const { trades, ...stats } = backtestStrategy(s, bars, {
+        spread: (def?.spread ?? 0) * pip, minRisk: 3 * pip, closesWeekend: !def?.alwaysOpen,
+        // The book's time stop, in bars of its timeframe, as live trading applies it.
+        maxBars: strategyMaxHoldMs(s) ? Math.max(1, Math.round(strategyMaxHoldMs(s) / tfPeriodMs(tf))) : Infinity,
+        criteria: { minTrades: cfg.backtestMinTrades, minProfitFactor: cfg.backtestMinProfitFactor },
+      });
+      const backtest = { ...stats, at: Date.now(), tf, from: bars[0]?.time ?? null, to: bars.at(-1)?.time ?? null, recent: trades.slice(-5) };
+      // The library as it is now: the fetch took seconds and the page stayed usable.
+      // Only onto the book that was tested: rules edited during the fetch make
+      // this result describe another book, so it is dropped.
+      const current = loadLibrary();
+      const now = current.find((x) => x.id === s.id);
+      if (!now || tradingSig(now) !== tradingSig(s)) {
+        flash(`“${s.title}” changed while it was backtested — run Auto-trade again`);
+        return;
+      }
+      write(current.map((x) => (x.id === s.id ? { ...x, backtest, armed: backtest.passed } : x)));
+      flash(backtest.passed
+        ? `“${s.title}” armed — backtest ${backtestLine(backtest)}`
+        : `“${s.title}” not armed — the backtest ${backtest.reason}`);
+    } catch (err) {
+      flash(`“${s.title}” not armed — the backtest needs the bridge's history (${err.message})`);
+    } finally {
+      setTestingId(null);
+    }
   };
 
   const removeOne = (s) => {
@@ -409,7 +470,9 @@ export default function StrategiesPage() {
           note = ' — model unreachable, so the rules were unioned instead';
         }
       }
-      write(addStrategy(library, merged));
+      // The model call takes up to a minute while Delete/Disarm stay clickable;
+      // writing the list captured before it would bring those changes back.
+      write(addStrategy(loadLibrary(), merged));
       setMergeSel([]);
       flash(`“${merged.title}” saved${note} — set it active when you are ready`);
     } catch (err) {
@@ -638,11 +701,11 @@ export default function StrategiesPage() {
           <div className="strat-cols">
             <div className="ai-block">
               <div className="k">Entry rules</div>
-              <ul className="rule-list">{draft.entryRules.map((r) => <li key={r}>{r}</li>)}</ul>
+              <ul className="rule-list">{draft.entryRules.map((r, i) => <li key={`${i}-${r}`}>{r}</li>)}</ul>
             </div>
             <div className="ai-block">
               <div className="k">Risk rules</div>
-              <ul className="rule-list">{draft.riskRules.map((r) => <li key={r}>{r}</li>)}</ul>
+              <ul className="rule-list">{draft.riskRules.map((r, i) => <li key={`${i}-${r}`}>{r}</li>)}</ul>
             </div>
           </div>
           <div className="draft-actions">
@@ -684,6 +747,7 @@ export default function StrategiesPage() {
                   <span className={`origin-chip ${s.origin}`}>{ORIGINS[s.origin]}</span>
                   {s.id === activeId && <span className="active-chip"><Star size={9} /> Active</span>}
                   {s.armed && <span className="armed-chip"><ShieldCheck size={9} /> Armed</span>}
+                  {s.armed && !s.backtest?.passed && <span className="armed-chip warn">Needs backtest</span>}
                 </div>
                 <h3 className="strat-card-title">{s.title}</h3>
                 <div className="strat-card-meta">
@@ -697,13 +761,19 @@ export default function StrategiesPage() {
                   <span>{relTime(s.updatedAt)}</span>
                 </div>
                 <p className="strat-card-sum">{s.analysis[0]}</p>
+                {s.backtest && (
+                  <p className={`strat-card-bt ${s.backtest.passed ? 'pass' : 'fail'}`}>
+                    Backtest {s.backtest.tf}: {backtestLine(s.backtest)}
+                    {!s.backtest.passed && ` — ${s.backtest.reason}`}
+                  </p>
+                )}
                 <div className="strat-card-actions">
                   {s.id === activeId
                     ? <span className="in-use"><Check size={12} /> In use</span>
                     : <button className="btn ghost xs" onClick={() => activate(s.id)}><Star size={12} /> Use</button>}
                   <button className="btn ghost xs" onClick={() => startEdit(s)}><Pencil size={12} /> Edit</button>
-                  <button className={`btn xs ${s.armed ? 'warn' : 'ghost'}`} onClick={() => toggleArm(s)}>
-                    <ShieldCheck size={12} /> {s.armed ? 'Disarm' : 'Auto-trade'}
+                  <button className={`btn xs ${s.armed ? 'warn' : 'ghost'}`} onClick={() => toggleArm(s)} disabled={!!testingId}>
+                    <ShieldCheck size={12} /> {testingId === s.id ? 'Backtesting…' : s.armed ? 'Disarm' : 'Auto-trade'}
                   </button>
                   <button
                     className={`btn xs ${mergeSel.includes(s.id) ? 'primary' : 'ghost'}`}
@@ -835,11 +905,11 @@ export default function StrategiesPage() {
                 <div className="strat-cols">
                   <div className="ai-block">
                     <div className="k">Entry rules</div>
-                    <ul className="rule-list">{active.entryRules.map((r) => <li key={r}>{r}</li>)}</ul>
+                    <ul className="rule-list">{active.entryRules.map((r, i) => <li key={`${i}-${r}`}>{r}</li>)}</ul>
                   </div>
                   <div className="ai-block">
                     <div className="k">Risk rules</div>
-                    <ul className="rule-list">{active.riskRules.map((r) => <li key={r}>{r}</li>)}</ul>
+                    <ul className="rule-list">{active.riskRules.map((r, i) => <li key={`${i}-${r}`}>{r}</li>)}</ul>
                   </div>
                 </div>
                 {active.parents.length > 0 && (

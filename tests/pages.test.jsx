@@ -172,3 +172,47 @@ describe('pages render against seeded state', () => {
     expect(settings).not.toContain('Unsaved'); // nothing edited yet
   });
 });
+
+describe('this release\'s screens, drawn with data', () => {
+  it('History shows the journal line and What works with recorded and unrecorded trades', async () => {
+    engine.loadTrades([
+      { id: 'T-CTX-1', symbol: 'XAU/USD', side: 'BUY', status: 'closed', lots: 0.01, entry: 2400, sl: 2390, tp: 2425, exit: 2425, pips: 250, pnl: 25, exitReason: 'TP Hit', source: 'Strategy', openedAt: ACCOUNT_START + 900e3, closedAt: ACCOUNT_START + 1200e3, context: { setup: 'trend', sessions: ['London'], newsBias: 0.5, mfeR: 2.5, maeR: -0.3 } },
+    ]);
+    const html = (await render('/history', 'HistoryPage')).replace(/<!-- -->/g, '');
+    expect(html).toContain('What works');
+    expect(html).toContain('Expectancy');
+    expect(html).toContain('needed to break even');
+    expect(html).toContain('Strategy'); // grouped by source by default
+  });
+
+  it('Strategies draws backtests saved in the old and the new shape', async () => {
+    const oldShape = { count: 25, wins: 9, winRate: 0.36, avgR: 0.1, totalR: 2.5, profitFactor: 1.3, maxDrawdownR: 4, passed: true, reason: null, tf: '15m', at: Date.now() };
+    const newShape = { ...oldShape, count: 40, breakevenWinRate: 0.29, outOfSample: { count: 12, avgR: 0.05 }, monteCarlo: { p95DrawdownR: 7.5, runs: 1000, reliable: false }, passed: false, reason: 'profit factor 1.1 is below 1.2' };
+    localStorage.setItem('fxorbit-strategies', JSON.stringify([
+      { ...book, id: 's-old', title: 'Old shape', armed: true, backtest: oldShape },
+      { ...book, id: 's-new', title: 'New shape', backtest: newShape },
+    ]));
+    const html = (await render('/strategies', 'StrategiesPage')).replace(/<!-- -->/g, '');
+    expect(html).toContain('Backtest 15m: 25 trades');
+    expect(html).toContain('breakeven 29%');
+    expect(html).toContain('recent 30%: 12 trades +0.05R');
+    expect(html).toContain('under 200 trades, rough');
+    expect(html).toContain('profit factor 1.1 is below 1.2');
+    localStorage.setItem('fxorbit-strategies', JSON.stringify([book]));
+  });
+
+  it('Settings shows the new limits and backtest thresholds', async () => {
+    const html = await render('/settings', 'SettingsPage');
+    for (const label of ['Daily loss limit', 'Max open positions leaning the same way', 'minimum trades to arm', 'minimum profit factor', 'Pause entries around high-impact news']) {
+      expect(html).toContain(label);
+    }
+  });
+
+  it('Signals explains a pause set by the daily loss limit', async () => {
+    const s = JSON.parse(localStorage.getItem('fxorbit-settings'));
+    localStorage.setItem('fxorbit-settings', JSON.stringify({ ...s, tradingPausedUntil: Date.now() + 3600e3, tradingPausedReason: 'Daily loss limit: today is at -3.4% (limit 3%), open losses included.' }));
+    const html = (await render('/signals', 'SignalsPage')).replace(/<!-- -->/g, '');
+    expect(html).toContain('Daily loss limit: today is at -3.4%');
+    localStorage.setItem('fxorbit-settings', JSON.stringify(s));
+  });
+});

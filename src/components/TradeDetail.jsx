@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createChart, CandlestickSeries, ColorType, CrosshairMode, LineStyle, createSeriesMarkers,
 } from 'lightweight-charts';
@@ -30,6 +30,9 @@ function Cell({ k, children }) {
 
 export default function TradeDetail({ trade, onClose }) {
   const wrapRef = useRef(null);
+  // Bumped when the trade's timeframe turns from simulated walk into real bars
+  // (getCandles asks the bridge for them), so the chart redraws with them.
+  const [liveV, setLiveV] = useState(0);
 
   const view = useMemo(() => {
     const s = engine.getState(trade.symbol);
@@ -41,14 +44,25 @@ export default function TradeDetail({ trade, onClose }) {
     const endSec = closed
       ? Math.floor(trade.closedAt / 1000)
       : (m1.length ? m1[m1.length - 1].time : Math.floor(trade.openedAt / 1000));
-    const tf = pickTf(endSec * 1000 - trade.openedAt);
+    // The timeframe must hold 300 bars reaching back to the OPEN from the newest
+    // bar: a 30-minute trade closed three days ago is out of the 1m window (~5h).
+    const newestSec = m1.length ? m1[m1.length - 1].time : endSec;
+    const tf = pickTf(Math.max(newestSec, endSec) * 1000 - trade.openedAt);
     const bars = sliceWindow(
       engine.getCandles(trade.symbol, tf),
       Math.floor(trade.openedAt / 1000),
       endSec,
     );
-    return { s, dec: s ? s.decimals : 5, closed, dir, endMs: endSec * 1000, tf, bars };
-  }, [trade]);
+    const live = !!s?.tv && !!s.liveTfs?.has(tf);
+    return { s, dec: s ? s.decimals : 5, closed, dir, endMs: endSec * 1000, tf, bars, live, liveV };
+    // engine.closeTrade mutates the trade in place, so the object alone never
+    // changes when an open trade closes while this window is up.
+  }, [trade.symbol, trade.side, trade.status, trade.openedAt, trade.closedAt, liveV]);
+
+  useEffect(() => engine.subscribe(() => {
+    const s = engine.getState(trade.symbol);
+    if (!view.live && s?.tv && s.liveTfs?.has(view.tf)) setLiveV((v) => v + 1);
+  }), [trade.symbol, view.live, view.tf]);
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -169,7 +183,10 @@ export default function TradeDetail({ trade, onClose }) {
           {view.bars.length >= 2
             ? <div className="td-chart" ref={wrapRef} />
             : <div className="td-nochart">No chart data available for {trade.symbol}.</div>}
-          <div className="td-tf">{trade.symbol} · {view.tf} · around the trade window</div>
+          <div className="td-tf">
+            {trade.symbol} · {view.tf} · around the trade window
+            {!view.live && <span className="td-sim"> · simulated bars, not market data</span>}
+          </div>
         </div>
 
         <div className="td-grid">

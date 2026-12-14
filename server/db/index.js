@@ -69,6 +69,8 @@ CREATE INDEX IF NOT EXISTS trade_history_status_idx ON trade_history (status);
 -- ADD COLUMN IF NOT EXISTS upgrades an existing archive — and a database seeded
 -- from an older snapshot — in place.
 ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS max_hold_ms BIGINT;
+-- Why each trade was taken (JSON text): market state, setup, AI vs engine, news.
+ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS context TEXT;
 
 CREATE TABLE IF NOT EXISTS news_items (
   id         TEXT PRIMARY KEY,
@@ -103,11 +105,26 @@ async function rawQuery(text, params) {
     status = 'up';
     return res;
   } catch (err) {
+    // Only an outage backs off for RETRY_MS. A bad query (a malformed row, a
+    // constraint) used to mark the whole archive down for 30 s and drop every
+    // other write in that window.
+    if (!isOutage(err)) {
+      console.warn(`[db] query failed — ${err.message}`);
+      return null;
+    }
     status = 'down';
     console.warn(`[db] PostgreSQL unavailable — ${err.message}`);
     return null;
   }
 }
+
+// SQLSTATE classes that mean the server cannot be used, not that one statement
+// was wrong: 08 connection, 28 auth, 3D unknown database, 53 resources,
+// 57 shutdown. Errors without a SQLSTATE (ECONNREFUSED, timeouts) are outages.
+export const isOutage = (err) => {
+  const code = String(err?.code ?? '');
+  return !/^[0-9A-Z]{5}$/.test(code) || /^(?:08|28|3D|53|57)/.test(code);
+};
 
 // Creates the tables on first use and again after any outage that dropped them.
 async function ensureSchema() {

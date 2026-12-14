@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import { TrendingUp, Percent, Layers, Activity, Sigma } from 'lucide-react';
+import { TrendingUp, Percent, Layers, Activity, Sigma, Lightbulb } from 'lucide-react';
+import { GROUPINGS, breakdown, journalStats } from '../utils/tradeStats';
 import { engine, fmt } from '../data/marketEngine';
 import { Badges } from '../components/shared';
 import TradeDetail from '../components/TradeDetail';
 
 const FILTERS = ['All', 'Open', 'Wins', 'Losses'];
-const SOURCES = ['All Sources', 'Manual', 'AI Signal', 'Strategy'];
+// Every source the engines book under (marketEngine.js, newsEngine.js).
+const SOURCES = ['All Sources', 'Manual', 'AI Signal', 'Trade Signal', 'News AI', 'Strategy'];
 
 function timeAgo(ts) {
   const m = Math.max(1, Math.round((Date.now() - ts) / 60000));
@@ -51,13 +53,80 @@ function EquityCurve({ trades }) {
   );
 }
 
+// The win rate only means something next to the rate needed to break even at
+// the R the trades actually made.
+function Journal({ trades }) {
+  const j = journalStats(trades);
+  if (!j.count) return null;
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  const ahead = j.breakevenWinRate != null && j.winRate > j.breakevenWinRate;
+  return (
+    <p className="journal-line rise">
+      Expectancy <b className={j.expectancyR >= 0 ? 'up' : 'down'}>{j.expectancyR >= 0 ? '+' : ''}{j.expectancyR.toFixed(2)}R</b> per trade
+      {' · '}win rate {pct(j.winRate)}
+      {j.breakevenWinRate != null && <> vs <b className={ahead ? 'up' : 'down'}>{pct(j.breakevenWinRate)}</b> needed to break even</>}
+      {' · '}avg win {j.avgWinR}R / avg loss {j.avgLossR}R
+      {' · '}longest losing streak {j.longestLosing}
+      {j.avgMfeR != null && <>{' · '}best move reached on average {j.avgMfeR}R</>}
+    </p>
+  );
+}
+
+// Closed trades grouped by why they were taken (each trade's entry context).
+// Trades from before recording started read "Not recorded".
+function WhatWorks({ trades, grouping, onGrouping }) {
+  const rows = breakdown(trades, grouping);
+  return (
+    <section className="panel ww-panel rise">
+      <div className="panel-head">
+        <span className="panel-title"><Lightbulb size={14} /> What works</span>
+        <label className="ww-pick">
+          <span className="panel-sub">group closed trades by</span>
+          <select className="inp sm" value={grouping} onChange={(e) => onGrouping(e.target.value)} aria-label="Group closed trades by">
+            {Object.entries(GROUPINGS).map(([k, g]) => <option key={k} value={k}>{g.label}</option>)}
+          </select>
+        </label>
+      </div>
+      {rows.length === 0
+        ? <p className="dim empty">No closed trades yet.</p>
+        : (
+          <table className="ww-table">
+            <thead>
+              <tr><th>{GROUPINGS[grouping].label}</th><th className="num">Trades</th><th className="num">Win rate</th><th className="num">Avg R</th><th className="num">Avg P&amp;L</th><th className="num">Total P&amp;L</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.key}>
+                  <td>{r.key}</td>
+                  <td className="num">{r.count}</td>
+                  <td className="num">{Math.round(r.winRate * 100)}%</td>
+                  <td className={`num ${r.avgR == null ? '' : r.avgR >= 0 ? 'up' : 'down'}`}>{r.avgR == null ? '—' : `${r.avgR >= 0 ? '+' : ''}${r.avgR.toFixed(2)}R`}</td>
+                  <td className={`num ${r.avgPnl >= 0 ? 'up' : 'down'}`}>{r.avgPnl >= 0 ? '+' : ''}{fmt(r.avgPnl, 2)}</td>
+                  <td className={`num ${r.pnl >= 0 ? 'up' : 'down'}`}>{r.pnl >= 0 ? '+' : ''}{fmt(r.pnl, 2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+    </section>
+  );
+}
+
 export default function HistoryPage() {
-  const [, setTick] = useState(0);
+  // Re-render when the book changes (same value = no render), not on every
+  // price tick; the 30 s clock keeps the "x min ago" column current.
+  const [, setVersion] = useState(engine.tradesVersion);
+  const [, setNow] = useState(0);
   const [filter, setFilter] = useState('All');
   const [source, setSource] = useState('All Sources');
   const [detail, setDetail] = useState(null);
+  const [grouping, setGrouping] = useState('source'); // older trades carry no context; source is always known
 
-  useEffect(() => engine.subscribe((_, tick) => setTick(tick)), []);
+  useEffect(() => engine.subscribe(() => setVersion(engine.tradesVersion)), []);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   const trades = engine.getTrades();
   const stats = engine.tradeStats();
@@ -96,6 +165,8 @@ export default function HistoryPage() {
         </div>
       </div>
 
+      <Journal trades={trades} />
+
       <section className="panel eq-panel rise">
         <div className="panel-head">
           <span className="panel-title"><TrendingUp size={14} /> Equity Curve</span>
@@ -103,6 +174,8 @@ export default function HistoryPage() {
         </div>
         <EquityCurve trades={trades} />
       </section>
+
+      <WhatWorks trades={trades} grouping={grouping} onGrouping={setGrouping} />
 
       <div className="hist-controls">
         <div className="pills">
@@ -128,7 +201,15 @@ export default function HistoryPage() {
               const s = engine.getState(t.symbol);
               const dec = s ? s.decimals : 5;
               return (
-                <tr key={t.id} className="tr-click" onClick={() => setDetail(t)} title="View trade detail">
+                <tr
+                  key={t.id}
+                  className="tr-click"
+                  tabIndex={0}
+                  onClick={() => setDetail(t)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDetail(t); } }}
+                  title="View trade detail"
+                  aria-label={`View detail of trade ${t.id}`}
+                >
                   <td className="dim">{t.id}</td>
                   <td>
                     <span className="wl-pair">

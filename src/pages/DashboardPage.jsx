@@ -58,7 +58,14 @@ export default function DashboardPage() {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
-    const unsub = engine.subscribe(() => setStats(computeStats()));
+    // Every number here comes from the trade book, which changes far less often
+    // than the per-tick emit.
+    let seen = engine.tradesVersion;
+    const unsub = engine.subscribe(() => {
+      if (engine.tradesVersion === seen) return;
+      seen = engine.tradesVersion;
+      setStats(computeStats());
+    });
     const unsubSettings = subscribeSettings((next) => { setSettings(next); setStats(computeStats(next)); });
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => { unsub(); unsubSettings(); clearInterval(t); };

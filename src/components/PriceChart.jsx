@@ -36,6 +36,12 @@ const reversalMarkers = (bars) => findReversals(bars).map((r) => ({
   text: r.kind === 'sweep' ? 'SWP' : 'RSI',
 }));
 
+// The bars for (symbol, tf) are the feed's, not the simulated walk.
+const isLiveTf = (symbol, tf) => {
+  const s = engine.getState(symbol);
+  return !!s?.tv && !!s.liveTfs?.has(tf);
+};
+
 function emaSeries(candles, period) {
   const k = 2 / (period + 1);
   let prev;
@@ -98,9 +104,22 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
   const volRef = useRef(null);
   const emaRef = useRef(null);
   const emaLastRef = useRef(null);
+  // EMA as of the last CLOSED bar. The forming bar's value is recomputed from it
+  // on every tick; smoothing from the previous tick instead compounded k ~900
+  // times per 15m bar and glued the line to price.
+  const emaPrevRef = useRef(null);
   const markersRef = useRef(null);
   const [reversals, setReversals] = useState(0);
   const [backtest, setBacktest] = useState(null);
+  // Whether the bars on screen are market data. Before a timeframe's history
+  // loads (or while the feed is down) the engine hands out its simulated walk,
+  // which the chart used to draw with no label — and kept drawing after the
+  // real bars arrived, because only the last bar was ever updated.
+  const [simulated, setSimulated] = useState(false);
+  const [redraw, setRedraw] = useState(0);
+  const drawnLiveRef = useRef(false);
+  const histRef = useRef(null); // engine history stamp of the bars on screen
+  const viewKeyRef = useRef(''); // fit the time scale only when pair/timeframe change
   // The series holds the DISPLAYED timeframe's bars; streaming into it before
   // setData has run, or with a bar older than what it holds, makes
   // lightweight-charts throw. Both are tracked here.
@@ -208,13 +227,18 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
     if (!cs) return;
     drawnRef.current = false;
     const settings = loadSettings();
-    const backfill = settings.tvEnabled
+    // Bars the engine already holds live are kept current by the feed (and
+    // refetched when a bar closes), so a repaint does not fetch again.
+    const backfill = settings.tvEnabled && !isLiveTf(symbol, tf)
       ? fetchTvHistory(settings.tvBackendUrl, symbol, tf).catch(() => 0)
       : Promise.resolve(0);
 
     backfill.then(() => {
       if (cancelled) return;
       const data = engine.getCandles(symbol, tf);
+      histRef.current = engine.getState(symbol)?.histStamp?.[tf] ?? null;
+      drawnLiveRef.current = isLiveTf(symbol, tf);
+      setSimulated(!drawnLiveRef.current);
       const dec = engine.getState(symbol)?.decimals ?? pair.decimals;
       const minMove = 10 ** -dec;
 
@@ -225,22 +249,44 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
       );
       const ema = emaSeries(data, 20);
       emaLastRef.current = ema.length ? ema[ema.length - 1].value : null;
+      emaPrevRef.current = ema.length > 1 ? ema[ema.length - 2].value : null;
       emaRef.current.setData(ema);
       const marks = reversalMarkers(data);
       markersRef.current?.setMarkers(marks);
       setReversals(marks.length);
       setBacktest({ ...reversalBacktest(data, tf), live: !!engine.getState(symbol)?.liveTfs?.has(tf) });
-      chartRef.current.timeScale().fitContent();
+      const viewKey = `${symbol}:${tf}`;
+      if (viewKeyRef.current !== viewKey) chartRef.current.timeScale().fitContent();
+      viewKeyRef.current = viewKey;
       lastBarTimeRef.current = data.length ? data[data.length - 1].time : 0;
       drawnRef.current = true;
     });
     return () => { cancelled = true; };
-  }, [symbol, tf, pair.decimals]);
+  }, [symbol, tf, pair.decimals, redraw]);
 
   // stream live ticks into the active chart
   useEffect(() => {
     const unsub = engine.subscribe(() => {
       if (!drawnRef.current) return;
+      const live = isLiveTf(symbol, tf);
+      const stamp = engine.getState(symbol)?.histStamp?.[tf] ?? null;
+      if (live && stamp !== histRef.current) {
+        // The engine replaced these bars (first load or the feed's own closed
+        // bar): repaint them all, not just the last one.
+        drawnRef.current = false;
+        setRedraw((n) => n + 1);
+        return;
+      }
+      if (live !== drawnLiveRef.current) {
+        if (live) {
+          // Real bars replaced the walk: draw them whole, not just the last one.
+          drawnRef.current = false;
+          setRedraw((n) => n + 1);
+          return;
+        }
+        drawnLiveRef.current = false; // feed dropped: say so until it is back
+        setSimulated(true);
+      }
       // The 1m candle is NOT the bar this series holds. Streaming s.liveCandle
       // into a 15m chart appended a bogus intraday bar and then, once the real
       // 15m bar rolled, threw "Cannot update oldest data" — inside the engine's
@@ -250,7 +296,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
       if (!last || last.time < lastBarTimeRef.current) return;
       // A new bar means the previous one just closed — the only moment a new
       // reversal can print, so markers are rescanned then and not every tick.
-      if (last.time > lastBarTimeRef.current) {
+      const rolled = last.time > lastBarTimeRef.current;
+      if (rolled) {
         const marks = reversalMarkers(bars);
         markersRef.current?.setMarkers(marks);
         setReversals(marks.length);
@@ -263,9 +310,10 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
       volRef.current?.update({
         time: last.time, value: last.volume, color: last.close >= last.open ? UP : DOWN,
       });
-      if (emaLastRef.current != null) {
+      if (rolled && emaLastRef.current != null) emaPrevRef.current = emaLastRef.current;
+      if (emaPrevRef.current != null) {
         const k = 2 / 21;
-        emaLastRef.current = last.close * k + emaLastRef.current * (1 - k);
+        emaLastRef.current = last.close * k + emaPrevRef.current * (1 - k);
         emaRef.current?.update({ time: last.time, value: emaLastRef.current });
       }
     });
@@ -362,6 +410,11 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
           {symbol} · {tf} · Volatility {fmt(volatilityPips(pair), 1)} pips
           {' · '}{reversals ? `${reversals} reversal${reversals === 1 ? '' : 's'} marked (SWP sweep · RSI exhaustion)` : 'no reversals in view'}
         </div>
+        {simulated && (
+          <div className="chart-sim" role="status">
+            Simulated bars — not market data. Real {tf} bars load from the TradingView bridge when it is connected.
+          </div>
+        )}
         {backtest?.count > 0 && (
           <div
             className={`chart-backtest ${backtest.avgR >= 0 ? 'up' : 'dn'}`}

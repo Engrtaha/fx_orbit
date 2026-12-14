@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useToast } from '../utils/useToast';
 import {
   Upload, Image as ImageIcon, X, Sparkles, AlertTriangle, Newspaper, KeyRound,
   Trash2, RefreshCw, Eye, EyeOff, Check, Activity, ShieldAlert,
@@ -9,6 +10,7 @@ import {
   NEWS_CATEGORIES, NEWS_PROVIDERS, analyzeItem, closeNewsTrade, deskAnalysis, fetchNewsFeed, itemInUniverse,
   itemTitle, newsTrades, placeNewsTrade, riskFlags, subjectLabel, tradeLive, universeCurrencies,
 } from '../data/newsEngine';
+import { ingestNews } from '../data/newsWatch';
 import {
   downscale, readFile, parseJsonLoose, aiReady, aiChat, aiErrorText, aiSupportsVision,
 } from '../utils/ai';
@@ -72,24 +74,13 @@ export default function NewsPage() {
   const [placed, setPlaced] = useState({});
   const [, setTick] = useState(0);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
-  const [toast, setToast] = useState(null);
+  const [toast, notify] = useToast(2400);
 
   const [image, setImage] = useState(null);
   const [busy, setBusy] = useState(false);
   const [shotResult, setShotResult] = useState(null);
   const [shotError, setShotError] = useState(null);
   const fileRef = useRef(null);
-  const toastTimer = useRef(null);
-
-  const notify = (msg) => {
-    // clearTimeout first: a second message used to be cut short by the first
-    // one's timer, so placing a trade and immediately closing it showed nothing.
-    clearTimeout(toastTimer.current);
-    setToast(msg);
-    toastTimer.current = setTimeout(() => setToast(null), 2400);
-  };
-
-  useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   useEffect(() => {
     const unsub = engine.subscribe(() => setTick((t) => t + 1));
@@ -102,21 +93,28 @@ export default function NewsPage() {
     return () => clearInterval(id);
   }, []);
 
+  // Switching provider while the first load is still out used to let the older,
+  // slower reply land last and replace the new provider's feed.
+  const refreshSeq = useRef(0);
   const refresh = async () => {
+    const seq = ++refreshSeq.current;
     setLoading(true);
     setFeedError(null);
     try {
       const feed = await fetchNewsFeed();
+      if (seq !== refreshSeq.current) return;
+      ingestNews(feed.items); // the news pause and bias read the same feed
       setItems(feed.items);
       setWarnings(feed.warnings);
       setFetchedAt(feed.fetchedAt);
       setAnalyses({});
       setSelectedId(null);
     } catch (err) {
+      if (seq !== refreshSeq.current) return;
       setItems([]);
       setFeedError(String(err?.message ?? err));
     } finally {
-      setLoading(false);
+      if (seq === refreshSeq.current) setLoading(false);
     }
   };
 
@@ -164,7 +162,11 @@ export default function NewsPage() {
     const a = analyses[item.id];
     if (!a?.trade || placed[item.id]) return;
     const t = placeNewsTrade(a.trade, item);
-    if (!t) { notify('Instrument unavailable'); return; }
+    if (!t) {
+      const why = engine.entryRefusal(a.trade.symbol, a.trade.side, 'News AI');
+      notify(why ? `Not placed: ${why}` : 'Not placed: the engine refused this trade');
+      return;
+    }
     setPlaced((p) => ({ ...p, [item.id]: t.id }));
     notify(`${t.side} ${t.symbol} opened — terminal is managing SL/TP`);
   };
@@ -203,7 +205,20 @@ export default function NewsPage() {
         ])).trim();
         const parsed = parseJsonLoose(text);
         if (parsed) {
-          setShotResult({ ...parsed, simulated: false });
+          // Model JSON is untrusted shape: a string `affected`, a numeric impact or
+          // an object summary would each throw in render and blank the page.
+          const txt = (v) => (v == null || typeof v === 'object' ? '' : String(v));
+          setShotResult({
+            headline: txt(parsed.headline),
+            summary: txt(parsed.summary),
+            riskNote: txt(parsed.riskNote),
+            impact: txt(parsed.impact).toLowerCase() || 'medium',
+            sentiment: txt(parsed.sentiment).toLowerCase() || 'neutral',
+            confidence: Math.min(100, Math.max(0, Number(parsed.confidence) || 0)),
+            affected: [...new Set((Array.isArray(parsed.affected) ? parsed.affected : txt(parsed.affected).split(/[,\s]+/))
+              .map(txt).filter(Boolean))],
+            simulated: false,
+          });
         } else if (text) {
           // Small vision models transcribe a screenshot faithfully but drop the
           // JSON contract — tier their prose with the desk heuristic instead of
@@ -307,7 +322,7 @@ export default function NewsPage() {
                 value={keyDraft}
                 onChange={(e) => setKeyDraft(e.target.value)}
               />
-              <button className="inp-eye" type="button" onClick={() => setShowKey(!showKey)}>
+              <button className="inp-eye" type="button" aria-label={showKey ? 'Hide key' : 'Show key'} onClick={() => setShowKey(!showKey)}>
                 {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
               </button>
             </div>
@@ -666,7 +681,7 @@ export default function NewsPage() {
             {shotResult.affected?.length > 0 && (
               <div className="ai-block">
                 <div className="k">Instruments in focus</div>
-                <div className="level-chips">{shotResult.affected.slice(0, 8).map((x) => <span key={x} className="level-chip plain">{x}</span>)}</div>
+                <div className="level-chips">{shotResult.affected.slice(0, 8).map((x, i) => <span key={`${i}-${x}`} className="level-chip plain">{x}</span>)}</div>
               </div>
             )}
             <div className="ai-block"><div className="k">Market impact</div><p>{shotResult.summary}</p></div>

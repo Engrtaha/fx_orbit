@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useToast } from '../utils/useToast';
 import {
   Bot, Send, Save, Check, Eye, EyeOff, Activity, MessageSquare, Trash2,
 } from 'lucide-react';
@@ -30,18 +31,10 @@ export default function TelegramPage() {
   const [result, setResult] = useState(null);
   const [, setSigV] = useState(0);
   const [, setLogV] = useState(0);
-  const [toast, setToast] = useState(null);
-  const toastTimer = useRef(null);
+  const [toast, notify] = useToast(2200);
 
   useEffect(() => subscribeTelegram(() => setLogV((v) => v + 1)), []);
   useEffect(() => subscribeSignals(() => setSigV((v) => v + 1)), []);
-  useEffect(() => () => clearTimeout(toastTimer.current), []);
-
-  const notify = (msg) => {
-    clearTimeout(toastTimer.current);
-    setToast(msg);
-    toastTimer.current = setTimeout(() => setToast(null), 2200);
-  };
 
   // Warnings and test results describe the DRAFT; actual delivery uses the saved
   // record, so the page keeps saying when the two differ.
@@ -134,7 +127,7 @@ export default function TelegramPage() {
               value={settings.telegramToken}
               onChange={(e) => set({ telegramToken: e.target.value })}
             />
-            <button className="inp-eye" type="button" onClick={() => setShowToken(!showToken)}>
+            <button className="inp-eye" type="button" aria-label={showToken ? 'Hide token' : 'Show token'} onClick={() => setShowToken(!showToken)}>
               {showToken ? <EyeOff size={14} /> : <Eye size={14} />}
             </button>
           </div>

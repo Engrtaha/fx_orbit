@@ -258,7 +258,8 @@ describe('active signal lifecycle', () => {
     const st = engine.getState('XAU/USD');
     st.score = 2; // deterministic LONG for the engine-fallback regeneration
     const plan = sigResult('XAU/USD', 'LONG', st.mid, 50, 80);
-    const oldId = mod.saveSignal(plan, 'ai').id;
+    const saved = mod.saveSignal(plan, 'ai');
+    const oldId = saved.id;
 
     st.mid = plan.tp + 10 * st.pip; // gap through take profit
     await mod.tickSignals();
@@ -266,7 +267,7 @@ describe('active signal lifecycle', () => {
     const hit = mod.recentOutcomes(10).find((o) => o.symbol === 'XAU/USD' && o.status === 'tp');
     expect(hit).toBeDefined();
     expect(hit.pips).toBe(80);
-    expect(hit.exitPrice).toBeCloseTo(plan.tp + 10 * st.pip, 6);
+    expect(hit.exitPrice).toBeCloseTo(saved.tp, 6); // a target is a limit: filled at its level
     const booked = engine.getTrades().find((t) => t.id === oldId);
     expect(booked).toMatchObject({ status: 'closed', exitReason: 'TP Hit', pips: 80, source: 'Trade Signal' });
     expect(booked.pnl).toBeGreaterThan(0);
@@ -277,7 +278,7 @@ describe('active signal lifecycle', () => {
     const next = mod.activeSignalFor('XAU/USD');
     expect(next).not.toBeNull();
     expect(next.id).not.toBe(oldId);
-    expect(next.entry).toBeCloseTo(st.mid, 6);
+    expect(next.entry).toBeCloseTo(st.mid + st.spread * st.pip, 6); // a long pays the spread
   });
 
   it('closes a SHORT at SL and books the loss', async () => {
@@ -289,11 +290,15 @@ describe('active signal lifecycle', () => {
     st.mid = plan.sl + 10 * st.pip; // gap through the stop
     await mod.tickSignals();
 
+    // A stop is a market order: the 10-pip gap is lost on top of the planned 40,
+    // and the short sold at the bid, so the spread is lost too.
+    const lost = -(50 + st.spread);
     const hit = mod.recentOutcomes(10).find((o) => o.symbol === 'EUR/USD' && o.status === 'sl');
     expect(hit).toBeDefined();
-    expect(hit.pips).toBe(-40);
+    expect(hit.pips).toBeCloseTo(lost, 1);
     const booked = engine.getTrades().find((t) => t.id === oldId);
-    expect(booked).toMatchObject({ status: 'closed', exitReason: 'SL Hit', pips: -40, source: 'Trade Signal' });
+    expect(booked).toMatchObject({ status: 'closed', exitReason: 'SL Hit', source: 'Trade Signal' });
+    expect(booked.pips).toBeCloseTo(lost, 1);
     expect(booked.pnl).toBeLessThan(0);
     expect(mod.activeSignalFor('EUR/USD')).not.toBeNull();
   });
@@ -385,8 +390,8 @@ describe('active signal lifecycle', () => {
   it('reports live pips and the entry-to-target fraction', () => {
     const st = engine.getState('US100');
     const entry = st.mid;
-    mod.saveSignal(sigResult('US100', 'LONG', entry, 20, 20), 'ai');
-    st.mid = entry + 10 * st.pip; // halfway to target
+    const sig = mod.saveSignal(sigResult('US100', 'LONG', entry, 20, 20), 'ai');
+    st.mid = sig.entry + 10 * st.pip; // halfway from the fill to the target
 
     const prog = mod.signalProgress(mod.activeSignalFor('US100'));
     expect(prog.pips).toBeCloseTo(10, 1);
@@ -409,6 +414,12 @@ describe('strategy reward:risk', () => {
     expect(strategyRewardRisk('Exit the target at 11:30 London time')).toBeNull();
     expect(strategyRewardRisk('Take profit at 2.4× ATR(14)')).toBeNull();
     expect(strategyRewardRisk('')).toBeNull();
+    // a position fraction is no ratio; a slash ratio with R:R words still is
+    expect(strategyRewardRisk('Close 1/2 at the first target, TP at 1:1.5')).toBe(1.5);
+    expect(strategyRewardRisk('Close 1/2 at the first target')).toBeNull();
+    expect(strategyRewardRisk('Target 1/3 R:R')).toBe(3);
+    expect(strategyRewardRisk('R:R 1/3 minimum')).toBe(3);
+    expect(strategyRewardRisk('Risk-reward ratio of 1/4.5')).toBe(4.5);
     expect(rrLabel(4.5)).toBe('1:4.5');
     expect(rrLabel(2.5)).toBe('1:2.5');
   });
@@ -447,6 +458,7 @@ describe('reversal signals', () => {
     }
     bars.push({ time: t0 - step, open: p * 1.0008, high: p * 1.004, low: p * 0.9992, close: p * 0.9995, volume: 300 });
     bars.push({ time: t0, open: p * 0.9995, high: p * 0.9998, low: p * 0.9993, close: p * 0.9996, volume: 50 });
+    s.liveTfs.add(tf); // planted as real bars: a live symbol never reads the walk
     return s;
   };
 
@@ -471,6 +483,7 @@ describe('reversal signals', () => {
   });
 
   it('keeps the reversal on the stored signal for the badge', () => {
+    engine.getState('XAU/USD').lastLiveMid = 2400; // saveSignal needs a live price
     const sig = mod.saveSignal({ ...sigResult('XAU/USD', 'SHORT', 2400, 20, 90), reversal: { side: 'SHORT', kind: 'sweep', label: 'x' } });
     expect(sig.reversal).toMatchObject({ side: 'SHORT' });
   });
@@ -516,5 +529,57 @@ describe('signals stay active until TP or SL', () => {
     const out = mod.recentOutcomes(20).find((o) => o.id === sig.id);
     expect(out.status).toBe('tp');
     expect(mod.activeSignalFor('EUR/USD')?.id).not.toBe(sig.id);
+  });
+});
+
+describe('saving a signal needs a live price', () => {
+  it('refuses on the simulated walk and moves levels onto the live price', () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100' });
+    const st = engine.getState('EUR/USD');
+    for (const sig of mod.activeSignals()) if (sig.symbol === 'EUR/USD') mod.discardSignal(sig.id);
+    const keep = { tv: st.tv, lastLiveMid: st.lastLiveMid, liveTfs: st.liveTfs };
+    try {
+      Object.assign(st, { tv: false, lastLiveMid: null, liveTfs: new Set() });
+      expect(mod.saveSignal(sigResult('EUR/USD', 'LONG', st.mid, 20, 40), 'ai')).toBeNull();
+      // feed dropped after a live price: the stale price is no entry either
+      Object.assign(st, { tv: false, lastLiveMid: 1.2 });
+      expect(mod.saveSignal(sigResult('EUR/USD', 'LONG', 1.2, 20, 40), 'ai')).toBeNull();
+
+      Object.assign(st, { tv: true, lastLiveMid: 1.2 });
+      const sig = mod.saveSignal(sigResult('EUR/USD', 'LONG', 1.1, 20, 40), 'ai');
+      const fill = 1.2 + st.spread * st.pip; // a long buys at the ask
+      expect(sig.entry).toBeCloseTo(fill, 10);
+      expect(sig.sl).toBeCloseTo(fill - 20 * st.pip, 10);
+      expect(sig.tp).toBeCloseTo(fill + 40 * st.pip, 10);
+      // one position per symbol: no trade on top of the active signal
+      expect(engine.openTrade({ symbol: 'EUR/USD', side: 'BUY', slPips: 20, tpPips: 40 })).toBeNull();
+      mod.discardSignal(sig.id);
+    } finally {
+      Object.assign(st, keep);
+    }
+  });
+});
+
+describe('signal exits read real 1m wicks', () => {
+  it('closes at the target when a bar opened after the signal wicks through it', async () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100' });
+    const st = engine.getState('EUR/USD');
+    for (const sig of mod.activeSignals()) if (sig.symbol === 'EUR/USD') mod.discardSignal(sig.id);
+    const keep = { tv: st.tv, lastLiveMid: st.lastLiveMid, liveTfs: st.liveTfs, mid: st.mid };
+    try {
+      Object.assign(st, { tv: true, lastLiveMid: 1.2, mid: 1.2, liveTfs: new Set(['1m']) });
+      const sig = mod.saveSignal(sigResult('EUR/USD', 'LONG', 1.2, 20, 40), 'ai');
+      const m1 = st.candlesByTf.get('1m');
+      const t = Math.floor(Date.now() / 1000) + 60;
+      m1.push({ time: t, open: 1.2, high: sig.tp + st.pip, low: 1.2, close: 1.2, volume: 1 });
+      await mod.tickSignals();
+      const hit = mod.recentOutcomes(10).find((o) => o.id === sig.id);
+      expect(hit).toMatchObject({ status: 'tp', pips: 40 });
+      expect(hit.exitPrice).toBeCloseTo(sig.tp, 10);
+      m1.pop();
+    } finally {
+      Object.assign(st, keep);
+      for (const s of mod.activeSignals()) if (s.symbol === 'EUR/USD') mod.discardSignal(s.id);
+    }
   });
 });

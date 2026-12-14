@@ -7,8 +7,12 @@
 // A line only counts when it talks about risk/reward or the target: "1:1"
 // in "move the stop to break-even at 1:1" is not the book's target.
 const RR_CONTEXT = /risk|reward|\br\s*[:/]\s*r\b|\brr\b|ratio|target|take[\s-]*profit|\btp\b/i;
-// "1:4.5" / "1/4.5" — the leading 1 must stand alone, so "11:30" is no ratio.
-const ONE_TO = /(?:^|[^\d.:])1\s*[:/]\s*(\d+(?:\.\d+)?)(?![\d:])/g;
+// "1:4.5" — the leading 1 must stand alone, so "11:30" is no ratio. "1/4.5"
+// counts only right next to R:R words ("R:R 1/3", "1/3 R:R"): "close 1/2 at the
+// first target" is a fraction of the position, not a 2R target.
+const ONE_TO = /(?:^|[^\d.:])1\s*(?::\s*(\d+(?:\.\d+)?)(?![\d:])|\/\s*(\d+(?:\.\d+)?)(?=\s*(?:r\b|rr\b|r:r|risk|reward|ratio)))/gi;
+const RR_WORDS = '(?:r\\s*[:/]\\s*r|rr|risk[\\s-]*(?:to[\\s-]*)?reward(?:[\\s-]*ratio)?|ratio)';
+const LABELLED_SLASH = new RegExp(`\\b${RR_WORDS}\\b[^\\d\\n]{0,12}?(?:^|[^\\d.:])1\\s*\\/\\s*(\\d+(?:\\.\\d+)?)`, 'gi');
 // "4.5R" / "4.5 R" — a multiple of the risk unit.
 const R_MULTIPLE = /(?:^|[^\d.:])(\d+(?:\.\d+)?)\s*r\b(?!\s*[:/])/gi;
 // "R:R of 4.5", "risk-reward ratio 3", "RR = 2.5"
@@ -57,7 +61,8 @@ export function strategyRewardRisk(strategy) {
   };
   for (const line of lines) {
     if (!RR_CONTEXT.test(line)) continue;
-    for (const m of line.matchAll(ONE_TO)) take(m[1]);
+    for (const m of line.matchAll(ONE_TO)) take(m[1] ?? m[2]);
+    for (const m of line.matchAll(LABELLED_SLASH)) take(m[1]);
     for (const m of line.matchAll(R_MULTIPLE)) take(m[1]);
     for (const m of line.matchAll(NAMED)) take(m[1]);
   }

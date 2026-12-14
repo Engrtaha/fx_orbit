@@ -20,7 +20,8 @@ const CCY_CODES = ['USD', 'EUR', 'GBP', 'JPY', 'CHF', 'AUD', 'NZD', 'CAD', 'XAU'
 
 const bridgeUrl = () => (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+// Number(null) and Number('') are 0, which would skip every `?? default`.
+const num = (v) => { const n = v == null || v === '' ? NaN : Number(v); return Number.isFinite(n) ? n : null; };
 
 export const itemTitle = (item) => item.event ?? item.title ?? 'Untitled item';
 export const itemBlurb = (item) => item.summary || itemTitle(item);
@@ -524,6 +525,7 @@ export function placeNewsTrade(plan, item) {
     symbol: plan.symbol, side: plan.side, source: NEWS_SOURCE,
     slPips: plan.slPips, tpPips: plan.tpPips, note: itemTitle(item),
     maxHoldMs: newsHoldMs(plan.horizon),
+    context: { setup: 'news', newsItem: item?.id ?? null, impact: item?.impact ?? null, horizon: plan.horizon ?? null },
   });
 }
 
@@ -535,15 +537,16 @@ export function newsTrades() {
 export function closeNewsTrade(id) {
   const t = engine.getTrades().find((x) => x.id === id);
   if (!t || t.status !== 'open') return false;
-  const s = engine.getState(t.symbol);
-  // Only a live print is a fill; the simulated walk would book made-up P&L.
-  engine.closeTrade(t, s?.tv ? s.mid : t.entry, 'Desk Close');
+  // Only a live print is a fill; the simulated walk would book made-up P&L. The
+  // last real price beats a flat close at entry while the feed is down.
+  const price = engine.lastLivePrice(engine.getState(t.symbol)) ?? t.entry;
+  engine.closeTrade(t, price, 'Desk Close');
+  engine.emit();
   return true;
 }
 
 export function tradeLive(t) {
-  const s = engine.getState(t.symbol);
-  const mark = s ? s.mid : (t.exit || t.entry);
+  const mark = engine.lastLivePrice(engine.getState(t.symbol)) ?? (t.exit || t.entry);
   // Priced in the instrument's own pip and contract (engine.pnlAt): the old
   // 0.0001 guess was 100x wrong for JPY crosses and 10000x for DOGE, and a flat
   // $10/pip was 10x off for an index.

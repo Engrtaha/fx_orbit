@@ -1,0 +1,103 @@
+// ── What works: closed trades grouped by why they were taken ────────────────
+// Reads the entry context every trade carries (engine.entryContext + the
+// caller's own fields), so the History page can compare sessions, setups, AI vs
+// engine signals and trades with or against the news on the same footing: R,
+// the result measured in units of the trade's own risk.
+
+// Result in R: exit distance over stop distance. null when the stop is missing.
+export function tradeR(t) {
+  const risk = Math.abs(Number(t.entry) - Number(t.sl));
+  if (!(risk > 0) || !Number.isFinite(Number(t.exit))) return null;
+  const dir = t.side === 'SELL' ? -1 : 1;
+  return ((Number(t.exit) - Number(t.entry)) * dir) / risk;
+}
+
+const NOT_RECORDED = 'Not recorded';
+// A |bias| below this is too faint to call a direction.
+export const NEWS_BIAS_MIN = 0.15;
+
+export const GROUPINGS = {
+  source: { label: 'Source', key: (t) => t.source || 'Unknown' },
+  setup: { label: 'Setup', key: (t) => t.context?.setup ?? NOT_RECORDED },
+  origin: {
+    label: 'AI vs engine',
+    key: (t) => {
+      const o = t.context?.origin;
+      if (o === 'ai') return 'AI model';
+      if (o === 'engine') return 'Built-in engine';
+      return t.context ? 'Not a signal' : NOT_RECORDED;
+    },
+  },
+  session: {
+    label: 'Session',
+    key: (t) => {
+      if (!t.context) return NOT_RECORDED;
+      return t.context.sessions?.length ? t.context.sessions.join(' + ') : 'Off-session';
+    },
+  },
+  news: {
+    label: 'News alignment',
+    key: (t) => {
+      const b = t.context?.newsBias;
+      if (b == null) return NOT_RECORDED;
+      if (Math.abs(b) < NEWS_BIAS_MIN) return 'No clear news';
+      return Math.sign(b) === (t.side === 'SELL' ? -1 : 1) ? 'With the news' : 'Against the news';
+    },
+  },
+  symbol: { label: 'Instrument', key: (t) => t.symbol },
+};
+
+export function breakdown(trades, grouping = 'source') {
+  const keyOf = (GROUPINGS[grouping] ?? GROUPINGS.source).key;
+  const groups = new Map();
+  for (const t of trades ?? []) {
+    if (t?.status !== 'closed') continue;
+    const k = keyOf(t);
+    const g = groups.get(k) ?? { key: k, count: 0, wins: 0, pnl: 0, rSum: 0, rCount: 0 };
+    g.count += 1;
+    if (Number(t.pnl) > 0) g.wins += 1;
+    g.pnl += Number(t.pnl) || 0;
+    const r = tradeR(t);
+    if (r != null) { g.rSum += r; g.rCount += 1; }
+    groups.set(k, g);
+  }
+  return [...groups.values()]
+    .map((g) => ({
+      key: g.key,
+      count: g.count,
+      winRate: g.count ? g.wins / g.count : 0,
+      pnl: +g.pnl.toFixed(2),
+      avgPnl: g.count ? +(g.pnl / g.count).toFixed(2) : 0,
+      avgR: g.rCount ? +(g.rSum / g.rCount).toFixed(2) : null,
+    }))
+    .sort((a, b) => b.count - a.count);
+}
+
+// Journal numbers for the closed book, all in R: expectancy (average R per
+// trade), the win rate needed to break even at the R the wins and losses really
+// made, and the longest run of losses — the streak an account must survive.
+export function journalStats(trades) {
+  const closed = (trades ?? []).filter((t) => t?.status === 'closed').sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0));
+  const rs = closed.map(tradeR).filter((r) => r != null);
+  const wins = rs.filter((r) => r > 0);
+  const losses = rs.filter((r) => r <= 0);
+  const avgWinR = wins.length ? wins.reduce((a, r) => a + r, 0) / wins.length : 0;
+  const avgLossR = losses.length ? -losses.reduce((a, r) => a + r, 0) / losses.length : 0;
+  let streak = 0;
+  let longestLosing = 0;
+  for (const t of closed) {
+    streak = Number(t.pnl) > 0 ? 0 : streak + 1;
+    longestLosing = Math.max(longestLosing, streak);
+  }
+  const mfe = closed.map((t) => t.context?.mfeR).filter(Number.isFinite);
+  return {
+    count: rs.length,
+    winRate: rs.length ? wins.length / rs.length : 0,
+    expectancyR: rs.length ? +(rs.reduce((a, r) => a + r, 0) / rs.length).toFixed(2) : 0,
+    avgWinR: +avgWinR.toFixed(2),
+    avgLossR: +avgLossR.toFixed(2),
+    breakevenWinRate: avgWinR + avgLossR > 0 ? +(avgLossR / (avgWinR + avgLossR)).toFixed(3) : null,
+    longestLosing,
+    avgMfeR: mfe.length ? +(mfe.reduce((a, r) => a + r, 0) / mfe.length).toFixed(2) : null,
+  };
+}

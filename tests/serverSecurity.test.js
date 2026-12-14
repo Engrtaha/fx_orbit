@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  isLoopback, hostAllowed, allowedOrigin, requestUrl, sanitizeSubscribe, hasOwn,
+  isLoopback, hostAllowed, allowedOrigin, foreignOrigin, requestUrl, sanitizeSubscribe, hasOwn,
   MAX_SUBSCRIBE_SYMBOLS, MAX_SUBSCRIBE_TFS,
 } from '../server/security.js';
 import { TF_TO_TV, toTvSymbol, normHistory } from '../server/feed.js';
@@ -34,6 +34,15 @@ describe('bridge access control', () => {
     expect(allowedOrigin('null')).toBeNull();
     expect(allowedOrigin('')).toBeNull();
     expect(allowedOrigin(undefined)).toBeNull();
+  });
+
+  it('refuses a foreign page outright, since CORS alone lets it POST and open sockets', () => {
+    expect(foreignOrigin('https://evil.example')).toBe(true);
+    expect(foreignOrigin('null')).toBe(true); // file:// pages and sandboxed iframes
+    expect(foreignOrigin('http://localhost:5173.evil.com')).toBe(true);
+    expect(foreignOrigin('http://127.0.0.1:5173')).toBe(false);
+    expect(foreignOrigin(undefined)).toBe(false); // curl, scripts: no browser, no Origin
+    expect(foreignOrigin('https://evil.example', true)).toBe(false); // TV_ALLOW_LAN=1
   });
 
   it('returns null instead of throwing on a malformed Host', () => {
@@ -98,7 +107,7 @@ describe('symbol mapping is prototype-safe', () => {
     const out = normHistory(long);
     expect(out.length).toBe(320);
     expect(out[0].time).toBe(1e9 + 180);
-    expect(out[out.length - 1].volume).toBe(4);
+    expect(out[out.length - 1].volume).toBe(3.7); // kept, not rounded: crypto trades fractions
 
     const dup = normHistory([
       { time: 100, open: 1, high: 1, low: 1, close: 1, volume: 1 },

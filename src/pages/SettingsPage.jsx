@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useToast } from '../utils/useToast';
 import {
   User, SlidersHorizontal, CandlestickChart, Sparkles, Search, Eye, EyeOff,
   Save, RotateCcw, Check, Activity, Download,
@@ -54,16 +55,7 @@ export default function SettingsPage() {
   }, [settings.aiProvider, settings.aiBaseUrl]);
   const [selected, setSelected] = useState(() => new Set(settings.pairs));
   const [resetArmed, setResetArmed] = useState(false);
-  const [toast, setToast] = useState(null);
-  const toastTimer = useRef(null);
-
-  const notify = (msg) => {
-    clearTimeout(toastTimer.current);
-    setToast(msg);
-    toastTimer.current = setTimeout(() => setToast(null), 2200);
-  };
-
-  useEffect(() => () => clearTimeout(toastTimer.current), []);
+  const [toast, notify] = useToast(2200);
 
   const grouped = useMemo(() => {
     const q = query.trim().toUpperCase();
@@ -96,8 +88,17 @@ export default function SettingsPage() {
 
   const savePreferences = () => {
     const risk = Math.min(100, Math.max(0.1, +settings.riskPerTrade || 1));
-    saveSettings({ riskPerTrade: risk, defaultPair: settings.defaultPair });
-    setSettings((s) => ({ ...s, riskPerTrade: risk }));
+    const blackout = Math.min(240, Math.max(0, Math.round(+settings.newsBlackoutMin || 0)));
+    const minTrades = Math.min(1000, Math.max(10, Math.round(+settings.backtestMinTrades || 30)));
+    const minPf = Math.min(5, Math.max(1, +settings.backtestMinProfitFactor || 1.2));
+    const dailyLoss = Math.min(50, Math.max(0, +settings.dailyLossLimitPct || 0));
+    const perCcy = Math.min(10, Math.max(1, Math.round(+settings.maxSameCurrency || 2)));
+    const patch = {
+      riskPerTrade: risk, defaultPair: settings.defaultPair, newsBlackoutMin: blackout,
+      backtestMinTrades: minTrades, backtestMinProfitFactor: minPf, dailyLossLimitPct: dailyLoss, maxSameCurrency: perCcy,
+    };
+    saveSettings(patch);
+    setSettings((s) => ({ ...s, ...patch }));
     notify('Trading preferences saved');
   };
 
@@ -250,7 +251,7 @@ export default function SettingsPage() {
         <div className="profile-avatar"><User size={24} /></div>
         <div>
           <div className="profile-name">{settings.profileName}</div>
-          <div className="profile-email">{settings.profileEmail}</div>
+          {settings.profileEmail && <div className="profile-email">{settings.profileEmail}</div>}
         </div>
       </section>
 
@@ -268,6 +269,31 @@ export default function SettingsPage() {
           <select className="inp" value={settings.defaultPair} onChange={setField('defaultPair')}>
             {UNIVERSE.map((d) => <option key={d.symbol} value={d.symbol}>{d.symbol}</option>)}
           </select>
+        </div>
+        <div className="field">
+          <label htmlFor="daily-loss">Daily loss limit (% of balance, 0 = off) — stops new entries for the day</label>
+          <input id="daily-loss" className="inp" type="number" min="0" max="50" step="0.5"
+            value={settings.dailyLossLimitPct} onChange={setField('dailyLossLimitPct')} />
+        </div>
+        <div className="field">
+          <label htmlFor="same-ccy">Max open positions leaning the same way on one currency</label>
+          <input id="same-ccy" className="inp" type="number" min="1" max="10" step="1"
+            value={settings.maxSameCurrency} onChange={setField('maxSameCurrency')} />
+        </div>
+        <div className="field">
+          <label htmlFor="bt-trades">Backtest: minimum trades to arm a strategy</label>
+          <input id="bt-trades" className="inp" type="number" min="10" max="1000" step="5"
+            value={settings.backtestMinTrades} onChange={setField('backtestMinTrades')} />
+        </div>
+        <div className="field">
+          <label htmlFor="bt-pf">Backtest: minimum profit factor to arm a strategy</label>
+          <input id="bt-pf" className="inp" type="number" min="1" max="5" step="0.05"
+            value={settings.backtestMinProfitFactor} onChange={setField('backtestMinProfitFactor')} />
+        </div>
+        <div className="field">
+          <label htmlFor="news-blackout">Pause entries around high-impact news (minutes, 0 = off)</label>
+          <input id="news-blackout" className="inp" type="number" min="0" max="240" step="5"
+            value={settings.newsBlackoutMin} onChange={setField('newsBlackoutMin')} />
         </div>
         <div className="btn-row">
           <button className="btn primary" onClick={savePreferences}><Save size={14} /> Save Settings</button>
@@ -405,7 +431,7 @@ export default function SettingsPage() {
                 value={settings.aiApiKey}
                 onChange={setField('aiApiKey')}
               />
-              <button className="inp-eye" onClick={() => setShowAiKey(!showAiKey)} type="button">
+              <button className="inp-eye" aria-label={showAiKey ? 'Hide key' : 'Show key'} onClick={() => setShowAiKey(!showAiKey)} type="button">
                 {showAiKey ? <EyeOff size={14} /> : <Eye size={14} />}
               </button>
             </div>

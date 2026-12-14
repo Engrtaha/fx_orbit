@@ -7,6 +7,8 @@ import { hasOwn } from './security.js';
 
 export const HISTORY_COUNT = 300;
 export const MAX_CANDLES = 320;
+// A strategy backtest asks REST for more history than the live chart keeps.
+export const BACKTEST_MAX_CANDLES = 5000;
 
 // FxOrbit timeframe → TradingView timeframe
 export const TF_TO_TV = { '1m': '1', '5m': '5', '15m': '15', '1H': '60', '4H': '240', '1D': 'D' };
@@ -35,7 +37,11 @@ export function toTvSymbol(sym) {
 }
 
 // Normalize a TradingView candle into the FxOrbit serialization standard:
-// unix-second time, plain floats, integer volume, ascending unique order.
+// unix-second time, plain floats, volume to 4 decimals, ascending unique order.
+// Volume was rounded to an integer, which turned crypto volume (fractions of a
+// coin per minute) into 0 and made built 15m/1H bars disagree with the feed's.
+const vol4 = (v) => (Number.isFinite(Number(v)) ? +Number(v).toFixed(4) : 0);
+
 export function normCandle(c) {
   return {
     time: Math.floor(c.time),
@@ -43,19 +49,18 @@ export function normCandle(c) {
     high: +c.high,
     low: +c.low,
     close: +c.close,
-    volume: Math.round(c.volume ?? 0),
+    volume: vol4(c.volume),
   };
 }
 
-export function normHistory(candles) {
+export function normHistory(candles, cap = MAX_CANDLES) {
   const sorted = [...candles].map(normCandle).sort((a, b) => a.time - b.time);
   const out = [];
   for (const c of sorted) {
     if (out.length && out[out.length - 1].time === c.time) out[out.length - 1] = c;
     else out.push(c);
   }
-  while (out.length > MAX_CANDLES) out.shift();
-  return out;
+  return out.length > cap ? out.slice(-cap) : out;
 }
 
 export function normQuote(q) {

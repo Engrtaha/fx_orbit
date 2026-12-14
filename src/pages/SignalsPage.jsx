@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useToast } from '../utils/useToast';
 import {
   Zap, ChevronDown, ArrowDownRight, ArrowUpRight, Loader2, Minus, Radio, History, Moon, Clock, Bitcoin, RotateCcw,
   X, RefreshCw, Pause, Play, Check,
@@ -9,6 +10,7 @@ import {
 import { loadSettings, isTradingPaused, stopTradingForToday, resumeTrading, subscribeSettings } from '../data/settings';
 import { allowedTimeframes, applyActive, bookDirections, loadLibrary, timeframeLabel } from '../data/strategyBook';
 import { rrLabel, strategyRewardRisk } from '../utils/riskReward';
+import { blackoutFor, blackoutText } from '../data/newsWatch';
 import {
   generateAiSignal, saveSignal, activeSignals, recentOutcomes, subscribeSignals, signalProgress, closeSignalManually,
 } from '../data/signalEngine';
@@ -66,7 +68,7 @@ export default function SignalsPage() {
   const [switchOpen, setSwitchOpen] = useState(null);
   const [switchChoice, setSwitchChoice] = useState('ai');
   const [closingId, setClosingId] = useState(null);
-  const [toast, setToast] = useState(null);
+  const [toast, showToast] = useToast(3200);
 
   useEffect(() => engine.subscribe(setPairs), []);
   useEffect(() => subscribeSettings(setSettings), []);
@@ -107,11 +109,9 @@ export default function SignalsPage() {
   const selectedOpenTrade = openTrades.find((t) => t.symbol === pair);
   const selectedActiveSignal = liveSigs.find((s) => s.symbol === pair);
   const pairLocked = !!selectedOpenTrade || !!selectedActiveSignal;
+  // Re-read on every engine tick like the market-hours check above.
+  const newsPause = blackoutFor(pair);
 
-  const showToast = (message) => {
-    setToast(message);
-    setTimeout(() => setToast(null), 3200);
-  };
 
   const generate = async (override = null) => {
     const target = override ?? {
@@ -125,6 +125,11 @@ export default function SignalsPage() {
     const targetTf = tfs.includes(target.timeframe) ? target.timeframe : tfs[0];
     const locked = engine.hasOpenTrade(target.symbol) || activeSignals().some((s) => s.symbol === target.symbol);
     if (!targetState || busy || paused || symbolMarketClosed(target.symbol).closed || locked || !tfs.includes(targetTf)) return null;
+    const pause = blackoutFor(target.symbol);
+    if (pause) {
+      showToast(`${target.symbol}: entries paused around high-impact news — ${blackoutText(pause)}`);
+      return null;
+    }
     if (override) {
       setPair(target.symbol);
       setTf(targetTf);
@@ -136,7 +141,11 @@ export default function SignalsPage() {
       const r = await generateAiSignal(target.symbol, targetTf, rules, { fast: true });
       if (!r) return null;
       const enriched = { ...r, strategyRules: rules };
-      if (enriched.side !== 'WAIT' && enriched.sl != null && enriched.tp != null && !saveSignal(enriched, target.signalMode)) return null;
+      if (enriched.side !== 'WAIT' && enriched.sl != null && enriched.tp != null && !saveSignal(enriched, target.signalMode)) {
+        const why = engine.entryRefusal(target.symbol, enriched.side);
+        showToast(`${target.symbol} ${enriched.side} not saved — ${why ?? 'the engine refused it'}`);
+        return null;
+      }
       setResult({ ...enriched, mode: target.signalMode });
       return enriched;
     } finally {
@@ -339,8 +348,24 @@ export default function SignalsPage() {
             <div>
               <b>New trading is stopped for today</b>
               <span>
+                {settings.tradingPausedReason
+                  ? <>{settings.tradingPausedReason} Resuming pauses again while today stays past the limit; change it in Settings → Trading Preferences. </>
+                  : null}
                 You can still close a position or choose its next strategy below. New signals resume{' '}
-                {untilLabel(settings.tradingPausedUntil)} (00:00 UTC), or use Resume trading above.
+                {untilLabel(settings.tradingPausedUntil)} (00:00 UTC){settings.tradingPausedReason ? '.' : ', or use Resume trading above.'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {newsPause && !pairLocked && (
+          <div className="sig-closed">
+            <Clock size={17} />
+            <div>
+              <b>High-impact news — entries paused</b>
+              <span>
+                {blackoutText(newsPause)}. New trades and signals on {pair} resume{' '}
+                {settings.newsBlackoutMin} min after the release (Settings → Trading Preferences).
               </span>
             </div>
           </div>
@@ -361,9 +386,9 @@ export default function SignalsPage() {
         )}
 
         <button
-          className={`sig-generate${(paused || closed.closed || pairLocked) && !busy ? ' closed' : ''}`}
+          className={`sig-generate${(paused || closed.closed || pairLocked || newsPause) && !busy ? ' closed' : ''}`}
           onClick={() => generate()}
-          disabled={busy || paused || closed.closed || pairLocked}
+          disabled={busy || paused || closed.closed || pairLocked || !!newsPause}
         >
           {busy ? <Loader2 size={16} className="spin" /> : paused ? <Pause size={16} /> : closed.closed ? <Moon size={16} /> : pairLocked ? <Clock size={16} /> : <Zap size={16} />}
           {busy
@@ -374,7 +399,9 @@ export default function SignalsPage() {
                 ? 'Market closed — signals resume when it reopens'
                 : pairLocked
                   ? `Waiting for TP, SL, manual or weekend close — ${pair}`
-                  : `Generate Signal for ${pair}`}
+                  : newsPause
+                    ? `News pause — ${blackoutText(newsPause)}`
+                    : `Generate Signal for ${pair}`}
         </button>
         <p className="sig-tf-note">
           <Zap size={13} />
@@ -573,7 +600,7 @@ export default function SignalsPage() {
               </div>
             )}
             <div className="reason-chips">
-              {result.reasons.slice(0, 3).map((r) => <span key={r} className="chip">{r}</span>)}
+              {result.reasons.slice(0, 3).map((r, i) => <span key={`${i}-${r}`} className="chip">{r}</span>)}
             </div>
           </div>
           {result.side === 'WAIT' && (

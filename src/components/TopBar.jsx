@@ -62,22 +62,32 @@ export default function TopBar({ pairs, selected, eyebrow = 'FxOrbit Terminal', 
         <h1>{title}</h1>
       </div>
 
-      <div className="searchbox">
+      {/* Focus is tracked on the whole box, so tabbing from the input into a
+          result keeps the list open; it closes once focus leaves the box. */}
+      <div
+        className="searchbox"
+        onFocus={() => setFocused(true)}
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}
+      >
         <Search size={15} />
         <input
+          aria-label="Search instruments"
           placeholder="Search instruments — EUR/USD, Gold, US100…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setTimeout(() => setFocused(false), 150)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && results[0]) pick(results[0].symbol); }}
         />
         {focused && results.length > 0 && (
           <div className="search-drop">
             {results.map((p) => (
-              <div
+              <button
+                type="button"
                 key={p.symbol}
                 className="search-item"
-                onMouseDown={() => pick(p.symbol)}
+                // Safari and Firefox on macOS do not focus a clicked button, so
+                // the box would lose focus and drop the list before the click.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick(p.symbol)}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
                   <Badges base={p.base} quote={p.quote} size={22} />
@@ -85,7 +95,7 @@ export default function TopBar({ pairs, selected, eyebrow = 'FxOrbit Terminal', 
                   <span style={{ color: 'var(--faint)', fontSize: 11 }}>{p.group}</span>
                 </span>
                 <Delta value={p.changePct} />
-              </div>
+              </button>
             ))}
           </div>
         )}

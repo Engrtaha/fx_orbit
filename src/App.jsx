@@ -1,5 +1,5 @@
 import { Component, Suspense, lazy, useEffect, useState } from 'react';
-import { HashRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
 
@@ -22,6 +22,7 @@ import { loadLibrary } from './data/strategyBook';
 import { syncTvFeed } from './data/tvClient';
 import { tickSignals, syncSignalOutcomes } from './data/signalEngine';
 import { startTradeSync } from './data/persistence';
+import { startNewsWatch } from './data/newsWatch';
 
 const TITLES = {
   '/': { eyebrow: 'Overview', title: 'Dashboard' },
@@ -76,11 +77,13 @@ function Layout() {
     const unsubSettings = subscribeSettings(() => syncTvFeed());
     const sigTimer = setInterval(() => { void tickSignals(); }, 1000);
     const stopTradeSync = startTradeSync();
+    const stopNewsWatch = startNewsWatch();
     return () => {
       unsub();
       unsubSettings();
       clearInterval(sigTimer);
       stopTradeSync();
+      stopNewsWatch();
     };
   }, []);
 
@@ -107,6 +110,7 @@ function Layout() {
             <Route path="/sessions" element={<SessionsPage />} />
             <Route path="/telegram" element={<TelegramPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
           </Suspense>
         </PageBoundary>
