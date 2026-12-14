@@ -403,8 +403,9 @@ async function closeSignal(sig, outcome, price, { regenerate: regenerateNext = t
   const closed = { ...sig, status: outcome, exitPrice: price, pips: outcomePips(sig, outcome, price), closedAt: Date.now() };
   st.active = st.active.filter((s) => s.id !== sig.id);
   st.closed = [closed, ...st.closed].slice(0, MAX_CLOSED);
-  engine.bookSignalOutcome(closed);
+  const booked = engine.bookSignalOutcome(closed);
   emit();
+  void sendAlert('signal_closed', { ...closed, exit: price, pnl: booked?.pnl ?? null, exitReason: booked?.exitReason ?? outcome });
   if (regenerateNext) await regenerate(sig);
   return closed;
 }

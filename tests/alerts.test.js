@@ -41,4 +41,11 @@ describe('webhook alerts', () => {
     expect(alertTarget('https://user:pw@example.com')).toBeNull();
     expect(alertTarget('not a url')).toBeNull();
   });
+
+  it('a closed signal sends its result', () => {
+    const p = alertPayload('signal_closed', { symbol: 'EUR/USD', side: 'SHORT', entry: 1.1, sl: 1.101, tp: 1.098, pnl: 4.2, exitReason: 'TP Hit' });
+    expect(p.text).toContain('Signal closed: SELL EUR/USD');
+    expect(p.text).toContain('P&L +4.20');
+    expect(p.reason).toBe('TP Hit');
+  });
 });
