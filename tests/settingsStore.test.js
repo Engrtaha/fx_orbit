@@ -84,3 +84,35 @@ describe('settings read back from localStorage', () => {
     }
   });
 });
+
+describe('form numbers and reset', () => {
+  it('refuses a blank or text field instead of saving 0, and clamps the rest', async () => {
+    const { readNumber, MAX_RISK_PCT } = await import('../src/utils/fields.js');
+    expect(readNumber('', 0, 50)).toBeNull();
+    expect(readNumber('abc', 0, 50)).toBeNull();
+    expect(readNumber(undefined, 0, 50)).toBeNull();
+    expect(readNumber('0', 0, 50)).toBe(0); // a typed 0 is a real choice (limit off)
+    expect(readNumber('100', 0.1, MAX_RISK_PCT)).toBe(10);
+    expect(readNumber('2.6', 1, 10, { int: true })).toBe(3);
+  });
+
+  it('keeps API keys, the bot and the account on a reset', async () => {
+    const { saveSettings, resetSettings } = await import('../src/data/settings.js');
+    saveSettings({ aiApiKey: 'sk-test', telegramToken: 'bot-test', initialBalance: 500, accountSince: 123, riskPerTrade: 5, dailyLossLimitPct: 9 });
+    const fresh = resetSettings();
+    expect(fresh).toMatchObject({ aiApiKey: 'sk-test', telegramToken: 'bot-test', initialBalance: 500, accountSince: 123 });
+    expect(fresh.dailyLossLimitPct).not.toBe(9);
+  });
+
+  it('does not throw when storage is full', async () => {
+    const { saveSettings } = await import('../src/data/settings.js');
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError'); });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(() => saveSettings({ riskPerTrade: 3 })).not.toThrow();
+    } finally {
+      spy.mockRestore();
+      warn.mockRestore();
+    }
+  });
+});

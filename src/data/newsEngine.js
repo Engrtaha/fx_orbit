@@ -542,9 +542,10 @@ export function newsTrades() {
 export function closeNewsTrade(id) {
   const t = engine.getTrades().find((x) => x.id === id);
   if (!t || t.status !== 'open') return false;
-  // Only a live print is a fill; the simulated walk would book made-up P&L. The
-  // last real price beats a flat close at entry while the feed is down.
-  const price = engine.lastLivePrice(engine.getState(t.symbol)) ?? t.entry;
+  // Only a live print is a fill; the simulated walk would book made-up P&L, and
+  // a flat close at entry would hide a real loss. No price, no close (as Signals).
+  const price = engine.lastLivePrice(engine.getState(t.symbol));
+  if (price == null) return false;
   engine.closeTrade(t, price, 'Desk Close');
   engine.emit();
   return true;

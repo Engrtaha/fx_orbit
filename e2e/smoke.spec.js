@@ -106,3 +106,15 @@ test('a second tab waits while the first trades, then takes over when it closes'
   await expect(second.getByText('FX Orbit is already open in another tab')).toHaveCount(0, { timeout: 10_000 });
   await expect(second.locator('.main')).not.toContainText('Loading…', { timeout: 15_000 });
 });
+
+test('an emptied daily loss limit is refused, and reset asks first', async ({ page }) => {
+  await page.goto('/#/settings');
+  const loss = page.locator('#daily-loss');
+  await loss.fill('');
+  await page.getByRole('button', { name: 'Save Settings' }).click();
+  await expect(page.locator('.toast')).toContainText('Daily loss limit needs a number');
+  let asked = '';
+  page.once('dialog', (d) => { asked = d.message(); void d.dismiss(); });
+  await page.getByRole('button', { name: 'Reset to defaults' }).click();
+  await expect.poll(() => asked).toContain('API keys, the Telegram bot, your balance and account start are kept');
+});

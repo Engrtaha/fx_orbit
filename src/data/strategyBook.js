@@ -146,7 +146,9 @@ export function normalizeStrategy(s = {}) {
 // Read the library, importing a pre-library active strategy exactly once.
 export function loadLibrary() {
   const stored = Array.isArray(loadStrategies()) ? loadStrategies() : [];
-  if (stored.length) return stored.map(normalizeStrategy);
+  // A hand-edited or half-written record (null, a string) is skipped, not a crash.
+  const books = stored.filter((x) => x && typeof x === 'object');
+  if (books.length) return books.map(normalizeStrategy);
   const legacy = loadSettings().activeStrategyData;
   if (!legacy || !legacy.title) return [];
   const imported = normalizeStrategy({ ...legacy, origin: legacy.simulated ? 'ai' : 'manual' });

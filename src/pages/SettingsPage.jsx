@@ -6,7 +6,8 @@ import {
   Save, RotateCcw, Check, Activity, Download,
 } from 'lucide-react';
 import { engine } from '../data/marketEngine';
-import { UNIVERSE, GROUPS, AI_PROVIDERS, loadSettings, saveSettings, resetSettings } from '../data/settings';
+import { UNIVERSE, GROUPS, AI_PROVIDERS, DEFAULT_ENABLED, loadSettings, saveSettings, resetSettings } from '../data/settings';
+import { readNumber, MAX_RISK_PCT } from '../utils/fields';
 import { testTvConnection, subscribeTvStatus, getTvStatus } from '../data/tvClient';
 import {
   aiProviderOf, aiSupportsVision, unloadOtherOllamaModels, aiChat, modelsEndpoint,
@@ -55,7 +56,6 @@ export default function SettingsPage() {
     return () => { cancelled = true; clearTimeout(first); clearInterval(timer); };
   }, [settings.aiProvider, settings.aiBaseUrl]);
   const [selected, setSelected] = useState(() => new Set(settings.pairs));
-  const [resetArmed, setResetArmed] = useState(false);
   const [toast, notify] = useToast(2200);
 
   const grouped = useMemo(() => {
@@ -88,20 +88,29 @@ export default function SettingsPage() {
   };
 
   const savePreferences = () => {
-    const risk = Math.min(100, Math.max(0.1, +settings.riskPerTrade || 1));
-    const blackout = Math.min(240, Math.max(0, Math.round(+settings.newsBlackoutMin || 0)));
-    const minTrades = Math.min(1000, Math.max(10, Math.round(+settings.backtestMinTrades || 30)));
-    const minPf = Math.min(5, Math.max(1, +settings.backtestMinProfitFactor || 1.2));
-    const minWin = Math.min(5, Math.max(0, Math.round(+settings.backtestMinWindows)));
-    const dailyLoss = Math.min(50, Math.max(0, +settings.dailyLossLimitPct || 0));
-    const perCcy = Math.min(10, Math.max(1, Math.round(+settings.maxSameCurrency || 2)));
+    const fields = {
+      risk: ['Risk per trade', readNumber(settings.riskPerTrade, 0.1, MAX_RISK_PCT)],
+      blackout: ['News pause', readNumber(settings.newsBlackoutMin, 0, 240, { int: true })],
+      minTrades: ['Minimum backtest trades', readNumber(settings.backtestMinTrades, 10, 1000, { int: true })],
+      minPf: ['Minimum profit factor', readNumber(settings.backtestMinProfitFactor, 1, 5)],
+      minWin: ['Profitable periods', readNumber(settings.backtestMinWindows, 0, 5, { int: true })],
+      dailyLoss: ['Daily loss limit', readNumber(settings.dailyLossLimitPct, 0, 50)],
+      perCcy: ['Same-currency limit', readNumber(settings.maxSameCurrency, 1, 10, { int: true })],
+      markup: ['Swap markup', readNumber(settings.swapMarkupPct, 0, 10)],
+    };
+    const bad = Object.values(fields).find(([, v]) => v == null);
+    if (bad) {
+      notify(`${bad[0]} needs a number — nothing was saved`);
+      return;
+    }
+    const [risk, blackout, minTrades, minPf, minWin, dailyLoss, perCcy, markup] = Object.values(fields).map(([, v]) => v);
     const patch = {
       riskPerTrade: risk, defaultPair: settings.defaultPair, newsBlackoutMin: blackout,
       backtestMinTrades: minTrades, backtestMinProfitFactor: minPf,
-      backtestMinWindows: Number.isFinite(minWin) ? minWin : 3, backtestDeepHistory: !!settings.backtestDeepHistory,
+      backtestMinWindows: minWin, backtestDeepHistory: !!settings.backtestDeepHistory,
       // Blank = not modelled (null); otherwise a rate in % a year.
       policyRates: Object.fromEntries(Object.entries(settings.policyRates ?? {}).map(([c, v]) => [c, v === '' || v == null || !Number.isFinite(+v) ? null : +v])),
-      swapMarkupPct: Math.min(10, Math.max(0, +settings.swapMarkupPct || 0)),
+      swapMarkupPct: markup,
       dailyLossLimitPct: dailyLoss, maxSameCurrency: perCcy,
     };
     saveSettings(patch);
@@ -233,22 +242,28 @@ export default function SettingsPage() {
   };
 
   const savePairs = () => {
+    const closing = engine.getTrades().filter((t) => t.status === 'open' && !selected.has(t.symbol));
+    if (closing.length && !window.confirm(
+      `Applying this closes ${closing.length} open trade${closing.length === 1 ? '' : 's'} on pairs you unticked `
+      + `(${[...new Set(closing.map((t) => t.symbol))].join(', ')}) at the current price. Continue?`,
+    )) return;
     engine.applyUniverse([...selected]);
     saveSettings({ pairs: [...selected] });
     notify(`Instrument universe updated — ${selected.size} enabled`);
   };
 
   const doReset = () => {
-    if (!resetArmed) {
-      setResetArmed(true);
-      setTimeout(() => setResetArmed(false), 3000);
-      return;
-    }
+    const defaults = new Set(DEFAULT_ENABLED);
+    const closing = engine.getTrades().filter((t) => t.status === 'open' && !defaults.has(t.symbol));
+    if (!window.confirm(
+      'Reset trading preferences, instruments and model settings to their defaults? '
+      + 'API keys, the Telegram bot, your balance and account start are kept.'
+      + (closing.length ? ` ${closing.length} open trade${closing.length === 1 ? '' : 's'} on non-default pairs will be closed.` : ''),
+    )) return;
     const fresh = resetSettings();
     setSettings(fresh);
     setSelected(new Set(fresh.pairs));
     engine.applyUniverse(fresh.pairs);
-    setResetArmed(false);
     notify('Settings reset to defaults');
   };
 
@@ -268,7 +283,7 @@ export default function SettingsPage() {
         </div>
         <div className="field">
           <label>Default Risk Per Trade (%)</label>
-          <input className="inp" type="number" min="0.1" max="100" step="0.1"
+          <input className="inp" type="number" min="0.1" max="10" step="0.1"
             value={settings.riskPerTrade} onChange={setField('riskPerTrade')} />
         </div>
         <div className="field">
@@ -335,8 +350,8 @@ export default function SettingsPage() {
         </div>
         <div className="btn-row">
           <button className="btn primary" onClick={savePreferences}><Save size={14} /> Save Settings</button>
-          <button className={`btn ${resetArmed ? 'warn' : 'ghost'}`} onClick={doReset}>
-            <RotateCcw size={14} /> {resetArmed ? 'Click again to confirm reset' : 'Reset to defaults'}
+          <button className="btn ghost" onClick={doReset}>
+            <RotateCcw size={14} /> Reset to defaults
           </button>
         </div>
       </section>

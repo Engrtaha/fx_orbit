@@ -210,6 +210,13 @@ describe('desk trade book', () => {
     expect(mod.newsTrades().open).toHaveLength(1);
     expect(mod.placeNewsTrade(plan.trade, item)).toBeNull();
 
+    // No live price: refused, not booked flat at entry.
+    const st = engine.getState(t.symbol);
+    const wasTv = st.tv;
+    st.tv = false;
+    expect(mod.closeNewsTrade(t.id)).toBe(false);
+    expect(t.status).toBe('open');
+    st.tv = wasTv;
     expect(mod.closeNewsTrade(t.id)).toBe(true);
     expect(mod.closeNewsTrade(t.id)).toBe(false);
     const closed = mod.newsTrades().closed;

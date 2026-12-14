@@ -609,7 +609,7 @@ export default function NewsPage() {
                     <td className={`num ${money >= 0 ? 'up' : 'dn'}`}>{money >= 0 ? '+' : ''}{money.toFixed(2)}</td>
                     <td>
                       {t.status === 'open'
-                        ? <button className="btn ghost sm" onClick={() => { closeNewsTrade(t.id); notify(`${t.id} closed at market`); }}><X size={12} /> Close</button>
+                        ? <button className="btn ghost sm" onClick={() => notify(closeNewsTrade(t.id) ? `${t.id} closed at market` : `${t.id} not closed — no live price for ${t.symbol}`)}><X size={12} /> Close</button>
                         : <span className={`result-badge ${t.pnl > 0 ? 'win' : 'loss'}`}>{t.exitReason}</span>}
                     </td>
                   </tr>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { readNumber, MAX_RISK_PCT } from '../utils/fields';
 import { useToast } from '../utils/useToast';
 import { Pencil, Save, X, Check, RotateCcw } from 'lucide-react';
 import { engine, fmt } from '../data/marketEngine';
@@ -117,13 +118,19 @@ export default function PortfolioPage() {
   // History is never deleted: starting fresh only moves the anchor, so trades
   // closed before now stop counting toward the balance and stats.
   const startFresh = () => {
+    if (!window.confirm('Start the account from now? Trades closed before now stop counting toward the balance and stats. '
+      + 'History is kept, but the app has no button to undo this.')) return;
     saveSettings({ accountSince: Date.now() });
     notify('Account restarted — only trades closed from now count toward the balance');
   };
 
   const saveAccount = () => {
-    const initial = Math.max(0, +draft.initialBalance || 0);
-    const risk = Math.min(100, Math.max(0.1, +draft.riskPerTrade || 1));
+    const initial = readNumber(draft.initialBalance, 1, 1e9);
+    const risk = readNumber(draft.riskPerTrade, 0.1, MAX_RISK_PCT);
+    if (initial == null || risk == null) {
+      notify(`${initial == null ? 'Initial balance' : 'Risk per trade'} needs a number — nothing was saved`);
+      return;
+    }
     saveSettings({ initialBalance: initial, riskPerTrade: risk, defaultPair: draft.defaultPair });
     setEditing(false);
     notify('Portfolio updated');
@@ -174,7 +181,7 @@ export default function PortfolioPage() {
             </div>
             <div className="field">
               <label>Risk Per Trade (%)</label>
-              <input className="inp" type="number" min="0.1" max="100" step="0.1"
+              <input className="inp" type="number" min="0.1" max="10" step="0.1"
                 value={draft.riskPerTrade}
                 onChange={(e) => setDraft({ ...draft, riskPerTrade: e.target.value })} />
             </div>

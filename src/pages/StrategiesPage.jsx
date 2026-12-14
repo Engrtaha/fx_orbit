@@ -476,6 +476,7 @@ export default function StrategiesPage() {
   };
 
   const removeOne = (s) => {
+    if (!window.confirm(`Delete “${s.title}”? Its backtest, forward test and armed state are deleted with it.`)) return;
     const next = write(removeStrategy(library, s.id));
     if (s.id === activeId) {
       setActiveId('');

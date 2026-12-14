@@ -231,9 +231,21 @@ function emitSettings() {
   listeners.forEach((cb) => cb(next));
 }
 
+// Storage that is full or blocked must not throw inside the engine's tick (the
+// daily-loss pause is saved from there) or inside closeTrade (forward test).
+function store(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (err) {
+    console.warn(`[fxorbit] could not save ${key}:`, err?.message ?? err);
+    return false;
+  }
+}
+
 export function saveSettings(patch) {
   const next = { ...loadSettings(), ...patch };
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+  store(SETTINGS_KEY, next);
   emitSettings();
   return next;
 }
@@ -253,10 +265,17 @@ export function resumeTrading() {
   return saveSettings({ tradingPausedUntil: 0, tradingPausedReason: '' }).tradingPausedUntil;
 }
 
+// Kept by a reset: credentials and the account itself are not preferences.
+const KEEP_ON_RESET = [
+  'aiApiKey', 'newsApiKey', 'telegramToken', 'telegramChatId', 'initialBalance', 'accountSince',
+  'activeStrategy', 'activeStrategyData', 'activeStrategyId', 'profileName',
+];
+
 export function resetSettings() {
+  const cur = loadSettings();
   localStorage.removeItem(SETTINGS_KEY);
-  emitSettings();
-  return loadSettings();
+  const kept = Object.fromEntries(KEEP_ON_RESET.filter((k) => k in cur).map((k) => [k, cur[k]]));
+  return saveSettings(kept);
 }
 
 export function loadStrategies() {
@@ -268,7 +287,7 @@ export function loadStrategies() {
 }
 
 export function saveStrategies(list) {
-  localStorage.setItem(STRATEGIES_KEY, JSON.stringify(list));
+  store(STRATEGIES_KEY, list);
 }
 
 export const GROUPS = ['Major', 'Cross', 'Exotic', 'Metal', 'Index', 'Stock', 'Crypto'];
