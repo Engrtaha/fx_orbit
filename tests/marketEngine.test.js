@@ -107,7 +107,18 @@ describe('trade lifecycle', () => {
     u.openedAt = Date.now() - 7 * 24 * 3600e3;
     engine.checkTradeExits(s);
     expect(u.status).toBe('open');
+    u.openedAt = Date.now(); // a week of financing would trip the daily loss limit for later tests
     engine.closeTrade(u, u.entry, 'cleanup');
+  });
+
+  it('charges overnight financing on close, as the backtest does', () => {
+    const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20 });
+    t.openedAt = Date.now() - 4 * 24 * 3600e3; // any 4 days hold a weekday rollover, whatever the (fake) clock says
+    t.lots = 0.01; // small, so the charge cannot trip the daily loss limit for later tests
+    engine.closeTrade(t, t.entry, 'flat');
+    expect(t.context.swapUsd).toBeLessThan(0); // long gold pays the USD rate plus markup
+    expect(t.pnl).toBeCloseTo(t.context.swapUsd, 2);
+    expect(t.pips).toBe(0);
   });
 
   it('allows only one open trade per symbol until TP or SL closes it', () => {

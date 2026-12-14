@@ -1628,3 +1628,5 @@ select.inp { appearance: none; cursor: pointer; }
 .tg-log-k { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tg-log-k.bad { color: var(--red); }
 .tg-log-at { margin-left: auto; color: var(--faint); font-family: var(--mono); font-size: 10.5px; white-space: nowrap; }
+.rate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.field label.rate-cell { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 500; }

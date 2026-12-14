@@ -229,3 +229,18 @@ describe('rolling windows, new setups and the Chandelier trail', () => {
     expect(r.trades.some((x) => x.outcome === 'trail')).toBe(true);
   });
 });
+
+describe('backtest costs', () => {
+  it('charges swap per holding and the wider of the configured and the bar spread', () => {
+    const bars = wave(800);
+    const plain = backtestStrategy(trend, bars, { maxBars: 20 });
+    const swap = () => -0.05;
+    const withSwap = backtestStrategy(trend, bars, { maxBars: 20, swap });
+    expect(withSwap.swapModelled).toBe(true);
+    expect(withSwap.avgSwapR).toBeLessThan(0);
+    expect(withSwap.avgR).toBeLessThan(plain.avgR);
+    expect(withSwap.trades.every((t) => t.exitTime >= t.time)).toBe(true);
+    const wide = backtestStrategy(trend, bars.map((b) => ({ ...b, spread: 0.3 })), { maxBars: 20, spread: 0.1 });
+    expect(wide.avgCostR).toBeGreaterThan(backtestStrategy(trend, bars, { maxBars: 20, spread: 0.1 }).avgCostR);
+  });
+});

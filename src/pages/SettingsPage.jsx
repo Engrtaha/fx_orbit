@@ -1,3 +1,4 @@
+import { POLICY_RATES_AS_OF } from '../data/costs';
 import { useEffect, useMemo, useState } from 'react';
 import { useToast } from '../utils/useToast';
 import {
@@ -97,7 +98,11 @@ export default function SettingsPage() {
     const patch = {
       riskPerTrade: risk, defaultPair: settings.defaultPair, newsBlackoutMin: blackout,
       backtestMinTrades: minTrades, backtestMinProfitFactor: minPf,
-      backtestMinWindows: Number.isFinite(minWin) ? minWin : 3, backtestDeepHistory: !!settings.backtestDeepHistory, dailyLossLimitPct: dailyLoss, maxSameCurrency: perCcy,
+      backtestMinWindows: Number.isFinite(minWin) ? minWin : 3, backtestDeepHistory: !!settings.backtestDeepHistory,
+      // Blank = not modelled (null); otherwise a rate in % a year.
+      policyRates: Object.fromEntries(Object.entries(settings.policyRates ?? {}).map(([c, v]) => [c, v === '' || v == null || !Number.isFinite(+v) ? null : +v])),
+      swapMarkupPct: Math.min(10, Math.max(0, +settings.swapMarkupPct || 0)),
+      dailyLossLimitPct: dailyLoss, maxSameCurrency: perCcy,
     };
     saveSettings(patch);
     setSettings((s) => ({ ...s, ...patch }));
@@ -296,6 +301,27 @@ export default function SettingsPage() {
           <label htmlFor="bt-windows">Backtest: profitable periods needed, out of 5 (0 = off)</label>
           <input id="bt-windows" className="inp" type="number" min="0" max="5" step="1"
             value={settings.backtestMinWindows} onChange={setField('backtestMinWindows')} />
+        </div>
+        <div className="field">
+          <label>Overnight financing: policy rates, % a year (blank = not modelled)</label>
+          <div className="rate-grid">
+            {Object.entries(settings.policyRates ?? {}).map(([c, v]) => (
+              <label key={c} className="rate-cell">
+                <span>{c}</span>
+                <input className="inp sm" type="number" step="0.05" value={v ?? ''} aria-label={`${c} policy rate`}
+                  onChange={(e) => setSettings({ ...settings, policyRates: { ...settings.policyRates, [c]: e.target.value } })} />
+              </label>
+            ))}
+            <label className="rate-cell">
+              <span>Markup</span>
+              <input className="inp sm" type="number" step="0.1" min="0" max="10" value={settings.swapMarkupPct} aria-label="Broker swap markup"
+                onChange={setField('swapMarkupPct')} />
+            </label>
+          </div>
+          <span className="tf-hint">
+            Trades held past 17:00 New York pay or earn the rate difference minus the markup (Wednesday counts three nights).
+            Defaults read on {POLICY_RATES_AS_OF}; check your broker&apos;s swap table.
+          </span>
         </div>
         <label className={`pair-check tv-toggle${settings.backtestDeepHistory ? ' on' : ''}`}>
           <input type="checkbox" checked={!!settings.backtestDeepHistory}

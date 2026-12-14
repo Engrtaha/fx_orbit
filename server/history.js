@@ -53,6 +53,17 @@ export function toCandles(rows) {
   return out.length > DEEP_MAX_CANDLES ? out.slice(-DEEP_MAX_CANDLES) : out;
 }
 
+// Each bid bar gets `spread`: ask − bid at its close, the cost of entering at
+// that close. Bars without an ask twin keep none (the configured spread applies).
+export function withSpread(bid, ask) {
+  if (!ask?.length) return bid;
+  const askAt = new Map(ask.map((c) => [c.time, c.close]));
+  return bid.map((c) => {
+    const a = askAt.get(c.time);
+    return a > c.close ? { ...c, spread: +(a - c.close).toPrecision(6) } : c;
+  });
+}
+
 // Two tabs backtesting the same pair share one download.
 const inflight = new Map();
 export function deepCandles(symbol, tf, instrument, { now = Date.now() } = {}) {
@@ -60,11 +71,11 @@ export function deepCandles(symbol, tf, instrument, { now = Date.now() } = {}) {
   if (inflight.has(key)) return inflight.get(key);
   const job = (async () => {
     const { getHistoricalRates } = await load();
-    const rows = await getHistoricalRates({
+    const fetchSide = (priceType) => getHistoricalRates({
       instrument,
       dates: { from: new Date(now - DEEP_YEARS[tf] * 365.25 * 86400e3), to: new Date(now) },
       timeframe: DEEP_TF[tf],
-      priceType: 'bid',
+      priceType,
       format: 'json',
       volumes: true,
       ignoreFlats: true,
@@ -72,7 +83,8 @@ export function deepCandles(symbol, tf, instrument, { now = Date.now() } = {}) {
       cacheFolderPath: CACHE_DIR,
       wafMode: 'off',
     });
-    return toCandles(rows);
+    const [bid, ask] = await Promise.all([fetchSide('bid'), fetchSide('ask').catch(() => null)]);
+    return withSpread(toCandles(bid), ask ? toCandles(ask) : null);
   })().finally(() => inflight.delete(key));
   inflight.set(key, job);
   return job;

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { backtestCovers, backtestStrategy, engine, fmt, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
 import { fetchBacktestBars } from '../data/tvClient';
+import { swapCost } from '../data/costs';
 import { UNIVERSE, loadSettings } from '../data/settings';
 import {
   ORIGINS, addStrategy, applyActive, armStrategy, bookDirections, findStrategy, loadLibrary, mergeStrategies,
@@ -248,6 +249,7 @@ const backtestLine = (b) => [
   `PF ${b.profitFactor}`,
   `max DD ${b.maxDrawdownR}R`,
   b.outOfSample ? `recent 30%: ${b.outOfSample.count} trades ${signedR(b.outOfSample.avgR)}` : null,
+  b.swapModelled ? `costs ${signedR(-(b.avgCostR ?? 0))} spread, ${signedR(b.avgSwapR ?? 0)} swap per trade` : (b.avgCostR != null ? `costs ${signedR(-b.avgCostR)} spread per trade (no swap model)` : null),
   b.windows?.length ? `profitable in ${b.windows.filter((w) => w.avgR > 0).length}/${b.windows.length} periods` : null,
   b.monteCarlo?.runs ? `bad-luck DD (95%) ${b.monteCarlo.p95DrawdownR}R${b.monteCarlo.reliable ? '' : ' — under 200 trades, rough'}` : null,
 ].filter(Boolean).join(' · ');
@@ -403,6 +405,7 @@ export default function StrategiesPage() {
         // The book's time stop, in bars of its timeframe, as live trading applies it.
         maxBars: strategyMaxHoldMs(s) ? Math.max(1, Math.round(strategyMaxHoldMs(s) / tfPeriodMs(tf))) : Infinity,
         criteria: { minTrades: cfg.backtestMinTrades, minProfitFactor: cfg.backtestMinProfitFactor, minPositiveWindows: cfg.backtestMinWindows ?? 3 },
+        swap: (side, price, from, to) => swapCost(def, side, price, from, to, { rates: cfg.policyRates, markup: cfg.swapMarkupPct }),
       });
       const curve = sampleSeries(equitySeries(trades.map((t) => ({ t: t.time, r: t.R }))));
       const backtest = { ...stats, at: Date.now(), tf, source, warning, from: bars[0]?.time ?? null, to: bars.at(-1)?.time ?? null, recent: trades.slice(-5), curve };

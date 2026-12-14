@@ -19,3 +19,14 @@ describe('deep backtest history (Dukascopy)', () => {
     ]);
   });
 });
+
+describe('real spreads from the ask side', () => {
+  it('attaches ask − bid at each close and skips bars with no ask', async () => {
+    const { withSpread } = await import('../server/history.js');
+    const bar = (time, close) => ({ time, open: close, high: close, low: close, close, volume: 0 });
+    const out = withSpread([bar(60, 1.1), bar(120, 1.2)], [bar(60, 1.10012)]);
+    expect(out[0].spread).toBeCloseTo(0.00012, 8);
+    expect(out[1].spread).toBeUndefined();
+    expect(withSpread([bar(60, 1)], null)).toEqual([bar(60, 1)]);
+  });
+});

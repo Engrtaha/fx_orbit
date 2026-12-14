@@ -8,6 +8,7 @@ import {
 } from './settings';
 import { ADX, ChandelierExit, DonchianChannels, KeltnerChannels, SuperTrend } from 'trading-signals';
 import { bookSetup, isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
+import { swapCost } from './costs';
 
 export const TIMEFRAMES = ['1m', '5m', '15m', '1H', '4H', '1D'];
 
@@ -1207,8 +1208,17 @@ class MarketEngine {
     t.exit = exit;
     t.closedAt = Date.now();
     const { pips, pnl } = this.pnlAt(t, exit);
+    // Overnight financing for every rollover the trade was held over, as the
+    // backtest charges it (costs.js); nothing for instruments it does not model.
+    const settings = loadSettings();
+    const fin = Number(t.openedAt) > 0
+      ? swapCost(this.defs.get(t.symbol), t.side, t.entry, Number(t.openedAt) / 1000, t.closedAt / 1000,
+        { rates: settings.policyRates, markup: settings.swapMarkupPct })
+      : null; // no open time (an old archived row): no basis for a charge
+    const swapUsd = fin ? (fin / this.pipFor(t.symbol)) * (Number(t.lots) || 0) * this.pipValueUsd(t.symbol) : 0;
+    if (swapUsd) t.context = { ...t.context, swapUsd: +swapUsd.toFixed(2) };
     t.pips = +pips.toFixed(1);
-    t.pnl = +pnl.toFixed(2);
+    t.pnl = +(pnl + swapUsd).toFixed(2);
     t.exitReason = reason;
     this.tradesVersion += 1;
   }
@@ -1575,8 +1585,12 @@ function atrAt(candles, i, n = 14) {
 // than guessed. `spread` (price units) is charged on every trade, `minRisk` is
 // the live 3-pip floor. A book passes with at least MIN_BACKTEST_TRADES trades
 // and a positive average R.
+// `swap(side, price, fromSec, toSec)` returns the overnight financing for a
+// holding in price units (signed), or null when it is not modelled; a bar with
+// a `spread` (the feed's own ask − bid) is charged that when it is wider than
+// the configured `spread`, so rollover and news spikes cost what they did.
 export function backtestStrategy(book, candles, {
-  spread = 0, minRisk = 0, rr: rrIn = null, maxBars = Infinity, closesWeekend = false, criteria = {},
+  spread = 0, minRisk = 0, rr: rrIn = null, maxBars = Infinity, closesWeekend = false, criteria = {}, swap = null,
 } = {}) {
   const closed = (candles ?? []).slice(0, -1); // the last bar is still forming
   // The bar spacing, and what counts as the market shutting (a weekend): live
@@ -1652,7 +1666,14 @@ export function backtestStrategy(book, candles, {
     }
     const stopped = exit < last;
     const outcome = weekend ? 'weekend' : !trail && R >= rr ? 'tp' : trail && stopped && R >= 0 ? 'trail' : R < 0 && stopped ? 'sl' : 'time';
-    trades.push({ time: closed[i].time, side, kind, R: +(R - spread / risk).toFixed(3), outcome });
+    const paid = Math.max(spread, Number(closed[i].spread) || 0);
+    const fin = swap ? swap(side, entry, closed[i].time, closed[exit].time) : null;
+    trades.push({
+      time: closed[i].time, exitTime: closed[exit].time, side, kind, outcome,
+      R: +(R - paid / risk + (fin ?? 0) / risk).toFixed(3),
+      costR: +(paid / risk).toFixed(3),
+      swapR: fin == null ? null : +(fin / risk).toFixed(3),
+    });
     busyUntil = exit;
   }
   // Held-out check: the trades opened in the last OUT_OF_SAMPLE of the bars.
@@ -1667,6 +1688,9 @@ export function backtestStrategy(book, candles, {
     setup: bookSetup(book),
     adxFilter: !reversal && !!book?.adxFilter,
     chandelier: !!book?.chandelier,
+    swapModelled: trades.some((t) => t.swapR != null),
+    avgSwapR: trades.length ? +(trades.reduce((a, t) => a + (t.swapR ?? 0), 0) / trades.length).toFixed(3) : 0,
+    avgCostR: trades.length ? +(trades.reduce((a, t) => a + t.costR, 0) / trades.length).toFixed(3) : 0,
     rr,
     bars: closed.length,
     ...all,

@@ -1,4 +1,5 @@
 // ── FxOrbit settings persistence (localStorage) ─────────────────────────────
+import { DEFAULT_POLICY_RATES, DEFAULT_SWAP_MARKUP } from './costs';
 
 export const UNIVERSE = [
   // Majors
@@ -136,6 +137,9 @@ const defaults = {
   // Years of FX/metal history from Dukascopy through the bridge, instead of
   // TradingView's ~5000 bars.
   backtestDeepHistory: true,
+  // Overnight financing (costs.js): policy rates % a year and the broker's markup.
+  policyRates: { ...DEFAULT_POLICY_RATES },
+  swapMarkupPct: DEFAULT_SWAP_MARKUP,
   // Today's realized loss plus open losses reaching this % of the day's
   // starting balance stops new entries until 00:00 UTC (0 = off).
   dailyLossLimitPct: 3,
@@ -164,6 +168,11 @@ function sanitizeStored(stored) {
       if (typeof v === 'boolean') out[key] = v;
     } else if (typeof want === 'number') {
       if (typeof v === 'number' && Number.isFinite(v)) out[key] = v;
+    } else if (typeof want === 'object') {
+      // A table of numbers (policyRates): keep finite numbers and nulls only.
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        out[key] = Object.fromEntries(Object.entries(v).filter(([, x]) => x === null || (typeof x === 'number' && Number.isFinite(x))));
+      }
     } else if (typeof v === 'string') {
       out[key] = v;
     }
@@ -186,6 +195,8 @@ export function loadSettings() {
   // this returns, so "fixing" it on read would silently overwrite a pair the
   // user switched off and means to switch back on. Pages resolve it themselves.
   if (!next.pairs.length) next.pairs = [...defaults.pairs];
+  // A saved rate table keeps every currency it does not mention at the default.
+  next.policyRates = { ...defaults.policyRates, ...(next.policyRates && typeof next.policyRates === 'object' ? next.policyRates : {}) };
   return next;
 }
 
