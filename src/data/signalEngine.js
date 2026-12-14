@@ -316,16 +316,29 @@ export function saveSignal(result, mode = 'ai') {
   const shift = engine.entryFill(st, live, result.side) - Number(result.entry);
   if (!Number.isFinite(shift)) return null;
   const pip = engine.pipFor(result.symbol);
-  const slPips = Number(result.slPips) || Math.abs(result.sl - result.entry) / pip;
-  const tpPips = Number(result.tpPips) || Math.abs(result.tp - result.entry) / pip;
+  let slPips = Number(result.slPips) || Math.abs(result.sl - result.entry) / pip;
+  let tpPips = Number(result.tpPips) || Math.abs(result.tp - result.entry) / pip;
+  const entry = Number(result.entry) + shift;
+  let sl = result.sl + shift;
+  let tp = result.tp + shift;
+  // A stop within the spread is hit by the next tick: widen it to the engine's
+  // floor and keep the R:R (as engine.openTrade does).
+  const floor = engine.minStopPips(st);
+  if (slPips > 0 && slPips < floor) {
+    tpPips *= floor / slPips;
+    slPips = floor;
+    const dir = result.side === 'LONG' ? 1 : -1;
+    sl = entry - dir * slPips * pip;
+    tp = entry + dir * tpPips * pip;
+  }
   const sig = {
     id: `SIG-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     symbol: result.symbol,
     tf: result.tf,
     side: result.side,
-    entry: Number(result.entry) + shift,
-    sl: result.sl + shift,
-    tp: result.tp + shift,
+    entry,
+    sl,
+    tp,
     slPips,
     tpPips,
     lots: engine.riskLots(slPips, result.symbol),

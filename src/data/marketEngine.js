@@ -850,6 +850,13 @@ class MarketEngine {
     const mid = this.lastLivePrice(s);
     if (mid == null) return null;
     const dir = side === 'BUY' ? 1 : -1;
+    // A stop within the spread is hit by the next tick (the entry pays the
+    // spread, exits trigger on mid): widen it to the floor, keeping the R:R.
+    const floor = this.minStopPips(s);
+    if (Number(slPips) > 0 && slPips < floor) {
+      if (Number(tpPips) > 0) tpPips *= floor / slPips;
+      slPips = floor;
+    }
     // A buy fills at the ask and a sell at the bid. The whole spread is charged
     // at entry (exits trigger on mid), the way the backtest charges it, so paper
     // results carry the cost a broker would take.
@@ -869,6 +876,12 @@ class MarketEngine {
     this.trades.unshift(trade);
     this.tradesVersion += 1;
     return trade;
+  }
+
+  // The closest a stop may sit, in pips: twice the spread. The backtest uses the
+  // same floor (StrategiesPage runBacktest minRisk).
+  minStopPips(s) {
+    return 2 * (Number(s?.spread) || 0);
   }
 
   spreadPrice(s) {

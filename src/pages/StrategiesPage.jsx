@@ -412,7 +412,7 @@ export default function StrategiesPage() {
     const def = engine.defs.get(s.pair);
     const pip = engine.pipFor(s.pair);
     const { trades, ...stats } = backtestStrategy(s, bars, {
-      spread: (def?.spread ?? 0) * pip, minRisk: 3 * pip, closesWeekend: !def?.alwaysOpen,
+      spread: (def?.spread ?? 0) * pip, minRisk: Math.max(3, 2 * (def?.spread ?? 0)) * pip, // the live stop floor (engine.minStopPips) closesWeekend: !def?.alwaysOpen,
       // The book's time stop, in bars of its timeframe, as live trading applies it.
       maxBars: strategyMaxHoldMs(s) ? Math.max(1, Math.round(strategyMaxHoldMs(s) / tfPeriodMs(tf))) : Infinity,
       criteria: { minTrades: cfg.backtestMinTrades, minProfitFactor: cfg.backtestMinProfitFactor, minPositiveWindows: cfg.backtestMinWindows ?? 3 },

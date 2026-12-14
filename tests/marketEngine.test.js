@@ -877,6 +877,15 @@ describe('exits: wicks, gaps and missing levels', () => {
     expect(t.pips).toBe(-15);
   });
 
+  it('widens a stop inside the spread to twice the spread, keeping the R:R', () => {
+    const s = setup();
+    const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: s.spread / 2, tpPips: s.spread });
+    expect((t.entry - t.sl) / s.pip).toBeCloseTo(2 * s.spread, 6);
+    expect((t.tp - t.entry) / (t.entry - t.sl)).toBeCloseTo(2, 6);
+    engine.checkTradeExits(s, s.mid); // the next tick at the same mid does not stop it out
+    expect(t.status).toBe('open');
+  });
+
   it('fills the stop at its level when the trade was not watched for a while (sleep, feed down)', () => {
     const s = setup();
     const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 30 });
