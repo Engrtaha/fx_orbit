@@ -281,6 +281,20 @@ describe('active signal lifecycle', () => {
     expect(next.entry).toBeCloseTo(st.mid + st.spread * st.pip, 6); // a long pays the spread
   });
 
+  it('fills a SHORT stop at its level after the signal went unmarked for a while', async () => {
+    const st = engine.getState('EUR/USD');
+    st.score = -2;
+    const plan = sigResult('EUR/USD', 'SHORT', st.mid, 40, 60);
+    const sig = mod.saveSignal(plan, 'ai');
+    sig.markedAt = Date.now() - 2 * 3600_000; // laptop asleep for two hours
+    const live = mod.activeSignalFor('EUR/USD');
+    live.markedAt = sig.markedAt;
+    st.mid = plan.sl + 300 * st.pip; // price far past the stop on wake
+    await mod.tickSignals();
+    const hit = mod.recentOutcomes(10).find((o) => o.id === sig.id || o.symbol === 'EUR/USD' && o.status === 'sl');
+    expect(hit.exitPrice).toBeCloseTo(live.sl, 6);
+  });
+
   it('closes a SHORT at SL and books the loss', async () => {
     const st = engine.getState('EUR/USD');
     st.score = -2; // deterministic SHORT for the regeneration

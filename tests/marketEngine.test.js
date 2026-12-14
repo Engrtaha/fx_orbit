@@ -877,6 +877,15 @@ describe('exits: wicks, gaps and missing levels', () => {
     expect(t.pips).toBe(-15);
   });
 
+  it('fills the stop at its level when the trade was not watched for a while (sleep, feed down)', () => {
+    const s = setup();
+    const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 30 });
+    engine.checkTradeExits(s, t.entry); // watched now
+    t.checkedAt = Date.now() - 8 * 3600_000; // then the laptop slept 8 hours
+    engine.checkTradeExits(s, t.sl - 500 * s.pip);
+    expect(t).toMatchObject({ status: 'closed', exitReason: 'SL Hit', exit: t.sl, pips: -10 });
+  });
+
   it('never fires a missing (0) stop or target on a restored trade', () => {
     const s = setup();
     engine.loadTrades([{ id: 'T-NULL', symbol: 'XAU/USD', side: 'SELL', status: 'open', lots: 0.01, entry: s.mid, sl: null, tp: null, openedAt: Date.now() }]);

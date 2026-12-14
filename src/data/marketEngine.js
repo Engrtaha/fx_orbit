@@ -151,6 +151,10 @@ const freshClose = (bars) => bars.length > 1 && Date.now() / 1000 - bars[bars.le
 export const newTradeId = () =>
   `T-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5).padEnd(3, '0')}`.toUpperCase();
 
+// A trade whose last exit check is older than this was not watched in between
+// (sleep, feed outage, throttled tab): its stop fills at the level, not the gap.
+const UNWATCHED_MS = 3 * 60_000;
+
 class MarketEngine {
   constructor() {
     this.listeners = new Set();
@@ -1109,16 +1113,19 @@ class MarketEngine {
       const hasSl = t.sl > 0;
       const hasTp = t.tp > 0;
       this.trackExcursion(t, hi, lo);
-      // A trade restored from the archive gets its first live price after a
-      // gap the app was closed for: a broker would have filled its stop near
-      // the level back then, so that first check fills at the level, not at
-      // today's price.
-      const restored = t.restored;
+      // A trade restored from the archive, or one not checked for a while
+      // (laptop asleep, feed down), gets its next price after a gap the app did
+      // not watch: a broker would have filled its stop near the level back then,
+      // so that check fills at the level, not at today's price. Without this an
+      // 8-hour sleep booked a BTC stop 14R past its level.
+      const now = Date.now();
+      const unwatched = t.restored || (t.checkedAt > 0 && now - t.checkedAt > UNWATCHED_MS);
       t.restored = false;
+      t.checkedAt = now;
       if (t.side === 'BUY') {
-        if (hasSl && lo <= t.sl) this.closeTrade(t, restored ? t.sl : Math.min(price, t.sl), 'SL Hit');
+        if (hasSl && lo <= t.sl) this.closeTrade(t, unwatched ? t.sl : Math.min(price, t.sl), 'SL Hit');
         else if (hasTp && hi >= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
-      } else if (hasSl && hi >= t.sl) this.closeTrade(t, restored ? t.sl : Math.max(price, t.sl), 'SL Hit');
+      } else if (hasSl && hi >= t.sl) this.closeTrade(t, unwatched ? t.sl : Math.max(price, t.sl), 'SL Hit');
       else if (hasTp && lo <= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
       // The book's time stop ("exit after 6 hours", the news horizon): out at
       // the market once the hold is used up, as the backtest does.

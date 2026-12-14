@@ -22,6 +22,8 @@ const realBars = (s, tf) => (s.tv ? engine.liveCandles(s.symbol, tf) ?? [] : eng
 const num = (v) => { const n = v == null || v === '' ? NaN : Number(v); return Number.isFinite(n) ? n : null; };
 
 // The engine's default target when neither the strategy nor the model names one.
+
+const UNWATCHED_MS = 3 * 60_000;
 export const DEFAULT_RR = 2.5;
 
 const SIGNAL_SYSTEM = [
@@ -414,6 +416,11 @@ export async function tickSignals() {
         if (symbolMarketClosed(sig.symbol).closed) discardSignal(sig.id);
         continue;
       }
+      // Not marked for a while (sleep, feed down, reload): the stop fills at its
+      // level, as for trades (engine.checkTradeExits), not at the gapped price.
+      const lastMark = Number(sig.markedAt) || Number(sig.createdAt) || 0;
+      const unwatched = livePrice != null && lastMark > 0 && Date.now() - lastMark > UNWATCHED_MS;
+      if (livePrice != null) sig.markedAt = Date.now();
       if (livePrice != null && sig.lastPrice !== livePrice) {
         sig.lastPrice = livePrice;
         marksChanged = true;
@@ -431,7 +438,7 @@ export async function tickSignals() {
       const long = sig.side === 'LONG';
       const hitSl = long ? lo <= sig.sl : hi >= sig.sl;
       const hitTp = long ? hi >= sig.tp : lo <= sig.tp;
-      const slFill = long ? Math.min(price, sig.sl) : Math.max(price, sig.sl);
+      const slFill = unwatched ? sig.sl : long ? Math.min(price, sig.sl) : Math.max(price, sig.sl);
       if (hitSl) await closeSignal(sig, 'sl', slFill, { regenerate: !shut });
       else if (hitTp) await closeSignal(sig, 'tp', sig.tp, { regenerate: !shut });
       else if (shut) await closeSignal(sig, 'weekend', price, { regenerate: false });
