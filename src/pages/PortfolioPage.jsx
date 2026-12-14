@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ArchiveNotice } from '../components/shared';
 import { readNumber, MAX_RISK_PCT } from '../utils/fields';
 import { useToast } from '../utils/useToast';
 import { Pencil, Save, X, Check, RotateCcw } from 'lucide-react';
@@ -138,6 +139,7 @@ export default function PortfolioPage() {
 
   return (
     <div className="page portfolio-page">
+      <ArchiveNotice />
       <div className="pf-head">
         <button className="btn ghost sm" onClick={editing ? () => setEditing(false) : startEdit}>
           {editing ? <><X size={13} /> Cancel</> : <><Pencil size={13} /> Edit</>}

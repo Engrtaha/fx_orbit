@@ -61,6 +61,14 @@ const render = async (path, file) => {
 // React interleaves text with comment markers; compare against the plain text.
 const text = (html) => html.replace(/<!-- -->/g, '').replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ');
 
+describe('pages say what they count', () => {
+  it('History explains that its totals start at the account start, and that saved trades are not loaded', async () => {
+    const t = text(await render('/history', 'HistoryPage'));
+    expect(t).toContain('The four totals count trades closed since the account start');
+    expect(t).toContain('Saved trades are not loaded yet');
+  });
+});
+
 describe('pages render against seeded state', () => {
   it('Portfolio counts only the current account', async () => {
     const t = text(await render('/portfolio', 'PortfolioPage'));

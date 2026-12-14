@@ -516,7 +516,10 @@ table.watch { width: 100%; border-collapse: collapse; }
   border-bottom: 1px solid rgba(148, 163, 184, 0.05);
   white-space: nowrap;
 }
-.watch tbody tr { cursor: pointer; transition: background 0.18s ease; }
+.watch tbody tr { transition: background 0.18s ease; }
+.table-scroll { overflow-x: auto; }
+.archive-notice { margin: 0 0 12px; padding: 9px 14px; border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 10px; color: var(--amber); font-size: 12.5px; }
+.hist-scope { margin: -4px 0 12px; font-size: 12px; }
 .watch tbody tr:hover { background: rgba(34, 211, 238, 0.045); }
 .watch tbody tr.selected { background: linear-gradient(90deg, rgba(34, 211, 238, 0.07), rgba(139, 92, 246, 0.05)); box-shadow: inset 3px 0 0 var(--cyan); }
 .watch td.up { color: var(--green); font-weight: 600; }

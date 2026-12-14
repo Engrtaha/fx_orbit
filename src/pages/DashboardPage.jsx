@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ArchiveNotice } from '../components/shared';
 import { Link } from 'react-router-dom';
 import { DollarSign, TrendingUp, Percent, Target } from 'lucide-react';
 import { engine, fmt } from '../data/marketEngine';
@@ -80,6 +81,7 @@ export default function DashboardPage() {
 
   return (
     <div className="page dash-page">
+      <ArchiveNotice />
       <div className="dash-hero rise">
         <div>
           <h2 className="dash-hello">{greeting(now.getUTCHours())}, {firstName}!</h2>

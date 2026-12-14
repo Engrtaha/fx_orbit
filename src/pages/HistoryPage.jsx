@@ -3,7 +3,8 @@ import { TrendingUp, Percent, Layers, Activity, Sigma, Lightbulb, BarChart3, Cro
 import { GROUPINGS, breakdown, equitySeries, journalStats, rBuckets, tradeR } from '../utils/tradeStats';
 import { EquityChart, ExcursionScatter, RHistogram } from '../components/TradeCharts';
 import { engine, fmt } from '../data/marketEngine';
-import { Badges } from '../components/shared';
+import { ArchiveNotice, Badges } from '../components/shared';
+import { loadSettings } from '../data/settings';
 import TradeDetail from '../components/TradeDetail';
 
 const FILTERS = ['All', 'Open', 'Wins', 'Losses'];
@@ -118,8 +119,10 @@ export default function HistoryPage() {
     return true;
   });
 
+  const accountSince = Number(loadSettings().accountSince) || 0;
   return (
     <div className="page">
+      <ArchiveNotice />
       <div className="stat-row">
         <div className="stat-card rise">
           <div className={`stat-ic ${stats.netPnl >= 0 ? 'green' : 'rose'}`}><Sigma size={17} /></div>
@@ -143,6 +146,13 @@ export default function HistoryPage() {
           <div><div className="v">{fmt(stats.profitFactor, 2)}</div><div className="k">Profit Factor</div></div>
         </div>
       </div>
+
+      {accountSince > 0 && (
+        <p className="dim hist-scope">
+          The four totals count trades closed since the account start ({new Date(accountSince).toLocaleDateString()});
+          the journal and charts below show the whole history.
+        </p>
+      )}
 
       <Journal trades={trades} />
 
@@ -184,8 +194,8 @@ export default function HistoryPage() {
         </select>
       </div>
 
-      <section className="panel watch rise">
-        <table>
+      <section className="panel rise table-scroll">
+        <table className="watch">
           <thead>
             <tr>
               <th>ID</th><th>Instrument</th><th>Side</th><th>Entry</th><th>Exit</th>

@@ -1,6 +1,7 @@
-import { useId } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
 import { ccyGradient } from '../data/marketEngine';
+import { isArchiveLoaded } from '../data/persistence';
 
 export function Badges({ base, quote, size = 24 }) {
   return (
@@ -13,7 +14,7 @@ export function Badges({ base, quote, size = 24 }) {
             className="badge"
             style={{ width: size, height: size, background: `linear-gradient(135deg, ${c1}, ${c2})` }}
           >
-            {code.slice(0, code === 'XAU' || code === 'XAG' ? 2 : 2)}
+            {code.slice(0, 2)}
           </span>
         );
       })}
@@ -69,5 +70,22 @@ export function Sparkline({ data, width = 92, height = 30, positive }) {
         strokeLinecap="round"
       />
     </svg>
+  );
+}
+
+// Shown until the saved trade book has been read back from the bridge, so a
+// bridge that is down never looks like an empty account.
+export function ArchiveNotice() {
+  const [loaded, setLoaded] = useState(isArchiveLoaded);
+  useEffect(() => {
+    const on = () => setLoaded(true);
+    window.addEventListener('fxorbit-archive', on);
+    return () => window.removeEventListener('fxorbit-archive', on);
+  }, []);
+  if (loaded) return null;
+  return (
+    <p className="archive-notice" role="status">
+      Saved trades are not loaded yet — the bridge is not reachable. Totals below count this session only.
+    </p>
   );
 }
