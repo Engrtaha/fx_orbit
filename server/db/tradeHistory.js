@@ -35,7 +35,8 @@ const str = (v) => (v == null || v === '' ? null : String(v));
 // (TEXT in SQLite and PostgreSQL) read it back the same way.
 const json = (v) => {
   if (v == null || typeof v !== 'object') return null;
-  try { return JSON.stringify(v).slice(0, 4000); } catch { return null; }
+  // Over the cap it is dropped whole: a cut string would not parse back.
+  try { const text = JSON.stringify(v); return text.length <= 4000 ? text : null; } catch { return null; }
 };
 const parseJson = (v) => {
   if (v == null) return null;

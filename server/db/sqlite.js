@@ -87,15 +87,19 @@ CREATE TABLE IF NOT EXISTS deleted_trades (
 // Upserts skip rows whose values did not change. The browser re-sends the whole
 // book every 10 s and the news poll re-sends 200 items; without the WHERE guard
 // every pass would rewrite the file and leave it modified in git.
-function upsertSql(table, cols, extraInsert, extraUpdate) {
+// `keep` columns are never cleared by a row that has no value for them: a tab
+// still running code from before the context column sends none, and must not
+// wipe the context (and rewrite the file every 10 s fighting a newer tab).
+function upsertSql(table, cols, extraInsert, extraUpdate, keep = []) {
   const sets = cols.filter((c) => c !== 'id');
+  const val = (c) => (keep.includes(c) ? `COALESCE(excluded.${c}, ${table}.${c})` : `excluded.${c}`);
   return `INSERT INTO ${table} (${[...cols, extraInsert].join(', ')})
     VALUES (${[...cols, extraInsert].map(() => '?').join(', ')})
-    ON CONFLICT(id) DO UPDATE SET ${sets.map((c) => `${c} = excluded.${c}`).join(', ')}${extraUpdate}
-    WHERE ${sets.map((c) => `${table}.${c} IS NOT excluded.${c}`).join(' OR ')}`;
+    ON CONFLICT(id) DO UPDATE SET ${sets.map((c) => `${c} = ${val(c)}`).join(', ')}${extraUpdate}
+    WHERE ${sets.map((c) => `${table}.${c} IS NOT ${val(c)}`).join(' OR ')}`;
 }
 const TRADE_COLS = FIELDS.map((f) => f.col);
-const TRADE_UPSERT = upsertSql('trade_history', TRADE_COLS, 'updated_at', ', updated_at = excluded.updated_at');
+const TRADE_UPSERT = upsertSql('trade_history', TRADE_COLS, 'updated_at', ', updated_at = excluded.updated_at', ['context']);
 // saved_at is the first time the desk saw the item, so an update never touches it.
 const NEWS_UPSERT = upsertSql('news_items', COLS, 'saved_at', '');
 const NEWS_PRUNE = `DELETE FROM news_items WHERE id NOT IN

@@ -96,6 +96,9 @@ export function newsBias(symbol, at = Date.now()) {
     if (age < 0 || age > BIAS_WINDOW_S) continue;
     const read = readOf(item);
     if (read.sentiment === 'neutral') continue;
+    // A headline about no identifiable currency or instrument says nothing
+    // about this one; counting it would push every pair the same way.
+    if (!read.subject?.ccy && !read.subject?.symbol) continue;
     const { direction } = pairDirectionOf(read.sentiment, item, symbol, read.subject);
     if (direction === 'neutral') continue;
     const w = (IMPACT_WEIGHT[read.impact] ?? 1) * 0.5 ** (age / BIAS_HALF_LIFE_S);
@@ -105,6 +108,10 @@ export function newsBias(symbol, at = Date.now()) {
 }
 
 engine.entryBlock = (symbol) => !!blackoutFor(symbol);
+engine.entryBlockReason = (symbol) => {
+  const b = blackoutFor(symbol);
+  return b ? `entries on ${symbol} pause around high-impact news — ${blackoutText(b)}` : null;
+};
 engine.newsBiasFor = (symbol) => newsBias(symbol);
 
 // Polls the bridge so the calendar is current on every page. Headlines are
@@ -117,7 +124,9 @@ export function startNewsWatch() {
     const base = (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
     try {
       const body = await fetchJson(`${base}/api/news?sources=calendar`);
-      if (!stopped && body.ok) ingestCalendar(body.items);
+      // An empty answer is a failed upstream (the bridge only warns), not an
+      // empty week: keep the calendar we have rather than switch the pause off.
+      if (!stopped && body.ok && body.items?.length) ingestCalendar(body.items);
     } catch { /* bridge offline — keep the last calendar */ }
     if ((loadSettings().newsProvider || 'rss') !== 'rss') return;
     try {

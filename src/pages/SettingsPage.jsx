@@ -89,8 +89,16 @@ export default function SettingsPage() {
   const savePreferences = () => {
     const risk = Math.min(100, Math.max(0.1, +settings.riskPerTrade || 1));
     const blackout = Math.min(240, Math.max(0, Math.round(+settings.newsBlackoutMin || 0)));
-    saveSettings({ riskPerTrade: risk, defaultPair: settings.defaultPair, newsBlackoutMin: blackout });
-    setSettings((s) => ({ ...s, riskPerTrade: risk, newsBlackoutMin: blackout }));
+    const minTrades = Math.min(1000, Math.max(10, Math.round(+settings.backtestMinTrades || 30)));
+    const minPf = Math.min(5, Math.max(1, +settings.backtestMinProfitFactor || 1.2));
+    const dailyLoss = Math.min(50, Math.max(0, +settings.dailyLossLimitPct || 0));
+    const perCcy = Math.min(10, Math.max(1, Math.round(+settings.maxSameCurrency || 2)));
+    const patch = {
+      riskPerTrade: risk, defaultPair: settings.defaultPair, newsBlackoutMin: blackout,
+      backtestMinTrades: minTrades, backtestMinProfitFactor: minPf, dailyLossLimitPct: dailyLoss, maxSameCurrency: perCcy,
+    };
+    saveSettings(patch);
+    setSettings((s) => ({ ...s, ...patch }));
     notify('Trading preferences saved');
   };
 
@@ -261,6 +269,26 @@ export default function SettingsPage() {
           <select className="inp" value={settings.defaultPair} onChange={setField('defaultPair')}>
             {UNIVERSE.map((d) => <option key={d.symbol} value={d.symbol}>{d.symbol}</option>)}
           </select>
+        </div>
+        <div className="field">
+          <label htmlFor="daily-loss">Daily loss limit (% of balance, 0 = off) — stops new entries for the day</label>
+          <input id="daily-loss" className="inp" type="number" min="0" max="50" step="0.5"
+            value={settings.dailyLossLimitPct} onChange={setField('dailyLossLimitPct')} />
+        </div>
+        <div className="field">
+          <label htmlFor="same-ccy">Max open positions leaning the same way on one currency</label>
+          <input id="same-ccy" className="inp" type="number" min="1" max="10" step="1"
+            value={settings.maxSameCurrency} onChange={setField('maxSameCurrency')} />
+        </div>
+        <div className="field">
+          <label htmlFor="bt-trades">Backtest: minimum trades to arm a strategy</label>
+          <input id="bt-trades" className="inp" type="number" min="10" max="1000" step="5"
+            value={settings.backtestMinTrades} onChange={setField('backtestMinTrades')} />
+        </div>
+        <div className="field">
+          <label htmlFor="bt-pf">Backtest: minimum profit factor to arm a strategy</label>
+          <input id="bt-pf" className="inp" type="number" min="1" max="5" step="0.05"
+            value={settings.backtestMinProfitFactor} onChange={setField('backtestMinProfitFactor')} />
         </div>
         <div className="field">
           <label htmlFor="news-blackout">Pause entries around high-impact news (minutes, 0 = off)</label>

@@ -99,3 +99,32 @@ describe('news bias per instrument', () => {
     engine.closeTrade(t, t.entry, 'cleanup');
   });
 });
+
+describe('refusal reasons', () => {
+  it('name the news pause instead of a generic failure', () => {
+    watch.ingestCalendar([event({})]);
+    const s = engine.getState('EUR/USD');
+    Object.assign(s, { tv: true, lastLiveMid: s.mid });
+    expect(engine.entryRefusal('EUR/USD')).toMatch(/high-impact news — USD CPI m\/m in 10 min/);
+    watch.ingestCalendar([]);
+    expect(engine.entryRefusal('EUR/USD')).toBeNull();
+    expect(engine.entryRefusal('NOPE')).toMatch(/not enabled/);
+  });
+});
+
+describe('news pause and the News desk', () => {
+  it('lets a trade placed from the News desk through, but not other entries', () => {
+    watch.ingestCalendar([event({})]);
+    const s = engine.getState('EUR/USD');
+    Object.assign(s, { tv: true, lastLiveMid: s.mid });
+    expect(engine.openTrade({ symbol: 'EUR/USD', side: 'BUY', slPips: 10, tpPips: 20, source: 'Strategy' })).toBeNull();
+    const t = engine.openTrade({ symbol: 'EUR/USD', side: 'BUY', slPips: 10, tpPips: 20, source: 'News AI' });
+    expect(t).not.toBeNull();
+    engine.closeTrade(t, t.entry, 'cleanup');
+  });
+
+  it('ignores headlines about nothing identifiable in the bias', () => {
+    watch.ingestNews([{ id: 'RSS:vague', kind: 'headline', feed: 'news', impact: 'high', time: at(-20), title: 'Stocks rally as markets cheer', summary: '' }]);
+    expect(watch.newsBias('EUR/USD')).toBe(0);
+  });
+});

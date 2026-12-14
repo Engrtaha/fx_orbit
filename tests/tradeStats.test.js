@@ -37,3 +37,15 @@ describe('what works breakdown', () => {
     expect(Object.keys(GROUPINGS)).toContain('setup');
   });
 });
+
+describe('journal numbers', () => {
+  it('reports expectancy, breakeven win rate and the longest losing streak', async () => {
+    const { journalStats } = await import('../src/utils/tradeStats.js');
+    const t = (exit, pnl, i) => ({ status: 'closed', side: 'BUY', entry: 100, sl: 99, exit, pnl, closedAt: i });
+    const j = journalStats([t(102.5, 25, 1), t(99, -10, 2), t(99, -10, 3), t(99, -10, 4), t(102.5, 25, 5)]);
+    expect(j.expectancyR).toBeCloseTo((2.5 * 2 - 3) / 5, 2);
+    expect(j.breakevenWinRate).toBeCloseTo(1 / 3.5, 3);
+    expect(j.longestLosing).toBe(3);
+    expect(j.avgMfeR).toBeNull(); // no excursions recorded
+  });
+});

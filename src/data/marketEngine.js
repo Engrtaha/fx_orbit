@@ -4,7 +4,7 @@
 // levels so the terminal feels alive without an API key.
 
 import {
-  accountBalance, contractSize, inAccount, isTradingPaused, loadSettings, saveSettings, UNIVERSE, loadStrategies,
+  accountBalance, contractSize, inAccount, isTradingPaused, loadSettings, saveSettings, stopTradingForToday, UNIVERSE, loadStrategies,
 } from './settings';
 import { isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 
@@ -157,8 +157,23 @@ function calcRsi(closes, period = 14) {
 // Crypto volume is fractions of a coin per minute: rounding to integers made it 0.
 const vol4 = (v) => (Number.isFinite(Number(v)) ? +Number(v).toFixed(4) : 0);
 const STRATEGY_DEFAULT_RR = 2.5;
+const CURRENCY_GROUPS = new Set(['Major', 'Cross', 'Exotic', 'Metal']);
+// The News desk exists to trade releases, so the news pause does not apply to
+// a trade the user places from it (source 'News AI', newsEngine.NEWS_SOURCE;
+// not imported: newsEngine imports this module).
+const pausedByNews = (source) => source !== 'News AI';
+// The newest bar is still forming and opened within the last two minutes, so
+// the bar before it has only just closed.
+const freshClose = (bars) => bars.length > 1 && Date.now() / 1000 - bars[bars.length - 1].time <= 120;
 const TREND_STOP_ATR = 1.4;
-export const MIN_BACKTEST_TRADES = 20;
+// Pass thresholds. Common practice, not a standard: at least ~30 trades before
+// a result means anything, and a profit factor comfortably above 1 (a PF of
+// 1.01 is noise). Both are settings (backtestMinTrades, backtestMinProfitFactor).
+export const MIN_BACKTEST_TRADES = 30;
+export const MIN_BACKTEST_PF = 1.2;
+// Share of the history held back: the rule must also make money on the most
+// recent 30% of bars, not just on the history as a whole.
+export const OUT_OF_SAMPLE = 0.3;
 
 // EMA fast/slow cross completed on closed bar i (from i-1 to i).
 export function emaCrossAt(fast, slow, i) {
@@ -166,6 +181,43 @@ export function emaCrossAt(fast, slow, i) {
   if (fast[i - 1] <= slow[i - 1] && fast[i] > slow[i]) return 'BUY';
   if (fast[i - 1] >= slow[i - 1] && fast[i] < slow[i]) return 'SELL';
   return null;
+}
+
+// Deterministic RNG (mulberry32), so a reshuffle gives the same answer twice.
+function seededRandom(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// The backtest's max drawdown is one ordering of its trades. Reshuffling them
+// shows how deep it could have gone by bad luck alone: the 95th-percentile
+// drawdown across `runs` orderings. Fewer than ~200 trades make the tail
+// unreliable, which `reliable` says.
+export function monteCarloDrawdown(trades, { runs = 1000, seed = 7 } = {}) {
+  const rs = trades.map((t) => t.R);
+  if (rs.length < 2) return { p95DrawdownR: 0, runs: 0, reliable: false };
+  const rand = seededRandom(seed);
+  const dds = [];
+  for (let n = 0; n < runs; n++) {
+    const order = rs.slice();
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    let total = 0;
+    let peak = 0;
+    let dd = 0;
+    for (const r of order) { total += r; peak = Math.max(peak, total); dd = Math.max(dd, peak - total); }
+    dds.push(dd);
+  }
+  dds.sort((a, b) => a - b);
+  return { p95DrawdownR: +dds[Math.floor(0.95 * (dds.length - 1))].toFixed(2), runs, reliable: rs.length >= 200 };
 }
 
 function emaSeries(closes, period) {
@@ -304,6 +356,9 @@ class MarketEngine {
   tick() {
     this.tickCount += 1;
     const cadence = this.tickCount % 8 === 0;
+    // Open losses count toward the daily limit, so it can trip with nothing new
+    // being opened; checked every few seconds, not every tick.
+    if (cadence) this.checkDailyLoss();
     const nowSec = Math.floor(Date.now() / 1000);
     for (const s of this.states.values()) {
       if (s.tv) {
@@ -491,8 +546,13 @@ class MarketEngine {
         // The bar that just closed was built from 1m candles, and the feed's 1m
         // history can miss a session's first minutes. Its own bar is the
         // authority: refetch the timeframe so the closed bar is TradingView's.
-        if (this.historyLoader) {
-          Promise.resolve().then(() => this.historyLoader(s.symbol, tf)).catch(() => { /* keep the built bar */ });
+        const key = `${s.symbol}:${tf}`;
+        this.refetching ??= new Set();
+        if (this.historyLoader && !this.refetching.has(key)) {
+          this.refetching.add(key);
+          Promise.resolve().then(() => this.historyLoader(s.symbol, tf))
+            .catch(() => { /* keep the built bar */ })
+            .finally(() => this.refetching.delete(key));
         }
       } else {
         last.close = price;
@@ -530,9 +590,19 @@ class MarketEngine {
       if (deduped.length && deduped[deduped.length - 1].time === c.time) deduped[deduped.length - 1] = c;
       else deduped.push(c);
     }
+    // A reply that does not reach the bar already forming (the feed has not
+    // published it yet) keeps the newer local bars instead of dropping them.
+    const prevBars = s.candlesByTf.get(tf);
+    if (s.liveTfs.has(tf) && prevBars?.length && deduped.length) {
+      const lastTime = deduped[deduped.length - 1].time;
+      for (const b of prevBars) if (b.time > lastTime) deduped.push(b);
+    }
     while (deduped.length > 320) deduped.shift();
     s.candlesByTf.set(tf, deduped);
     s.liveTfs.add(tf);
+    // Lets a chart showing this timeframe repaint the replaced bars, not just
+    // the last one (e.g. after the refetch on bar close).
+    s.histStamp = { ...s.histStamp, [tf]: (s.histStamp?.[tf] ?? 0) + 1 };
     // History already counts the forming minute's volume so far; later 1m
     // updates of that minute add only what comes on top.
     const m1Last = s.candlesByTf.get('1m')?.at(-1);
@@ -630,13 +700,17 @@ class MarketEngine {
     const nowSec = Math.floor(Date.now() / 1000);
     const stamp = Math.floor(Number(tick.time));
     const at = Number.isFinite(stamp) && Math.abs(stamp - nowSec) < 86400 ? stamp : nowSec;
+    // Only ever folded into the minute the feed has open, never used to roll a
+    // bar: the clock is not the feed's, and a tick that opened the next 15m/1H
+    // bar would fix its open at the tick price, which the feed's 1m candle never
+    // corrects. The next 1m candle rolls bars with its own open.
     if (last && at < last.time + 60) {
       last.close = tick.price;
       if (tick.price > last.high) last.high = tick.price;
       if (tick.price < last.low) last.low = tick.price;
       s.liveCandle = last;
+      this.foldLive(s, tick.price, last.time);
     }
-    if (last) this.foldLive(s, tick.price, Math.max(last.time, at));
     if (tick.bid != null) s.bid = tick.bid;
     if (tick.ask != null) s.ask = tick.ask;
     if (tick.change != null) s.change = tick.change;
@@ -759,6 +833,7 @@ class MarketEngine {
         context: r.context && typeof r.context === 'object' ? r.context : null,
         exitReason: r.exitReason ?? (r.status === 'open' ? null : 'Closed'),
         openTick: r.status === 'open' ? this.tickCount : 0,
+        restored: r.status === 'open',
       });
     }
     for (const t of this.trades) if (!byId.has(t.id)) byId.set(t.id, t);
@@ -769,20 +844,98 @@ class MarketEngine {
     return incoming.length;
   }
 
+  // ── Account risk limits (Settings → Trading Preferences) ───────────────────
+  // Today's result: realized P&L of trades closed since 00:00 UTC plus the open
+  // trades marked at their live price, against the balance the day started on.
+  dailyResult(settings = loadSettings()) {
+    const now = new Date();
+    const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    let realized = 0;
+    for (const t of this.accountTrades(settings)) if ((Number(t.closedAt) || 0) >= dayStart) realized += Number(t.pnl) || 0;
+    let open = 0;
+    for (const t of this.trades) {
+      if (t.status !== 'open') continue;
+      const price = this.lastLivePrice(this.states.get(t.symbol));
+      if (price != null) open += this.pnlAt(t, price).pnl;
+    }
+    const startBalance = this.accountEquity() - realized;
+    return { realized, open, startBalance, pct: startBalance > 0 ? ((realized + open) / startBalance) * 100 : 0 };
+  }
+
+  // Trips the daily loss limit: pauses new entries until 00:00 UTC.
+  checkDailyLoss(settings = loadSettings()) {
+    const limit = Number(settings.dailyLossLimitPct) || 0;
+    if (limit <= 0 || isTradingPaused()) return false;
+    const day = this.dailyResult(settings);
+    if (day.pct > -limit) return false;
+    stopTradingForToday(`Daily loss limit: today is at ${day.pct.toFixed(1)}% (limit ${limit}%), open losses included.`);
+    return true;
+  }
+
+  // How a position leans on each currency: BUY EUR/USD is long EUR, short USD.
+  // Only FX pairs and metals are currency bets; an index, a stock or a coin is
+  // quoted in USD but long US100 is not a short-dollar trade.
+  currencyLean(symbol, side) {
+    const def = this.defs.get(symbol);
+    if (!CURRENCY_GROUPS.has(def?.group)) return [];
+    const dir = side === 'BUY' || side === 'LONG' ? 1 : -1;
+    const out = [];
+    if (/^[A-Z]{3}$/.test(def?.base ?? '')) out.push([def.base, dir]);
+    if (/^[A-Z]{3}$/.test(def?.quote ?? '')) out.push([def.quote, -dir]);
+    return out;
+  }
+
+  // Why a new position would break an account limit, or null.
+  riskBlock(symbol, side, settings = loadSettings()) {
+    if (this.checkDailyLoss(settings)) return `the daily loss limit (${settings.dailyLossLimitPct}%) is reached — new entries resume at 00:00 UTC`;
+    const max = Number(settings.maxSameCurrency) || 0;
+    if (max <= 0 || !side) return null;
+    const positions = [
+      ...this.trades.filter((t) => t.status === 'open').map((t) => [t.symbol, t.side]),
+      ...(this.activeSignalSides?.() ?? []).map((x) => [x.symbol, x.side]),
+    ];
+    for (const [ccy, lean] of this.currencyLean(symbol, side)) {
+      const same = positions.filter(([sym, sd]) => this.currencyLean(sym, sd).some(([c, l]) => c === ccy && l === lean)).length;
+      if (same >= max) return `${same} open position${same === 1 ? '' : 's'} already lean ${lean > 0 ? 'long' : 'short'} ${ccy} (limit ${max})`;
+    }
+    return null;
+  }
+
+  // Why openTrade would refuse `symbol` right now, in words for a toast; null
+  // when nothing blocks it (sizing or level errors aside).
+  entryRefusal(symbol, side = null, source = null) {
+    const s = this.states.get(symbol);
+    if (!s) return `${symbol} is not enabled`;
+    if (this.hasOpenTrade(symbol)) return `${symbol} already has an open trade`;
+    if (this.hasActiveSignal?.(symbol)) return `${symbol} has an active signal`;
+    const block = pausedByNews(source) ? this.entryBlockReason?.(symbol) : null;
+    if (block) return block;
+    if (symbolMarketClosed(symbol).closed) return `the ${symbol} market is closed`;
+    const risk = this.riskBlock(symbol, side);
+    if (risk) return risk;
+    if (isTradingPaused()) return 'trading is paused for today';
+    if (!s.tv || this.lastLivePrice(s) == null) return `${symbol} has no live price yet`;
+    return null;
+  }
+
   hasOpenTrade(symbol) {
     return this.trades.some((t) => t.status === 'open' && t.symbol === symbol);
   }
 
   openTrade({ symbol, side, source = 'Manual', strategyId = null, slPips, tpPips, note = null, maxHoldMs = null, context = null }) {
     const s = this.states.get(symbol);
-    if (!s || this.hasOpenTrade(symbol) || this.hasActiveSignal?.(symbol) || this.entryBlock?.(symbol)
-      || symbolMarketClosed(symbol).closed || isTradingPaused()) return null;
+    if (!s || this.hasOpenTrade(symbol) || this.hasActiveSignal?.(symbol) || (pausedByNews(source) && this.entryBlock?.(symbol))
+      || symbolMarketClosed(symbol).closed || isTradingPaused() || this.riskBlock(symbol, side)) return null;
     // Without the bridge the engine is a random walk, and those fills would sit
     // in the archived book forever and drag the balance with them.
     if (!s.tv) return null;
-    const entry = this.lastLivePrice(s);
-    if (entry == null) return null;
+    const mid = this.lastLivePrice(s);
+    if (mid == null) return null;
     const dir = side === 'BUY' ? 1 : -1;
+    // A buy fills at the ask and a sell at the bid. The whole spread is charged
+    // at entry (exits trigger on mid), the way the backtest charges it, so paper
+    // results carry the cost a broker would take.
+    const entry = this.entryFill(s, mid, side);
     const sl = entry - dir * slPips * s.pip;
     const tp = entry + dir * tpPips * s.pip;
     const trade = {
@@ -796,6 +949,14 @@ class MarketEngine {
     this.trades.unshift(trade);
     this.tradesVersion += 1;
     return trade;
+  }
+
+  spreadPrice(s) {
+    return (Number(s?.spread) || 0) * (Number(s?.pip) || 0);
+  }
+
+  entryFill(s, mid, side) {
+    return mid + (side === 'BUY' || side === 'LONG' ? 1 : -1) * this.spreadPrice(s);
   }
 
   // What the market looked like when a trade or signal was taken, stored with
@@ -905,8 +1066,26 @@ class MarketEngine {
     return { pips, pnl: pips * (Number(t.lots) || 0) * this.pipValueUsd(t.symbol) };
   }
 
+  // Worst (MAE) and best (MFE) move against / for an open trade, in R of its
+  // stop. Kept on the trade object while it is open and written into its
+  // context only when it closes, so an open trade's archive row does not change
+  // on every tick. MFE far above the exit says exits come too early; MAE close
+  // to -1R on winners says the stop is tight.
+  trackExcursion(t, hi, lo) {
+    const risk = Math.abs(Number(t.entry) - Number(t.sl));
+    if (!(risk > 0)) return;
+    const dir = t.side === 'BUY' ? 1 : -1;
+    const best = ((dir > 0 ? hi : lo) - t.entry) * dir / risk;
+    const worst = ((dir > 0 ? lo : hi) - t.entry) * dir / risk;
+    t.mfeR = Math.max(t.mfeR ?? 0, best);
+    t.maeR = Math.min(t.maeR ?? 0, worst);
+  }
+
   closeTrade(t, exit, reason) {
     if (t.status !== 'open') return;
+    if (t.mfeR != null || t.maeR != null) {
+      t.context = { ...t.context, mfeR: +(t.mfeR ?? 0).toFixed(2), maeR: +(t.maeR ?? 0).toFixed(2) };
+    }
     t.status = 'closed';
     t.exit = exit;
     t.closedAt = Date.now();
@@ -980,11 +1159,23 @@ class MarketEngine {
       const lo = wick ? Math.min(bar.low, price) : price;
       const hasSl = t.sl > 0;
       const hasTp = t.tp > 0;
+      this.trackExcursion(t, hi, lo);
+      // A trade restored from the archive gets its first live price after a
+      // gap the app was closed for: a broker would have filled its stop near
+      // the level back then, so that first check fills at the level, not at
+      // today's price.
+      const restored = t.restored;
+      t.restored = false;
       if (t.side === 'BUY') {
-        if (hasSl && lo <= t.sl) this.closeTrade(t, Math.min(price, t.sl), 'SL Hit');
+        if (hasSl && lo <= t.sl) this.closeTrade(t, restored ? t.sl : Math.min(price, t.sl), 'SL Hit');
         else if (hasTp && hi >= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
-      } else if (hasSl && hi >= t.sl) this.closeTrade(t, Math.max(price, t.sl), 'SL Hit');
+      } else if (hasSl && hi >= t.sl) this.closeTrade(t, restored ? t.sl : Math.max(price, t.sl), 'SL Hit');
       else if (hasTp && lo <= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
+      // The book's time stop ("exit after 6 hours", the news horizon): out at
+      // the market once the hold is used up, as the backtest does.
+      if (t.status === 'open' && Number(t.maxHoldMs) > 0 && Date.now() - (Number(t.openedAt) || 0) >= Number(t.maxHoldMs)) {
+        this.closeTrade(t, price, 'Time Stop');
+      }
     }
   }
 
@@ -1055,20 +1246,28 @@ class MarketEngine {
         // would trade it the wrong way round. Each print is traded once.
         const tf = st.timeframes?.[0] ?? '15m';
         const bars = this.liveCandles(s.symbol, tf);
-        const r = bars ? latestReversal(bars, s.mid) : null;
+        // Only a reversal on the bar that just closed, entered while that close
+        // is fresh — the backtest enters at the reversal bar's close. Accepting
+        // one up to 3 bars back, or after a reload, entered late at another price.
+        const r = bars && freshClose(bars) ? latestReversal(bars, s.mid, 1) : null;
         this.reversalSeen ??= new Map();
         if (!r || this.reversalSeen.get(st.id) === r.time) continue;
         this.reversalSeen.set(st.id, r.time);
         if ((r.side === 'LONG' && !wantLong) || (r.side === 'SHORT' && !wantShort)) continue;
         side = r.side === 'LONG' ? 'BUY' : 'SELL';
+        // ATR of the book's own timeframe at the reversal bar, as the backtest
+        // reads it (it used the 15m ATR whatever the timeframe).
+        const atr = atrAt(bars, bars.findIndex((b) => b.time === r.time)) ?? d.atr;
         const beyond = r.side === 'SHORT' ? r.extreme - s.mid : s.mid - r.extreme;
-        slPips = Math.max((beyond + 0.25 * d.atr) / s.pip, (0.5 * d.atr) / s.pip, 3);
+        slPips = Math.max((beyond + 0.25 * atr) / s.pip, (0.5 * atr) / s.pip, 3);
       } else {
         // The EMA cross on the book's own timeframe, on closed bars, once per
         // cross — the same rule backtestStrategy replays. It used to cross on
         // 1m closes whatever timeframe the book named.
         const tf = st.timeframes?.[0] ?? '15m';
-        const bars = (this.liveCandles(s.symbol, tf) ?? []).slice(0, -1);
+        const all = this.liveCandles(s.symbol, tf) ?? [];
+        if (!freshClose(all)) continue; // the cross bar closed a while ago: too late to enter at its close
+        const bars = all.slice(0, -1);
         if (bars.length < 30) continue; // too little history for a meaningful cross
         const closes = bars.map((c) => c.close);
         const i = bars.length - 1;
@@ -1240,8 +1439,17 @@ function atrAt(candles, i, n = 14) {
 // than guessed. `spread` (price units) is charged on every trade, `minRisk` is
 // the live 3-pip floor. A book passes with at least MIN_BACKTEST_TRADES trades
 // and a positive average R.
-export function backtestStrategy(book, candles, { spread = 0, minRisk = 0, rr: rrIn = null, maxBars = Infinity } = {}) {
+export function backtestStrategy(book, candles, {
+  spread = 0, minRisk = 0, rr: rrIn = null, maxBars = Infinity, closesWeekend = false, criteria = {},
+} = {}) {
   const closed = (candles ?? []).slice(0, -1); // the last bar is still forming
+  // The bar spacing, and what counts as the market shutting (a weekend): live
+  // trading closes FX/index/stock positions at the Friday close
+  // (closeWeekendPositions), so the backtest closes them at the last bar before
+  // such a gap instead of carrying them through it.
+  let step = Infinity;
+  for (let k = 1; k < Math.min(closed.length, 60); k++) step = Math.min(step, closed[k].time - closed[k - 1].time);
+  const shutGap = Math.max(1.5 * step, 6 * 3600);
   const reversal = isReversalBook(book);
   const rr = rrIn ?? strategyRewardRisk(book) ?? STRATEGY_DEFAULT_RR;
   const dirs = book?.directions ?? [];
@@ -1278,6 +1486,7 @@ export function backtestStrategy(book, candles, { spread = 0, minRisk = 0, rr: r
     const last = Number.isFinite(maxBars) ? i + maxBars : closed.length - 1;
     let R = null;
     let exit = last;
+    let weekend = false;
     for (let j = i + 1; j <= Math.min(last, closed.length - 1); j++) {
       const c = closed[j];
       // The stop is assumed first when one bar reaches both, as live.
@@ -1288,19 +1497,39 @@ export function backtestStrategy(book, candles, { spread = 0, minRisk = 0, rr: r
         break;
       }
       if (dir > 0 ? c.high >= tp : c.low <= tp) { R = rr; exit = j; break; }
+      if (closesWeekend && j + 1 < closed.length && closed[j + 1].time - c.time > shutGap) {
+        R = ((c.close - entry) * dir) / risk;
+        exit = j;
+        weekend = true;
+        break;
+      }
     }
     if (R == null) {
       if (!Number.isFinite(maxBars) || last > closed.length - 1) break; // unresolved: unknown, not a loss
       R = ((closed[last].close - entry) * dir) / risk;
     }
-    const outcome = R >= rr ? 'tp' : R < 0 && exit < last ? 'sl' : 'time';
+    const outcome = weekend ? 'weekend' : R >= rr ? 'tp' : R < 0 && exit < last ? 'sl' : 'time';
     trades.push({ time: closed[i].time, side, kind, R: +(R - spread / risk).toFixed(3), outcome });
     busyUntil = exit;
   }
-  return { setup: reversal ? 'reversal' : 'trend', rr, bars: closed.length, ...backtestStats(trades) };
+  // Held-out check: the trades opened in the last OUT_OF_SAMPLE of the bars.
+  const splitTime = closed.length ? closed[Math.floor(closed.length * (1 - OUT_OF_SAMPLE))]?.time ?? Infinity : Infinity;
+  const summary = ({ trades: _t, passed: _p, reason: _r, ...rest }) => rest;
+  const inSample = backtestStats(trades.filter((t) => t.time < splitTime));
+  const outOfSample = backtestStats(trades.filter((t) => t.time >= splitTime));
+  const all = backtestStats(trades, { ...criteria, outOfSample });
+  return {
+    setup: reversal ? 'reversal' : 'trend',
+    rr,
+    bars: closed.length,
+    ...all,
+    inSample: summary(inSample),
+    outOfSample: summary(outOfSample),
+    monteCarlo: monteCarloDrawdown(trades),
+  };
 }
 
-export function backtestStats(trades) {
+export function backtestStats(trades, { minTrades = MIN_BACKTEST_TRADES, minProfitFactor = MIN_BACKTEST_PF, outOfSample = null } = {}) {
   let totalR = 0;
   let peak = 0;
   let maxDrawdownR = 0;
@@ -1315,20 +1544,32 @@ export function backtestStats(trades) {
   const count = trades.length;
   const wins = trades.filter((t) => t.R > 0).length;
   const avgR = count ? totalR / count : 0;
-  const passed = count >= MIN_BACKTEST_TRADES && avgR > 0;
-  const reason = count < MIN_BACKTEST_TRADES
-    ? `only ${count} trade${count === 1 ? '' : 's'} in the history — needs ${MIN_BACKTEST_TRADES}`
-    : avgR > 0 ? null : `loses ${Math.abs(avgR).toFixed(2)}R per trade`;
+  const profitFactor = loss > 0 ? +(gain / loss).toFixed(2) : gain > 0 ? 99 : 0;
+  // Win rate needed to break even at the R the wins and losses actually made:
+  // a 2.5R book breaks even near 29%, so its win rate is judged against that.
+  const avgWinR = wins ? gain / wins : 0;
+  const avgLossR = count - wins ? loss / (count - wins) : 0;
+  const breakevenWinRate = avgWinR + avgLossR > 0 ? avgLossR / (avgWinR + avgLossR) : null;
+  let reason = null;
+  if (count < minTrades) reason = `only ${count} trade${count === 1 ? '' : 's'} in the history — needs ${minTrades}`;
+  else if (avgR <= 0) reason = `loses ${Math.abs(avgR).toFixed(2)}R per trade`;
+  else if (profitFactor < minProfitFactor) reason = `profit factor ${profitFactor} is below ${minProfitFactor}`;
+  else if (outOfSample && outOfSample.avgR <= 0) {
+    reason = `made money on the older bars but ${outOfSample.count ? `lost ${Math.abs(outOfSample.avgR).toFixed(2)}R per trade` : 'took no trades'} on the most recent ${Math.round(OUT_OF_SAMPLE * 100)}%`;
+  }
   return {
     trades,
     count,
     wins,
     winRate: count ? wins / count : 0,
+    breakevenWinRate: breakevenWinRate == null ? null : +breakevenWinRate.toFixed(3),
+    avgWinR: +avgWinR.toFixed(2),
+    avgLossR: +avgLossR.toFixed(2),
     avgR: +avgR.toFixed(3),
     totalR: +totalR.toFixed(2),
-    profitFactor: loss > 0 ? +(gain / loss).toFixed(2) : gain > 0 ? 99 : 0,
+    profitFactor,
     maxDrawdownR: +maxDrawdownR.toFixed(2),
-    passed,
+    passed: reason == null,
     reason,
   };
 }

@@ -4,6 +4,58 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-15 — Honest numbers and account risk limits
+
+### Added
+
+- **Backtests you can trust more:** a strategy must also make money on the most
+  recent 30% of its history (held out), reach a minimum profit factor (default
+  1.2) and trade at least 30 times (both settings). Results show the win rate
+  next to the win rate needed to break even at the R actually made, and a
+  95th-percentile drawdown from 1000 reshuffles of the trades (marked rough under
+  200 trades). Backtests close FX/index trades before the weekend, as live does.
+- **Account risk limits** (Settings → Trading Preferences): a daily loss limit
+  (default 3% of the day's starting balance, open losses included) that stops new
+  entries until 00:00 UTC, and a cap on positions leaning the same way on one
+  currency (default 2; active signals count). Refused trades and signals say why.
+- **Journal:** each trade's best and worst move (MFE/MAE, in R) is stored when it
+  closes; History shows expectancy, breakeven vs actual win rate, average win and
+  loss in R, the longest losing streak and the average best move.
+
+### Changed
+
+- **Time stops are enforced:** a trade with a maximum hold (a strategy's
+  "exit after N hours", the News desk horizon) closes at the market when it runs
+  out, and the backtest applies the same rule.
+- **No more blur layers:** the ~15 `backdrop-filter` panels over the fixed
+  full-screen background were re-composited on every price tick and froze the
+  app in macOS fullscreen; panels are now opaque enough to stand without them.
+- **Live fills pay the spread:** buys fill at mid + spread, sells at mid − spread,
+  for trades and signals, matching the backtest. Paper P&L is lower and honest.
+- Reversal strategies size their stop from their own timeframe's ATR, as the
+  backtest does.
+
+### Fixed
+
+- A price tick can no longer open a higher-timeframe bar at the tick price; the
+  feed's next 1m candle rolls bars with its own open. The chart repaints when the
+  engine swaps in TradingView's own bars.
+- The News desk says why a trade was refused (limits, no live price) instead of
+  "Instrument unavailable". A trade placed from the News desk is not held by the
+  news pause, which exists for automatic entries and signals.
+- The same-currency cap counts FX pairs and metals only; an index, stock or coin
+  quoted in USD is not a dollar bet.
+- A daily-loss pause says so on Signals, with today's figure.
+- A restored open trade whose stop was passed while the app was closed fills at
+  its stop on the first live price, not at the whole gap.
+- Strategy entries happen only on the bar that just closed (reversals no longer
+  enter up to 3 bars late; a reload or a late arm no longer re-trades an old
+  cross). A backtest that finishes after its book was edited is dropped.
+- An empty calendar reply no longer switches the news pause off; headlines with
+  no identifiable currency no longer move every pair's news bias.
+- The refetch on bar close runs once at a time and keeps the forming bar when
+  the reply lags; an older client can no longer erase a trade's stored context.
+
 ## 2026-12-15 — Backtested strategies, trade reasons, news pause, true charts
 
 ### Added

@@ -162,7 +162,11 @@ export default function NewsPage() {
     const a = analyses[item.id];
     if (!a?.trade || placed[item.id]) return;
     const t = placeNewsTrade(a.trade, item);
-    if (!t) { notify('Instrument unavailable'); return; }
+    if (!t) {
+      const why = engine.entryRefusal(a.trade.symbol, a.trade.side, 'News AI');
+      notify(why ? `Not placed: ${why}` : 'Not placed: the engine refused this trade');
+      return;
+    }
     setPlaced((p) => ({ ...p, [item.id]: t.id }));
     notify(`${t.side} ${t.symbol} opened — terminal is managing SL/TP`);
   };

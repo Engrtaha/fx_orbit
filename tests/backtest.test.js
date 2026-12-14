@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { seedStorage } from './setup.js';
 
 seedStorage({ pairs: ['XAU/USD'], defaultPair: 'XAU/USD' });
-const { backtestStrategy, backtestStats, MIN_BACKTEST_TRADES } = await import('../src/data/marketEngine.js');
+const { backtestStrategy, backtestStats, monteCarloDrawdown, MIN_BACKTEST_TRADES } = await import('../src/data/marketEngine.js');
 
 // A sine wave around 100: EMA 9/21 cross on every swing, with regular bars.
 const wave = (n, { period = 40, amp = 4, step = 900 } = {}) => Array.from({ length: n }, (_, i) => {
@@ -46,12 +46,16 @@ describe('strategy backtest', () => {
     expect(r.trades.every((t) => t.outcome !== 'time')).toBe(true);
   });
 
-  it('passes only with enough trades and a positive average R', () => {
+  it('passes only with enough trades, a positive average R and a real profit factor', () => {
     const win = Array.from({ length: MIN_BACKTEST_TRADES }, () => ({ R: 0.5 }));
     expect(backtestStats(win)).toMatchObject({ passed: true, reason: null, avgR: 0.5 });
     expect(backtestStats(win.slice(1))).toMatchObject({ passed: false });
-    expect(backtestStats(win.slice(1)).reason).toMatch(/needs 20/);
-    const lose = Array.from({ length: 25 }, (_, i) => ({ R: i % 2 ? 1 : -1.2 }));
+    expect(backtestStats(win.slice(1)).reason).toMatch(/needs 30/);
+    // +0.01R a trade, PF ≈ 1.02: positive but noise
+    const thin = Array.from({ length: 40 }, (_, i) => ({ R: i % 2 ? 1.02 : -1 }));
+    expect(backtestStats(thin).reason).toMatch(/profit factor 1.02 is below 1.2/);
+    expect(backtestStats(thin, { minProfitFactor: 1 }).passed).toBe(true);
+    const lose = Array.from({ length: 40 }, (_, i) => ({ R: i % 2 ? 1 : -1.2 }));
     expect(backtestStats(lose)).toMatchObject({ passed: false });
     expect(backtestStats(lose).reason).toMatch(/loses/);
   });
@@ -61,5 +65,54 @@ describe('strategy backtest', () => {
     expect(s.maxDrawdownR).toBe(3);
     expect(s.totalR).toBe(2);
     expect(s.profitFactor).toBeCloseTo(5 / 3, 2);
+  });
+});
+
+describe('weekend handling', () => {
+  it('closes a position at the last bar before the market shuts, like live trading', () => {
+    // A slide, a cross up, then a 48 h gap (the weekend) before any level is hit.
+    const step = 900;
+    const bars = [];
+    let t = 1_700_000_000;
+    for (let i = 0; i < 40; i++) { const c = 100 - i * 0.05; bars.push({ time: t, open: c, high: c + 0.02, low: c - 0.02, close: c }); t += step; }
+    bars.push({ time: t, open: 98, high: 99.6, low: 97.9, close: 99.5 }); t += step; // cross up
+    for (let i = 0; i < 3; i++) { bars.push({ time: t, open: 99.5, high: 99.55, low: 99.45, close: 99.5 }); t += step; }
+    t += 48 * 3600;
+    for (let i = 0; i < 5; i++) { bars.push({ time: t, open: 99.5, high: 99.55, low: 99.45, close: 99.5 }); t += step; }
+    const book = { title: 'trend', setup: 'trend', rr: 50, entryRules: ['EMA cross'], riskRules: [], directions: ['bull'] };
+    const shut = backtestStrategy(book, bars, { closesWeekend: true });
+    expect(shut.trades.at(-1)).toMatchObject({ outcome: 'weekend', side: 'BUY' });
+    const crypto = backtestStrategy(book, bars, { closesWeekend: false });
+    expect(crypto.trades.some((x) => x.outcome === 'weekend')).toBe(false);
+  });
+});
+
+describe('trust checks', () => {
+  it('fails a book that made money only on the older bars', () => {
+    const good = Array.from({ length: 40 }, () => ({ R: 0.6 }));
+    const recent = { count: 12, avgR: -0.3 };
+    expect(backtestStats(good, { outOfSample: recent }).reason).toMatch(/lost 0.30R per trade on the most recent 30%/);
+  });
+
+  it('reports the win rate needed to break even at the R actually made', () => {
+    const s = backtestStats([{ R: 2.5 }, { R: -1 }, { R: -1 }, { R: 2.5 }]);
+    expect(s.avgWinR).toBe(2.5);
+    expect(s.avgLossR).toBe(1);
+    expect(s.breakevenWinRate).toBeCloseTo(1 / 3.5, 3);
+  });
+
+  it('reshuffles trades for a 95th-percentile drawdown, deterministically', () => {
+    const trades = Array.from({ length: 120 }, (_, i) => ({ R: i % 3 ? -1 : 2.5 }));
+    const a = monteCarloDrawdown(trades);
+    expect(a).toEqual(monteCarloDrawdown(trades)); // seeded
+    expect(a.p95DrawdownR).toBeGreaterThan(backtestStats(trades).maxDrawdownR);
+    expect(a.reliable).toBe(false); // under 200 trades
+  });
+
+  it('splits a real run into held-out and older trades', () => {
+    const r = backtestStrategy(trend, wave(800));
+    expect(r.inSample.count + r.outOfSample.count).toBe(r.count);
+    expect(r.outOfSample.count).toBeGreaterThan(0);
+    expect(r.monteCarlo.runs).toBe(1000);
   });
 });

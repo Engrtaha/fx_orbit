@@ -105,3 +105,12 @@ describe('deleting a trade for good', () => {
     expect(ids).toContain('T-STAYS');
   });
 });
+
+describe('a stale tab without the context column', () => {
+  it('does not wipe the stored context', async () => {
+    const { saveTrades, loadTrades } = await import('../server/db/sqlite.js');
+    await saveTrades([trade({ id: 'T-KEEP', context: { setup: 'trend' } })]);
+    await saveTrades([trade({ id: 'T-KEEP' })]); // an older client sends no context
+    expect((await loadTrades()).find((t) => t.id === 'T-KEEP').context).toEqual({ setup: 'trend' });
+  });
+});

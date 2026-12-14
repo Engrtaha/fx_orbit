@@ -121,9 +121,22 @@ const defaults = {
   pairs: [...DEFAULT_ENABLED],
   autoTrade: [],
   tradingPausedUntil: 0,
+  // Why trading is paused: '' for the user's own Stop button, or the reason
+  // the engine paused it (the daily loss limit).
+  tradingPausedReason: '',
   // Minutes before and after a high-impact release on either currency during
   // which no new trade or signal opens on that instrument (0 = off).
   newsBlackoutMin: 15,
+  // A strategy arms only when its backtest clears both (common rules of thumb,
+  // not a standard) and also makes money on the most recent 30% of history.
+  backtestMinTrades: 30,
+  backtestMinProfitFactor: 1.2,
+  // Today's realized loss plus open losses reaching this % of the day's
+  // starting balance stops new entries until 00:00 UTC (0 = off).
+  dailyLossLimitPct: 3,
+  // Open positions and active signals may lean the same way on one currency
+  // this many times: long EUR/USD and long GBP/USD are two short-USD bets.
+  maxSameCurrency: 2,
 };
 
 // localStorage is an outside input, not our own object: a corrupted, hand-edited
@@ -213,15 +226,15 @@ export function isTradingPaused(at = Date.now()) {
   return at < (loadSettings().tradingPausedUntil || 0);
 }
 
-export function stopTradingForToday() {
+export function stopTradingForToday(reason = '') {
   const now = new Date();
   const until = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
-  saveSettings({ tradingPausedUntil: until });
+  saveSettings({ tradingPausedUntil: until, tradingPausedReason: String(reason) });
   return until;
 }
 
 export function resumeTrading() {
-  return saveSettings({ tradingPausedUntil: 0 }).tradingPausedUntil;
+  return saveSettings({ tradingPausedUntil: 0, tradingPausedReason: '' }).tradingPausedUntil;
 }
 
 export function resetSettings() {

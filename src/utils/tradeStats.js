@@ -72,3 +72,32 @@ export function breakdown(trades, grouping = 'source') {
     }))
     .sort((a, b) => b.count - a.count);
 }
+
+// Journal numbers for the closed book, all in R: expectancy (average R per
+// trade), the win rate needed to break even at the R the wins and losses really
+// made, and the longest run of losses — the streak an account must survive.
+export function journalStats(trades) {
+  const closed = (trades ?? []).filter((t) => t?.status === 'closed').sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0));
+  const rs = closed.map(tradeR).filter((r) => r != null);
+  const wins = rs.filter((r) => r > 0);
+  const losses = rs.filter((r) => r <= 0);
+  const avgWinR = wins.length ? wins.reduce((a, r) => a + r, 0) / wins.length : 0;
+  const avgLossR = losses.length ? -losses.reduce((a, r) => a + r, 0) / losses.length : 0;
+  let streak = 0;
+  let longestLosing = 0;
+  for (const t of closed) {
+    streak = Number(t.pnl) > 0 ? 0 : streak + 1;
+    longestLosing = Math.max(longestLosing, streak);
+  }
+  const mfe = closed.map((t) => t.context?.mfeR).filter(Number.isFinite);
+  return {
+    count: rs.length,
+    winRate: rs.length ? wins.length / rs.length : 0,
+    expectancyR: rs.length ? +(rs.reduce((a, r) => a + r, 0) / rs.length).toFixed(2) : 0,
+    avgWinR: +avgWinR.toFixed(2),
+    avgLossR: +avgLossR.toFixed(2),
+    breakevenWinRate: avgWinR + avgLossR > 0 ? +(avgLossR / (avgWinR + avgLossR)).toFixed(3) : null,
+    longestLosing,
+    avgMfeR: mfe.length ? +(mfe.reduce((a, r) => a + r, 0) / mfe.length).toFixed(2) : null,
+  };
+}

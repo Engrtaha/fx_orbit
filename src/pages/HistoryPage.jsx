@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { TrendingUp, Percent, Layers, Activity, Sigma, Lightbulb } from 'lucide-react';
-import { GROUPINGS, breakdown } from '../utils/tradeStats';
+import { GROUPINGS, breakdown, journalStats } from '../utils/tradeStats';
 import { engine, fmt } from '../data/marketEngine';
 import { Badges } from '../components/shared';
 import TradeDetail from '../components/TradeDetail';
@@ -50,6 +50,25 @@ function EquityCurve({ trades }) {
         </linearGradient>
       </defs>
     </svg>
+  );
+}
+
+// The win rate only means something next to the rate needed to break even at
+// the R the trades actually made.
+function Journal({ trades }) {
+  const j = journalStats(trades);
+  if (!j.count) return null;
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  const ahead = j.breakevenWinRate != null && j.winRate > j.breakevenWinRate;
+  return (
+    <p className="journal-line rise">
+      Expectancy <b className={j.expectancyR >= 0 ? 'up' : 'down'}>{j.expectancyR >= 0 ? '+' : ''}{j.expectancyR.toFixed(2)}R</b> per trade
+      {' · '}win rate {pct(j.winRate)}
+      {j.breakevenWinRate != null && <> vs <b className={ahead ? 'up' : 'down'}>{pct(j.breakevenWinRate)}</b> needed to break even</>}
+      {' · '}avg win {j.avgWinR}R / avg loss {j.avgLossR}R
+      {' · '}longest losing streak {j.longestLosing}
+      {j.avgMfeR != null && <>{' · '}best move reached on average {j.avgMfeR}R</>}
+    </p>
   );
 }
 
@@ -145,6 +164,8 @@ export default function HistoryPage() {
           <div><div className="v">{fmt(stats.profitFactor, 2)}</div><div className="k">Profit Factor</div></div>
         </div>
       </div>
+
+      <Journal trades={trades} />
 
       <section className="panel eq-panel rise">
         <div className="panel-head">

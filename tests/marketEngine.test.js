@@ -48,13 +48,14 @@ describe('engine universe', () => {
 });
 
 describe('trade lifecycle', () => {
-  it('opens a trade with entry at mid and stops sized in pips', () => {
+  it('opens a buy at the ask (mid + spread) with stops sized in pips from the fill', () => {
     const s = engine.getState('XAU/USD');
     const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20, source: 'Test' });
+    const fill = s.mid + s.spread * s.pip;
     expect(t.status).toBe('open');
-    expect(t.entry).toBe(s.mid);
-    expect(t.sl).toBeCloseTo(s.mid - 10 * s.pip, 12);
-    expect(t.tp).toBeCloseTo(s.mid + 20 * s.pip, 12);
+    expect(t.entry).toBeCloseTo(fill, 9);
+    expect(t.sl).toBeCloseTo(fill - 10 * s.pip, 9);
+    expect(t.tp).toBeCloseTo(fill + 20 * s.pip, 9);
     expect(engine.openTrade({ symbol: 'NOPE', side: 'BUY', slPips: 5, tpPips: 10 })).toBeNull();
     engine.closeTrade(t, s.mid, 'Manual cleanup');
   });
@@ -91,18 +92,22 @@ describe('trade lifecycle', () => {
     expect(t.pips).toBe(-15);
   });
 
-  it('keeps a trade open regardless of elapsed time or configured hold time', () => {
+  it('closes a trade at the market when its time stop runs out, and not before', () => {
     const s = engine.getState('XAU/USD');
-    const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20, maxHoldMs: 1000 });
-    engine.tickCount = t.openTick + 10_000;
-    t.openedAt = Date.now() - 7 * 24 * 3600e3;
+    const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20, maxHoldMs: 6 * 3600e3 });
+    t.openedAt = Date.now() - 5 * 3600e3; // 5 h of a 6 h hold
     engine.checkTradeExits(s);
     expect(t.status).toBe('open');
-    expect(t.exitReason).toBeUndefined();
+    t.openedAt = Date.now() - 6 * 3600e3;
+    engine.checkTradeExits(s, s.mid);
+    expect(t).toMatchObject({ status: 'closed', exitReason: 'Time Stop', exit: s.mid });
 
-    s.mid = t.tp;
+    // No hold set: it stays open however long it has run.
+    const u = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20 });
+    u.openedAt = Date.now() - 7 * 24 * 3600e3;
     engine.checkTradeExits(s);
-    expect(t.exitReason).toBe('TP Hit');
+    expect(u.status).toBe('open');
+    engine.closeTrade(u, u.entry, 'cleanup');
   });
 
   it('allows only one open trade per symbol until TP or SL closes it', () => {
@@ -143,7 +148,8 @@ describe('trade lifecycle', () => {
     const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20 });
     const exit = s.mid + 2 * s.pip;
     engine.applyTvTick('XAU/USD', { price: exit });
-    expect(engine.closeTradeManually(t)).toMatchObject({ status: 'closed', exitReason: 'Manual Close', exit, pips: 2 });
+    // +2 pips of mid, minus the spread paid at entry
+    expect(engine.closeTradeManually(t)).toMatchObject({ status: 'closed', exitReason: 'Manual Close', exit, pips: +(2 - s.spread).toFixed(1) });
 
     const next = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20 });
     engine.setTvLive('XAU/USD', false);
@@ -244,7 +250,8 @@ describe('risk-based position sizing', () => {
     // $126 at 2% risks $2.52. At the old 0.01-lot floor a 600-pip BTC stop
     // lost $60 and its 2.5R target paid $150 — trades bigger than the account.
     seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 126, riskPerTrade: 2 });
-    const risk = engine.accountEquity() * 0.02; // ≈ $2.52 — earlier tests booked a little P&L
+    engine.trades = []; // a clean $126 book: earlier tests' spread costs belong to bigger accounts
+    const risk = engine.accountEquity() * 0.02; // ≈ $2.52
     expect(risk).toBeLessThan(3);
     for (const slPips of [25, 112, 600, 2400]) {
       const loss = (engine.riskLots(slPips) / 0.1) * slPips;
@@ -521,13 +528,14 @@ describe('archive rows and hostile listeners', () => {
     seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
     engine.applyUniverse(['US100', 'XAU/USD']);
     engine.setTvLive('XAU/USD', true);
+    const spread = engine.getState('XAU/USD').spread;
     const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 20, tpPips: 40 });
     expect(t.status).toBe('open');
     engine.applyUniverse(['US100']);
     expect(engine.getState('XAU/USD')).toBeUndefined();
     expect(t.status).toBe('closed');
     expect(t.exitReason).toBe('Pair disabled');
-    expect(t.pips).toBe(0);
+    expect(t.pips).toBe(-spread); // closed at mid: only the spread paid at entry is lost
     expect(engine.getTrades().filter((x) => x.status === 'open').length).toBe(0);
   });
 });
@@ -1031,10 +1039,155 @@ describe('higher-timeframe bars across a market closure', () => {
       expect(bars.map((b) => new Date(b.time * 1000).toISOString().slice(11, 16))).toEqual(['16:00', '23:00', '03:00']);
       await Promise.resolve();
       await Promise.resolve();
-      expect(asked).toEqual(['US100:4H', 'US100:4H']); // once per closed bar
+      expect(asked).toEqual(['US100:4H']); // the second close came while the first refetch was in flight
     } finally {
       engine.historyLoader = null;
       s.liveTfs.delete('4H');
     }
+  });
+});
+
+describe('ticks never roll a higher-timeframe bar', () => {
+  it('leave the next 15m bar to the feed\'s 1m candle and its open', () => {
+    const s = engine.getState('XAU/USD');
+    s.tv = true;
+    s.liveTfs = new Set();
+    s.candlesByTf = new Map();
+    const p15 = Math.floor(Date.now() / 1000 / 900) * 900; // the 15m period now running
+    engine.applyTvHistory('XAU/USD', '1m', [{ time: p15 - 60, open: 4000, high: 4001, low: 3999, close: 4000 }]);
+    engine.applyTvHistory('XAU/USD', '15m', [{ time: p15 - 900, open: 3990, high: 4001, low: 3985, close: 4000 }]);
+    engine.applyTvTick('XAU/USD', { price: 4010 }); // the clock is already in the new period
+    expect(engine.getCandles('XAU/USD', '15m')).toHaveLength(1);
+    engine.applyTvCandle('XAU/USD', '1m', { time: p15, open: 4004, high: 4011, low: 4003, close: 4010, volume: 2 });
+    const bars = engine.getCandles('XAU/USD', '15m');
+    expect(bars).toHaveLength(2);
+    expect(bars[1]).toMatchObject({ time: p15, open: 4004, high: 4011, low: 4003, close: 4010 });
+    s.liveTfs.delete('15m');
+  });
+});
+
+describe('account risk limits', () => {
+  const live = (sym) => { const s = engine.getState(sym); Object.assign(s, { tv: true, lastLiveMid: s.mid }); return s; };
+
+  it('stops new entries for the day once today\'s loss reaches the limit', () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 1000, dailyLossLimitPct: 3 });
+    engine.trades = [];
+    live('XAU/USD');
+    engine.trades.push({ id: 'T-LOSS', symbol: 'XAU/USD', side: 'BUY', status: 'closed', entry: 1, sl: 0.9, tp: 1.2, exit: 0.9, pnl: -35, pips: -1, openedAt: Date.now() - 1000, closedAt: Date.now() });
+    expect(engine.dailyResult().pct).toBeCloseTo(-3.5, 6); // -35 on a day that started at 1000
+    expect(engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20 })).toBeNull();
+    expect(engine.entryRefusal('XAU/USD', 'BUY')).toMatch(/daily loss limit \(3%\)|paused/);
+    resumeTrading();
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 1000, dailyLossLimitPct: 0 });
+    const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20 });
+    expect(t).not.toBeNull(); // 0 turns the limit off
+    engine.trades = [];
+  });
+
+  it('caps positions leaning the same way on one currency', () => {
+    seedStorage({ pairs: ['EUR/USD', 'GBP/USD', 'AUD/USD', 'USD/JPY', 'XAU/USD'], defaultPair: 'EUR/USD', initialBalance: 100000, maxSameCurrency: 2, dailyLossLimitPct: 0 });
+    engine.applyUniverse(['EUR/USD', 'GBP/USD', 'AUD/USD', 'USD/JPY', 'XAU/USD']);
+    engine.trades = [];
+    for (const sym of ['EUR/USD', 'GBP/USD', 'AUD/USD', 'USD/JPY']) live(sym);
+    expect(engine.openTrade({ symbol: 'EUR/USD', side: 'BUY', slPips: 10, tpPips: 20 })).not.toBeNull(); // short USD #1
+    expect(engine.openTrade({ symbol: 'GBP/USD', side: 'BUY', slPips: 10, tpPips: 20 })).not.toBeNull(); // short USD #2
+    expect(engine.openTrade({ symbol: 'AUD/USD', side: 'BUY', slPips: 10, tpPips: 20 })).toBeNull(); // a third is refused
+    expect(engine.entryRefusal('AUD/USD', 'BUY')).toMatch(/lean short USD \(limit 2\)/);
+    expect(engine.openTrade({ symbol: 'USD/JPY', side: 'BUY', slPips: 10, tpPips: 20 })).not.toBeNull(); // long USD is the other way
+    engine.trades = [];
+  });
+});
+
+describe('trade excursions', () => {
+  it('track MAE/MFE while open and store them at close only', () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000, dailyLossLimitPct: 0 });
+    engine.trades = [];
+    const s = engine.getState('XAU/USD');
+    Object.assign(s, { tv: true, lastLiveMid: s.mid });
+    const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 30 });
+    const r = 10 * s.pip;
+    engine.checkTradeExits(s, t.entry + 2 * r); // +2R
+    engine.checkTradeExits(s, t.entry - 0.5 * r); // -0.5R
+    expect(t.context.mfeR).toBeUndefined(); // the archived row does not change while open
+    engine.closeTrade(t, t.entry, 'cleanup');
+    expect(t.context).toMatchObject({ mfeR: 2, maeR: -0.5 });
+    engine.trades = [];
+  });
+});
+
+describe('history replies that lag the feed', () => {
+  it('keep the bar already forming instead of dropping it', () => {
+    const s = engine.getState('XAU/USD');
+    s.tv = true;
+    s.liveTfs = new Set();
+    s.candlesByTf = new Map();
+    const h = 3600;
+    const t0 = Math.floor(Date.now() / 1000 / h) * h;
+    engine.applyTvHistory('XAU/USD', '1H', [{ time: t0 - h, open: 1, high: 2, low: 1, close: 2 }, { time: t0, open: 2, high: 3, low: 2, close: 3 }]);
+    engine.applyTvHistory('XAU/USD', '1H', [{ time: t0 - 2 * h, open: 1, high: 1, low: 1, close: 1 }, { time: t0 - h, open: 1, high: 2.5, low: 1, close: 2.2 }]);
+    const bars = engine.getCandles('XAU/USD', '1H');
+    expect(bars.map((b) => b.time)).toEqual([t0 - 2 * h, t0 - h, t0]);
+    expect(bars[1].close).toBe(2.2); // the feed's own closed bar wins
+    s.liveTfs.delete('1H');
+  });
+});
+
+describe('strategy entries only at a fresh close', () => {
+  it('skip a cross whose bar closed long ago (armed late, or after a reload)', () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000, dailyLossLimitPct: 0 });
+    engine.trades = [];
+    engine.crossSeen = new Map();
+    const s = engine.getState('XAU/USD');
+    Object.assign(s, { tv: true, lastLiveMid: s.mid });
+    const p = s.mid;
+    const step = 3600;
+    const now = Math.floor(Date.now() / 1000 / step) * step - 600; // forming bar opened 10 min ago
+    const bars = [];
+    for (let i = 0; i < 40; i++) { const c = p - i * p * 0.0004; bars.push({ time: now - (41 - i) * step, open: c, high: c + 1, low: c - 1, close: c }); }
+    bars.push({ time: now - step, open: p * 0.984, high: p * 1.03, low: p * 0.983, close: p * 1.028 });
+    bars.push({ time: now, open: p * 1.028, high: p * 1.029, low: p * 1.027, close: p * 1.028 });
+    engine.applyTvHistory('XAU/USD', '1H', bars);
+    s.lastLiveMid = s.mid;
+    engine.syncStrategies([{ id: 'st-late', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'trend', rr: 2, entryRules: ['EMA cross'], riskRules: [], backtest: { passed: true } }]);
+    engine.checkStrategies(s);
+    expect(engine.getTrades().find((x) => x.strategyId === 'st-late')).toBeUndefined();
+    engine.syncStrategies([]);
+    s.liveTfs.delete('1H');
+  });
+});
+
+describe('limits and restored trades, edge cases', () => {
+  it('does not count indices or crypto as dollar bets', () => {
+    seedStorage({ pairs: ['US100', 'US500', 'BTC/USD', 'EUR/USD'], defaultPair: 'US100', initialBalance: 100000, maxSameCurrency: 2, dailyLossLimitPct: 0 });
+    engine.applyUniverse(['US100', 'US500', 'BTC/USD', 'EUR/USD']);
+    engine.trades = [];
+    for (const sym of ['US100', 'US500', 'BTC/USD', 'EUR/USD']) { const s = engine.getState(sym); Object.assign(s, { tv: true, lastLiveMid: s.mid }); }
+    expect(engine.openTrade({ symbol: 'US100', side: 'BUY', slPips: 50, tpPips: 100 })).not.toBeNull();
+    expect(engine.openTrade({ symbol: 'US500', side: 'BUY', slPips: 50, tpPips: 100 })).not.toBeNull();
+    expect(engine.openTrade({ symbol: 'BTC/USD', side: 'BUY', slPips: 500, tpPips: 1000 })).not.toBeNull();
+    expect(engine.openTrade({ symbol: 'EUR/USD', side: 'BUY', slPips: 10, tpPips: 20 })).not.toBeNull();
+    engine.trades = [];
+  });
+
+  it('records why the engine paused trading', () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 1000, dailyLossLimitPct: 3 });
+    engine.trades = [{ id: 'T-L', symbol: 'XAU/USD', side: 'BUY', status: 'closed', entry: 1, sl: 0.9, tp: 1.2, exit: 0.9, pnl: -50, closedAt: Date.now() }];
+    expect(engine.checkDailyLoss()).toBe(true);
+    expect(JSON.parse(localStorage.getItem('fxorbit-settings')).tradingPausedReason).toMatch(/Daily loss limit: today is at -5.0% \(limit 3%\)/);
+    resumeTrading();
+    expect(JSON.parse(localStorage.getItem('fxorbit-settings')).tradingPausedReason).toBe('');
+    engine.trades = [];
+  });
+
+  it('fills a restored trade whose stop passed while the app was closed at the stop', () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000, dailyLossLimitPct: 0 });
+    engine.applyUniverse(['US100', 'XAU/USD']);
+    engine.trades = [];
+    const s = engine.getState('XAU/USD');
+    engine.loadTrades([{ id: 'T-AWAY', symbol: 'XAU/USD', side: 'BUY', status: 'open', lots: 0.01, entry: 4000, sl: 3990, tp: 4030, openedAt: Date.now() - 86400e3 }]);
+    engine.checkTradeExits(s, 3950); // first live price, far past the stop
+    const t = engine.getTrades().find((x) => x.id === 'T-AWAY');
+    expect(t).toMatchObject({ status: 'closed', exitReason: 'SL Hit', exit: 3990 });
+    engine.trades = [];
   });
 });

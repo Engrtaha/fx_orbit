@@ -141,7 +141,11 @@ export default function SignalsPage() {
       const r = await generateAiSignal(target.symbol, targetTf, rules, { fast: true });
       if (!r) return null;
       const enriched = { ...r, strategyRules: rules };
-      if (enriched.side !== 'WAIT' && enriched.sl != null && enriched.tp != null && !saveSignal(enriched, target.signalMode)) return null;
+      if (enriched.side !== 'WAIT' && enriched.sl != null && enriched.tp != null && !saveSignal(enriched, target.signalMode)) {
+        const why = engine.entryRefusal(target.symbol, enriched.side);
+        showToast(`${target.symbol} ${enriched.side} not saved — ${why ?? 'the engine refused it'}`);
+        return null;
+      }
       setResult({ ...enriched, mode: target.signalMode });
       return enriched;
     } finally {
@@ -344,8 +348,11 @@ export default function SignalsPage() {
             <div>
               <b>New trading is stopped for today</b>
               <span>
+                {settings.tradingPausedReason
+                  ? <>{settings.tradingPausedReason} Resuming pauses again while today stays past the limit; change it in Settings → Trading Preferences. </>
+                  : null}
                 You can still close a position or choose its next strategy below. New signals resume{' '}
-                {untilLabel(settings.tradingPausedUntil)} (00:00 UTC), or use Resume trading above.
+                {untilLabel(settings.tradingPausedUntil)} (00:00 UTC){settings.tradingPausedReason ? '.' : ', or use Resume trading above.'}
               </span>
             </div>
           </div>

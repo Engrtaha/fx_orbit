@@ -4,7 +4,7 @@ import {
   Brain, RefreshCw, ShieldCheck, FileText, Upload, Sparkles, X, AlertTriangle,
   Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock,
 } from 'lucide-react';
-import { backtestStrategy, engine, fmt, TIMEFRAMES } from '../data/marketEngine';
+import { backtestStrategy, engine, fmt, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
 import { fetchBacktestBars } from '../data/tvClient';
 import { UNIVERSE, loadSettings } from '../data/settings';
 import {
@@ -16,7 +16,7 @@ import {
   downscale, parseJsonLoose, aiReady, aiChat, aiErrorText, aiSupportsVision, attachmentContent,
   fileKind, readFile, clipText, videoFrames,
 } from '../utils/ai';
-import { rrLabel } from '../utils/riskReward';
+import { rrLabel, strategyMaxHoldMs } from '../utils/riskReward';
 
 const MAX_FILES = 8;
 const MAX_MB = 25;
@@ -229,8 +229,19 @@ const relTime = (ts) => {
 // What the backtest ran on: anything that changes which trades the book takes.
 const tradingSig = (s) => JSON.stringify([s.pair, s.timeframes, s.rr, s.holdHours, s.setup, s.entryRules, s.riskRules]);
 
-const backtestLine = (b) => `${b.count} trades · win ${Math.round(b.winRate * 100)}% · `
-  + `${b.avgR >= 0 ? '+' : ''}${b.avgR.toFixed(2)}R/trade · PF ${b.profitFactor} · max DD ${b.maxDrawdownR}R`;
+const pct = (x) => `${Math.round((x ?? 0) * 100)}%`;
+const signedR = (x) => `${x >= 0 ? '+' : ''}${(x ?? 0).toFixed(2)}R`;
+// Win rate always next to the rate needed to break even at the R the trades
+// made: 32% wins is a profit at 2.5R and a loss at 1R.
+const backtestLine = (b) => [
+  `${b.count} trades`,
+  `win ${pct(b.winRate)}${b.breakevenWinRate != null ? ` (breakeven ${pct(b.breakevenWinRate)})` : ''}`,
+  `${signedR(b.avgR)}/trade`,
+  `PF ${b.profitFactor}`,
+  `max DD ${b.maxDrawdownR}R`,
+  b.outOfSample ? `recent 30%: ${b.outOfSample.count} trades ${signedR(b.outOfSample.avgR)}` : null,
+  b.monteCarlo?.runs ? `bad-luck DD (95%) ${b.monteCarlo.p95DrawdownR}R${b.monteCarlo.reliable ? '' : ' — under 200 trades, rough'}` : null,
+].filter(Boolean).join(' · ');
 
 export default function StrategiesPage() {
   // Read once: the library may import a strategy saved before it existed, and
@@ -372,10 +383,24 @@ export default function StrategiesPage() {
       const bars = await fetchBacktestBars(loadSettings().tvBackendUrl, s.pair, tf);
       const def = engine.defs.get(s.pair);
       const pip = engine.pipFor(s.pair);
-      const { trades, ...stats } = backtestStrategy(s, bars, { spread: (def?.spread ?? 0) * pip, minRisk: 3 * pip });
+      const cfg = loadSettings();
+      const { trades, ...stats } = backtestStrategy(s, bars, {
+        spread: (def?.spread ?? 0) * pip, minRisk: 3 * pip, closesWeekend: !def?.alwaysOpen,
+        // The book's time stop, in bars of its timeframe, as live trading applies it.
+        maxBars: strategyMaxHoldMs(s) ? Math.max(1, Math.round(strategyMaxHoldMs(s) / tfPeriodMs(tf))) : Infinity,
+        criteria: { minTrades: cfg.backtestMinTrades, minProfitFactor: cfg.backtestMinProfitFactor },
+      });
       const backtest = { ...stats, at: Date.now(), tf, from: bars[0]?.time ?? null, to: bars.at(-1)?.time ?? null, recent: trades.slice(-5) };
       // The library as it is now: the fetch took seconds and the page stayed usable.
-      write(loadLibrary().map((x) => (x.id === s.id ? { ...x, backtest, armed: backtest.passed } : x)));
+      // Only onto the book that was tested: rules edited during the fetch make
+      // this result describe another book, so it is dropped.
+      const current = loadLibrary();
+      const now = current.find((x) => x.id === s.id);
+      if (!now || tradingSig(now) !== tradingSig(s)) {
+        flash(`“${s.title}” changed while it was backtested — run Auto-trade again`);
+        return;
+      }
+      write(current.map((x) => (x.id === s.id ? { ...x, backtest, armed: backtest.passed } : x)));
       flash(backtest.passed
         ? `“${s.title}” armed — backtest ${backtestLine(backtest)}`
         : `“${s.title}” not armed — the backtest ${backtest.reason}`);

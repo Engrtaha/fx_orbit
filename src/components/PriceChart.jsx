@@ -118,6 +118,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
   const [simulated, setSimulated] = useState(false);
   const [redraw, setRedraw] = useState(0);
   const drawnLiveRef = useRef(false);
+  const histRef = useRef(null); // engine history stamp of the bars on screen
+  const viewKeyRef = useRef(''); // fit the time scale only when pair/timeframe change
   // The series holds the DISPLAYED timeframe's bars; streaming into it before
   // setData has run, or with a bar older than what it holds, makes
   // lightweight-charts throw. Both are tracked here.
@@ -225,13 +227,16 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
     if (!cs) return;
     drawnRef.current = false;
     const settings = loadSettings();
-    const backfill = settings.tvEnabled
+    // Bars the engine already holds live are kept current by the feed (and
+    // refetched when a bar closes), so a repaint does not fetch again.
+    const backfill = settings.tvEnabled && !isLiveTf(symbol, tf)
       ? fetchTvHistory(settings.tvBackendUrl, symbol, tf).catch(() => 0)
       : Promise.resolve(0);
 
     backfill.then(() => {
       if (cancelled) return;
       const data = engine.getCandles(symbol, tf);
+      histRef.current = engine.getState(symbol)?.histStamp?.[tf] ?? null;
       drawnLiveRef.current = isLiveTf(symbol, tf);
       setSimulated(!drawnLiveRef.current);
       const dec = engine.getState(symbol)?.decimals ?? pair.decimals;
@@ -250,7 +255,9 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
       markersRef.current?.setMarkers(marks);
       setReversals(marks.length);
       setBacktest({ ...reversalBacktest(data, tf), live: !!engine.getState(symbol)?.liveTfs?.has(tf) });
-      chartRef.current.timeScale().fitContent();
+      const viewKey = `${symbol}:${tf}`;
+      if (viewKeyRef.current !== viewKey) chartRef.current.timeScale().fitContent();
+      viewKeyRef.current = viewKey;
       lastBarTimeRef.current = data.length ? data[data.length - 1].time : 0;
       drawnRef.current = true;
     });
@@ -262,6 +269,14 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
     const unsub = engine.subscribe(() => {
       if (!drawnRef.current) return;
       const live = isLiveTf(symbol, tf);
+      const stamp = engine.getState(symbol)?.histStamp?.[tf] ?? null;
+      if (live && stamp !== histRef.current) {
+        // The engine replaced these bars (first load or the feed's own closed
+        // bar): repaint them all, not just the last one.
+        drawnRef.current = false;
+        setRedraw((n) => n + 1);
+        return;
+      }
       if (live !== drawnLiveRef.current) {
         if (live) {
           // Real bars replaced the walk: draw them whole, not just the last one.

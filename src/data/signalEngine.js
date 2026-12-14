@@ -274,6 +274,8 @@ export function activeSignalFor(symbol) {
 // manual, strategy or news trade never doubles a signal's risk. The engine
 // cannot import this module (it imports the engine), so the check is handed in.
 engine.hasActiveSignal = (symbol) => !!activeSignalFor(symbol);
+// Active signals count toward the same-currency limit like open trades do.
+engine.activeSignalSides = () => state().active.map((s) => ({ symbol: s.symbol, side: s.side }));
 
 export function discardSignal(id) {
   const st = state();
@@ -300,6 +302,7 @@ export function saveSignal(result, mode = 'ai') {
   if (!result || result.side === 'WAIT' || result.sl == null || result.tp == null) return null;
   if (symbolMarketClosed(result.symbol).closed || isTradingPaused() || activeSignalFor(result.symbol) || engine.hasOpenTrade(result.symbol)) return null;
   if (engine.entryBlock?.(result.symbol)) return null; // high-impact news window (newsWatch.js)
+  if (engine.riskBlock(result.symbol, result.side)) return null; // daily loss / same-currency limits
   // A signal priced off the simulated walk would be scored against the first
   // live price and booked into the balance as a phantom TP or SL. Its levels
   // are moved onto the live price, keeping their distances.
@@ -307,7 +310,8 @@ export function saveSignal(result, mode = 'ai') {
   // With the feed down, lastLivePrice is the last price before it dropped.
   const live = st?.tv ? engine.lastLivePrice(st) : null;
   if (live == null) return null;
-  const shift = live - Number(result.entry);
+  // The entry pays the spread like a trade's (engine.entryFill).
+  const shift = engine.entryFill(st, live, result.side) - Number(result.entry);
   if (!Number.isFinite(shift)) return null;
   const pip = engine.pipFor(result.symbol);
   const slPips = Number(result.slPips) || Math.abs(result.sl - result.entry) / pip;
@@ -317,7 +321,7 @@ export function saveSignal(result, mode = 'ai') {
     symbol: result.symbol,
     tf: result.tf,
     side: result.side,
-    entry: live,
+    entry: Number(result.entry) + shift,
     sl: result.sl + shift,
     tp: result.tp + shift,
     slPips,
