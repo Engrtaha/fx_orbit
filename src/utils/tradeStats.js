@@ -153,3 +153,50 @@ export function rBuckets(rs, { step = 0.5, lo = -2, hi = 5 } = {}) {
   }
   return out;
 }
+
+// Several books' backtest trades run side by side, each risking 1R a trade:
+// streams = [{ id, title, trades: [{ time, exitTime, R }] }]. The combined
+// equity (by exit time), its drawdown against the books' own, how many
+// positions were open at once, and how alike the books' monthly results were
+// (Pearson correlation; near 1 means one bet placed several times).
+export function portfolioStats(streams) {
+  const all = streams.flatMap((s) => s.trades.map((t) => ({ ...t, book: s.id })));
+  const byExit = [...all].sort((a, b) => (a.exitTime ?? a.time) - (b.exitTime ?? b.time));
+  const curve = equitySeries(byExit.map((t) => ({ t: t.exitTime ?? t.time, r: t.R })));
+  const maxDd = (pts) => -Math.min(0, ...pts.map((p) => p.dd));
+  const events = all.flatMap((t) => [[t.time, 1], [t.exitTime ?? t.time, -1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let open = 0;
+  let maxOpen = 0;
+  for (const [, d] of events) { open += d; maxOpen = Math.max(maxOpen, open); }
+  const month = (t) => new Date(t * 1000).toISOString().slice(0, 7);
+  const monthly = streams.map((s) => {
+    const m = new Map();
+    for (const t of s.trades) m.set(month(t.time), (m.get(month(t.time)) ?? 0) + t.R);
+    return m;
+  });
+  const pairs = [];
+  for (let a = 0; a < streams.length; a++) {
+    for (let b = a + 1; b < streams.length; b++) {
+      const keys = [...monthly[a].keys()].filter((k) => monthly[b].has(k));
+      if (keys.length < 6) continue; // too few shared months to say
+      const x = keys.map((k) => monthly[a].get(k));
+      const y = keys.map((k) => monthly[b].get(k));
+      const mx = x.reduce((p, v) => p + v, 0) / x.length;
+      const my = y.reduce((p, v) => p + v, 0) / y.length;
+      let sxy = 0; let sxx = 0; let syy = 0;
+      x.forEach((v, i) => { sxy += (v - mx) * (y[i] - my); sxx += (v - mx) ** 2; syy += (y[i] - my) ** 2; });
+      if (sxx > 0 && syy > 0) pairs.push({ a: streams[a].title, b: streams[b].title, months: keys.length, r: +(sxy / Math.sqrt(sxx * syy)).toFixed(2) });
+    }
+  }
+  return {
+    books: streams.length,
+    count: all.length,
+    totalR: curve.length ? curve[curve.length - 1].v : 0,
+    avgR: all.length ? +(all.reduce((p, t) => p + t.R, 0) / all.length).toFixed(3) : 0,
+    maxDrawdownR: +maxDd(curve).toFixed(2),
+    worstSingleDrawdownR: +Math.max(0, ...streams.map((s) => maxDd(equitySeries([...s.trades].sort((p, q) => (p.exitTime ?? p.time) - (q.exitTime ?? q.time)).map((t) => ({ t: t.exitTime ?? t.time, r: t.R })))))).toFixed(2),
+    maxOpen,
+    correlations: pairs,
+    curve: sampleSeries(curve),
+  };
+}

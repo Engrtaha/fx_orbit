@@ -1634,3 +1634,4 @@ select.inp { appearance: none; cursor: pointer; }
 .strat-card-fwd.below { color: var(--red); }
 .strat-card-fwd.in-line { color: var(--green); }
 .bt-runs { display: block; margin-top: 4px; color: var(--amber); }
+.together { margin: 4px 0 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: rgba(6, 10, 20, 0.35); }

@@ -45,3 +45,17 @@ describe('chart components', () => {
     expect(renderToString(<ExcursionScatter dots={[{ id: 'T-1', mae: -0.5, mfe: 2, r: 1.5 }]} />)).toContain('1 trades');
   });
 });
+
+describe('strategies tested together', () => {
+  it('combines equity by exit time, counts overlap and correlates monthly results', async () => {
+    const { portfolioStats } = await import('../src/utils/tradeStats.js');
+    const month = (m) => Date.UTC(2026, m, 3) / 1000;
+    const book = (id, rs) => ({ id, title: id, trades: rs.map((R, m) => ({ time: month(m), exitTime: month(m) + 3600, R })) });
+    const a = book('A', [1, -1, 2, -1, 1, 1, -1, 2]);
+    const b = book('B', [1, -1, 2, -1, 1, 1, -1, 2]); // the same bet
+    const p = portfolioStats([a, b]);
+    expect(p).toMatchObject({ books: 2, count: 16, totalR: 8, maxOpen: 2 });
+    expect(p.correlations[0].r).toBe(1);
+    expect(p.maxDrawdownR).toBeGreaterThanOrEqual(p.worstSingleDrawdownR); // stacking the same bet deepens drawdown
+  });
+});

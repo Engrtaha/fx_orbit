@@ -18,7 +18,7 @@ import {
   fileKind, readFile, clipText, videoFrames,
 } from '../utils/ai';
 import { rrLabel, strategyMaxHoldMs } from '../utils/riskReward';
-import { equitySeries, sampleSeries } from '../utils/tradeStats';
+import { equitySeries, portfolioStats, sampleSeries } from '../utils/tradeStats';
 import { EquityChart } from '../components/TradeCharts';
 
 const MAX_FILES = 8;
@@ -400,9 +400,51 @@ export default function StrategiesPage() {
     flash(changed && before.armed ? 'Strategy updated — disarmed until it passes a new backtest' : 'Strategy updated');
   };
 
+  // One book's backtest on the bridge's history, with every cost and filter
+  // live trading applies. Shared by arming and the combined test.
+  const runBacktest = async (s) => {
+    const tf = s.timeframes?.[0] ?? '15m';
+    const cfg = loadSettings();
+    const [{ candles: bars, source, warning }, events] = await Promise.all([
+      fetchBacktestBars(cfg.tvBackendUrl, s.pair, tf, { deep: !!cfg.backtestDeepHistory }),
+      fetchHighImpactEvents(cfg.tvBackendUrl),
+    ]);
+    const def = engine.defs.get(s.pair);
+    const pip = engine.pipFor(s.pair);
+    const { trades, ...stats } = backtestStrategy(s, bars, {
+      spread: (def?.spread ?? 0) * pip, minRisk: 3 * pip, closesWeekend: !def?.alwaysOpen,
+      // The book's time stop, in bars of its timeframe, as live trading applies it.
+      maxBars: strategyMaxHoldMs(s) ? Math.max(1, Math.round(strategyMaxHoldMs(s) / tfPeriodMs(tf))) : Infinity,
+      criteria: { minTrades: cfg.backtestMinTrades, minProfitFactor: cfg.backtestMinProfitFactor, minPositiveWindows: cfg.backtestMinWindows ?? 3 },
+      swap: (side, price, from, to) => swapCost(def, side, price, from, to, { rates: cfg.policyRates, markup: cfg.swapMarkupPct }),
+      news: { events, currencies: [def?.base, def?.quote].filter(Boolean), minutes: Number(cfg.newsBlackoutMin) || 0 },
+    });
+    return { trades, stats, tf, bars, source, warning };
+  };
+
   // Arming runs the book's own rule over up to 5000 past bars of its timeframe
   // first (backtestStrategy) and arms only on a pass: at least 20 trades and a
   // positive average R after the spread.
+  // The armed books (else every book with a passing backtest) replayed together.
+  const [together, setTogether] = useState(null);
+  const testTogether = async () => {
+    const armed = library.filter((s) => s.armed);
+    const books = armed.length ? armed : library.filter((s) => s.backtest?.passed);
+    if (books.length < 2) { flash('Arm (or pass a backtest on) at least two strategies to test them together'); return; }
+    setTogether({ running: true });
+    try {
+      const streams = [];
+      for (const s of books) {
+        const { trades } = await runBacktest(s);
+        streams.push({ id: s.id, title: s.title, trades });
+      }
+      setTogether({ ...portfolioStats(streams), titles: books.map((s) => s.title), basis: armed.length ? 'armed' : 'passing' });
+    } catch (err) {
+      setTogether(null);
+      flash(`Combined test needs the bridge's history (${err.message})`);
+    }
+  };
+
   const toggleArm = async (s) => {
     if (s.armed) {
       write(armStrategy(loadLibrary(), s.id, false));
@@ -412,23 +454,9 @@ export default function StrategiesPage() {
     if (testingId) return;
     setTestingId(s.id);
     try {
-      const tf = s.timeframes?.[0] ?? '15m';
       const cfg = loadSettings();
       if (cfg.backtestDeepHistory) flash(`Backtesting “${s.title}” — the first download of long ${s.pair} history can take a few minutes`);
-      const [{ candles: bars, source, warning }, events] = await Promise.all([
-        fetchBacktestBars(cfg.tvBackendUrl, s.pair, tf, { deep: !!cfg.backtestDeepHistory }),
-        fetchHighImpactEvents(cfg.tvBackendUrl),
-      ]);
-      const def = engine.defs.get(s.pair);
-      const pip = engine.pipFor(s.pair);
-      const { trades, ...stats } = backtestStrategy(s, bars, {
-        spread: (def?.spread ?? 0) * pip, minRisk: 3 * pip, closesWeekend: !def?.alwaysOpen,
-        // The book's time stop, in bars of its timeframe, as live trading applies it.
-        maxBars: strategyMaxHoldMs(s) ? Math.max(1, Math.round(strategyMaxHoldMs(s) / tfPeriodMs(tf))) : Infinity,
-        criteria: { minTrades: cfg.backtestMinTrades, minProfitFactor: cfg.backtestMinProfitFactor, minPositiveWindows: cfg.backtestMinWindows ?? 3 },
-        swap: (side, price, from, to) => swapCost(def, side, price, from, to, { rates: cfg.policyRates, markup: cfg.swapMarkupPct }),
-        news: { events, currencies: [def?.base, def?.quote].filter(Boolean), minutes: Number(cfg.newsBlackoutMin) || 0 },
-      });
+      const { trades, stats, tf, bars, source, warning } = await runBacktest(s);
       const curve = sampleSeries(equitySeries(trades.map((t) => ({ t: t.time, r: t.R }))));
       // How many times this book (any revision) has been backtested: after the
       // first, its recent-30% check has been seen and edited against.
@@ -767,6 +795,9 @@ export default function StrategiesPage() {
           <div className="panel-head">
             <span className="panel-title"><Layers size={14} /> Strategy Library</span>
             <span className="panel-sub">{library.length} saved · pick two to merge</span>
+            <button className="btn ghost sm" onClick={testTogether} disabled={together?.running || !!testingId}>
+              <Layers size={13} /> {together?.running ? 'Testing together…' : 'Test together'}
+            </button>
             {mergeSel.length > 0 && (
               <span className="merge-actions">
                 <button
@@ -780,6 +811,17 @@ export default function StrategiesPage() {
               </span>
             )}
           </div>
+          {together && !together.running && (
+            <div className="together">
+              <p className="strat-card-bt">
+                {together.books} {together.basis} strategies together ({together.titles.join(', ')}): {together.count} trades,{' '}
+                {signedR(together.totalR)} total, {signedR(together.avgR)}/trade · max drawdown {together.maxDrawdownR}R
+                (worst single book {together.worstSingleDrawdownR}R) · up to {together.maxOpen} positions open at once
+                {together.correlations.length > 0 && ` · monthly correlation ${together.correlations.map((c) => `${c.a} / ${c.b} ${c.r}`).join(', ')}`}
+              </p>
+              <EquityChart points={together.curve} unit="R" height={110} label="Together" />
+            </div>
+          )}
           <div className="strat-lib">
             {library.map((s) => (
               <article
