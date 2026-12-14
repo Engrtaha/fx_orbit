@@ -1,6 +1,6 @@
-// ── FxOrbit PostgreSQL sync ──────────────────────────────────────────────────
+// ── FxOrbit archive sync (SQLite or PostgreSQL, via the bridge) ─────────────
 // Trading stays in memory in the browser; this module mirrors the trade book to
-// the bridge's PostgreSQL archive and restores it on boot, so trade history
+// the bridge's archive and restores it on boot, so trade history
 // survives reloads instead of being regenerated. Every call degrades silently:
 // an offline bridge or a stopped database must never block trading.
 
@@ -9,7 +9,17 @@ import { loadSettings } from './settings';
 import { fetchJson } from '../utils/http';
 
 const SYNC_MS = 10_000;
-const MAX_ROWS = 500;
+// The balance sums every closed trade since the account start, so the whole
+// book is read back (the bridge's cap), not just the newest 500.
+const LOAD_ROWS = 5000;
+// Rows re-sent every pass: the newest ones plus every open trade, however old,
+// so an open trade past the newest 500 is still saved when it closes.
+const SYNC_ROWS = 500;
+
+let archiveLoaded = false;
+// True once the archived book was read back this session. Pages say so while it
+// is false, so a bridge that is down never looks like an empty account.
+export const isArchiveLoaded = () => archiveLoaded;
 
 const bridgeUrl = () => (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
 
@@ -18,9 +28,17 @@ const bridgeUrl = () => (loadSettings().tvBackendUrl || 'http://localhost:5178')
 // browser's (possibly simulated) book is the truth.
 export async function hydrateTrades() {
   try {
-    const body = await fetchJson(`${bridgeUrl()}/api/trades?limit=${MAX_ROWS}`);
-    if (!body.ok || !Array.isArray(body.trades)) return null;
-    return engine.loadTrades(body.trades);
+    const [all, open] = await Promise.all([
+      fetchJson(`${bridgeUrl()}/api/trades?limit=${LOAD_ROWS}`),
+      fetchJson(`${bridgeUrl()}/api/trades?status=open&limit=${LOAD_ROWS}`),
+    ]);
+    if (!all.ok || !Array.isArray(all.trades)) return null;
+    const rows = new Map(all.trades.map((t) => [t.id, t]));
+    if (open.ok && Array.isArray(open.trades)) for (const t of open.trades) rows.set(t.id, t);
+    const n = engine.loadTrades([...rows.values()]);
+    archiveLoaded = true;
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('fxorbit-archive'));
+    return n;
   } catch {
     return null;
   }
@@ -32,7 +50,9 @@ export async function syncTrades() {
   if (syncing) return;
   syncing = true;
   try {
-    const trades = engine.getTrades().slice(0, MAX_ROWS);
+    const book = engine.getTrades();
+    const trades = [...new Map([...book.slice(0, SYNC_ROWS), ...book.filter((t) => t.status === 'open')]
+      .map((t) => [t.id, t])).values()];
     if (!trades.length) return;
     await fetchJson(`${bridgeUrl()}/api/trades`, {
       method: 'POST',

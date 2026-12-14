@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { engine } from '../src/data/marketEngine';
-import { hydrateTrades, startTradeSync } from '../src/data/persistence';
+import { hydrateTrades, isArchiveLoaded, startTradeSync, syncTrades } from '../src/data/persistence';
 
 const json = (body) => new Response(JSON.stringify(body), {
   status: 200,
@@ -24,6 +24,34 @@ describe('hydrateTrades', () => {
 
     vi.stubGlobal('fetch', vi.fn(async () => json({ ok: true, db: 'up', trades: [] })));
     expect(await hydrateTrades()).toBe(0);
+  });
+});
+
+describe('loading the whole book', () => {
+  it('reads every row up to the bridge cap, plus open trades older than that', async () => {
+    const urls = [];
+    const closed = Array.from({ length: 600 }, (_, i) => ({
+      id: `T-C${i}`, symbol: 'XAU/USD', side: 'BUY', status: 'closed', lots: 0.01, entry: 3000, exit: 3001, pips: 10, pnl: 1, openedAt: 1000 + i, closedAt: 2000 + i,
+    }));
+    const oldOpen = { id: 'T-OLD', symbol: 'EUR/USD', side: 'SELL', status: 'open', lots: 0.01, entry: 1.1, sl: 1.11, tp: 1.08, openedAt: 1 };
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      urls.push(String(url));
+      return json({ ok: true, db: 'up', trades: String(url).includes('status=open') ? [oldOpen] : closed });
+    }));
+    expect(await hydrateTrades()).toBe(601);
+    expect(isArchiveLoaded()).toBe(true);
+    expect(urls.some((u) => u.includes('limit=5000'))).toBe(true);
+    expect(engine.getTrades().filter((t) => t.status === 'closed')).toHaveLength(600);
+
+    // Every pass re-sends the newest 500 and every open trade, however old.
+    const posts = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => { posts.push(JSON.parse(opts.body)); return json({ ok: true }); }));
+    await syncTrades();
+    const sent = posts[0].trades.map((t) => t.id);
+    expect(sent).toContain('T-OLD');
+    expect(sent.length).toBeLessThanOrEqual(501);
+    engine.loadTrades([]);
+    engine.trades = [];
   });
 });
 
