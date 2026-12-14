@@ -291,3 +291,16 @@ describe('session filter', () => {
     }
   });
 });
+
+describe('reversal backtest speed', () => {
+  it('scans 60,000 bars in well under the old quadratic time', async () => {
+    const { backtestReversals } = await import('../src/data/backtest.js');
+    const bars = Array.from({ length: 60000 }, (_, i) => {
+      const c = 1.1 + Math.sin(i / 40) * 0.01 + Math.sin(i / 7) * 0.002;
+      return { time: i * 900, open: c - 0.0003, high: c + 0.0008, low: c - 0.0008, close: c };
+    });
+    const t0 = performance.now();
+    backtestReversals(bars);
+    expect(performance.now() - t0).toBeLessThan(3000); // was ~25 s
+  });
+});

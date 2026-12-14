@@ -199,7 +199,9 @@ export function reversalAt(candles, i, lookback = REVERSAL_LOOKBACK) {
   }
   const prev = candles[i - 1];
   const prev2 = candles[i - 2];
-  const rsi = calcRsi(candles.slice(0, i).map((x) => x.close));
+  // calcRsi reads only the last 15 closes; copying the whole history at every
+  // bar made a 60,000-bar reversal backtest quadratic (~25 s frozen tab).
+  const rsi = calcRsi(candles.slice(Math.max(0, i - 15), i).map((x) => x.close));
   if (rsi >= 75 && c.close < prev.low && c.close < c.open && prev.close >= prev2.low) {
     return { side: 'SHORT', kind: 'exhaustion', time: c.time, level: prev.low, extreme: Math.max(c.high, prev.high), rsi };
   }
