@@ -103,6 +103,33 @@ export default function TradeDetail({ trade, onClose }) {
     if (!view.live && s?.tv && s.liveTfs?.has(view.tf)) setLiveV((v) => v + 1);
   }), [trade.symbol, view.live, view.tf]);
 
+  // An open trade's duration and live P&L move while the window is up.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (trade.status === 'closed') return undefined;
+    const id = setInterval(() => setNow(Date.now()), 2000);
+    return () => clearInterval(id);
+  }, [trade.status]);
+
+  // A dialog: focus moves into it, Tab stays in it, and focus returns to the
+  // row that opened it when it closes.
+  const modalRef = useRef(null);
+  useEffect(() => {
+    const opener = document.activeElement;
+    modalRef.current?.querySelector('.td-close')?.focus();
+    return () => { if (opener && typeof opener.focus === 'function') opener.focus(); };
+  }, []);
+  const trapTab = (e) => {
+    if (e.key !== 'Tab' || !modalRef.current) return;
+    const items = [...modalRef.current.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => !el.disabled);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -163,7 +190,6 @@ export default function TradeDetail({ trade, onClose }) {
       [trade.tp, '#2dd4a7', LineStyle.Dashed, 'TP'],
     ];
     if (view.closed) lines.push([trade.exit, '#fbbf24', LineStyle.Dotted, 'Exit']);
-    else if (view.s) lines.push([view.s.mid, '#e9effc', LineStyle.Dotted, 'Live']);
     for (const [price, color, style, title] of lines) {
       if (!(price > 0)) continue; // no target on a trailing trade
       cs.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title });
@@ -206,10 +232,14 @@ export default function TradeDetail({ trade, onClose }) {
   // The first stop: a trailing stop moves sl. A trailing trade has no target.
   const risk = Math.abs(trade.entry - (trade.context?.initialSl ?? trade.sl));
   const reward = trade.tp > 0 ? Math.abs(trade.tp - trade.entry) : null;
+  // Open trade: marked at the live price only (never the simulated walk).
+  const livePrice = view.closed ? null : engine.lastLivePrice(view.s);
+  const liveMark = livePrice == null ? null : engine.pnlAt(trade, livePrice);
 
   return (
     <div className="td-overlay" onClick={onClose} role="presentation">
-      <div className="td-modal panel rise" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`Trade ${trade.id} detail`}>
+      <div className="td-modal panel rise" ref={modalRef} onClick={(e) => e.stopPropagation()} onKeyDown={trapTab}
+        role="dialog" aria-modal="true" aria-label={`Trade ${trade.id} detail`}>
         <div className="td-head">
           <div className="td-title">
             {view.s && <Badges base={view.s.base} quote={view.s.quote} size={26} />}
@@ -234,16 +264,22 @@ export default function TradeDetail({ trade, onClose }) {
 
         <div className="td-grid">
           <Cell k="Entry"><span className="num">{fmt(trade.entry, view.dec)}</span></Cell>
-          <Cell k="Exit">{view.closed ? <span className="num">{fmt(trade.exit, view.dec)}</span> : <span className="dim">—</span>}</Cell>
+          <Cell k={view.closed ? 'Exit' : 'Live price'}>{view.closed
+            ? <span className="num">{fmt(trade.exit, view.dec)}</span>
+            : livePrice != null ? <span className="num">{fmt(livePrice, view.dec)}</span> : <span className="dim">no live price</span>}</Cell>
           <Cell k="Stop loss"><span className="num" style={{ color: 'var(--red)' }}>{fmt(trade.sl, view.dec)}</span></Cell>
           <Cell k="Take profit"><span className="num" style={{ color: 'var(--green)' }}>{trade.tp > 0 ? fmt(trade.tp, view.dec) : 'Trailing stop'}</span></Cell>
-          <Cell k="Pips">{view.closed ? <span className={`num ${trade.pips >= 0 ? 'up' : 'down'}`}>{trade.pips >= 0 ? '+' : ''}{trade.pips}</span> : <span className="dim">—</span>}</Cell>
-          <Cell k="P&L">{view.closed ? <span className={`num ${trade.pnl >= 0 ? 'up' : 'down'}`}>{trade.pnl >= 0 ? '+' : ''}{fmt(trade.pnl, 2)} USD</span> : <span className="dim">—</span>}</Cell>
+          <Cell k="Pips">{view.closed
+            ? <span className={`num ${trade.pips >= 0 ? 'up' : 'down'}`}>{trade.pips >= 0 ? '+' : ''}{trade.pips}</span>
+            : liveMark ? <span className={`num ${liveMark.pips >= 0 ? 'up' : 'down'}`}>{liveMark.pips >= 0 ? '+' : ''}{liveMark.pips.toFixed(1)}</span> : <span className="dim">—</span>}</Cell>
+          <Cell k="P&L">{view.closed
+            ? <span className={`num ${trade.pnl >= 0 ? 'up' : 'down'}`}>{trade.pnl >= 0 ? '+' : ''}{fmt(trade.pnl, 2)} USD</span>
+            : liveMark ? <span className={`num ${liveMark.pnl >= 0 ? 'up' : 'down'}`}>{liveMark.pnl >= 0 ? '+' : ''}{fmt(liveMark.pnl, 2)} USD</span> : <span className="dim">—</span>}</Cell>
           <Cell k="Lots"><span className="num">{trade.lots}</span></Cell>
           <Cell k="Planned R:R"><span className="num">{reward == null ? '—' : (reward / Math.max(risk, 1e-9)).toFixed(2)}</span></Cell>
           <Cell k="Opened"><span className="num">{utc(trade.openedAt)} UTC</span></Cell>
           <Cell k="Closed">{view.closed ? <span className="num">{utc(trade.closedAt)} UTC</span> : <span className="dim">still open</span>}</Cell>
-          <Cell k="Duration"><span className="num">{duration(view.endMs - trade.openedAt)}</span></Cell>
+          <Cell k="Duration"><span className="num">{duration((view.closed ? view.endMs : now) - trade.openedAt)}</span></Cell>
           <Cell k="Source"><span>{trade.source}</span></Cell>
         </div>
 

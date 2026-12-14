@@ -61,6 +61,27 @@ const render = async (path, file) => {
 // React interleaves text with comment markers; compare against the plain text.
 const text = (html) => html.replace(/<!-- -->/g, '').replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ');
 
+describe('trade detail window', () => {
+  it('is a modal dialog and marks an open trade at the live price only', async () => {
+    const { default: TradeDetail } = await import('../src/components/TradeDetail.jsx');
+    const t = engine.getTrades().find((x) => x.id === 'T-OPEN-2');
+    const s = engine.getState('XAU/USD');
+    const was = { tv: s.tv, lastLiveMid: s.lastLiveMid };
+    s.tv = false; // feed down: no live mark
+    let out = text(renderToString(<TradeDetail trade={t} onClose={() => {}} />));
+    expect(out).toContain('no live price');
+    s.tv = true;
+    s.lastLiveMid = 2390;
+    s.liveTfs?.add('1m');
+    const html = renderToString(<TradeDetail trade={t} onClose={() => {}} />);
+    out = text(html);
+    expect(html).toContain('aria-modal="true"');
+    expect(out).toContain('Live price');
+    expect(out).toMatch(/\+100\.0/); // SELL 2400 -> 2390 on gold (pip 0.1)
+    Object.assign(s, was);
+  });
+});
+
 describe('pages say what they count', () => {
   it('History explains that its totals start at the account start, and that saved trades are not loaded', async () => {
     const t = text(await render('/history', 'HistoryPage'));
