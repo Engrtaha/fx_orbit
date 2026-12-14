@@ -39,7 +39,12 @@ export function forwardVerdict(backtest, rs) {
   const avgR = n ? rs.reduce((a, r) => a + r, 0) / n : 0;
   const base = { n, avgR: +avgR.toFixed(3), expectedR: backtest?.avgR ?? null };
   if (n < FORWARD_MIN_TRADES || !(backtest?.sdR > 0) || backtest?.avgR == null) return { ...base, status: 'collecting', z: null };
-  const z = (avgR - backtest.avgR) / (backtest.sdR / Math.sqrt(n));
+  // Two-sample error: the backtest average is itself an estimate from its
+  // `count` trades. Treating it as exact made z = -2 fire about 6% of the time
+  // on a book that was fine. Older stored backtests without count keep the
+  // one-sample form.
+  const btShare = Number(backtest.count) > 1 ? 1 / Number(backtest.count) : 0;
+  const z = (avgR - backtest.avgR) / (backtest.sdR * Math.sqrt(1 / n + btShare));
   return { ...base, z: +z.toFixed(2), status: z < FORWARD_Z ? 'below' : 'in-line' };
 }
 

@@ -1047,7 +1047,9 @@ class MarketEngine {
     if (!st?.backtest) return;
     const since = Number(st.backtest.at) || 0;
     const rs = this.trades
-      .filter((t) => t.strategyId === strategyId && t.status === 'closed' && (Number(t.openedAt) || 0) >= since)
+      // Only the book's own trades: a Signals-page outcome carries the active
+      // strategy's id too, and must not disarm (or keep armed) this book.
+      .filter((t) => t.source === 'Strategy' && t.strategyId === strategyId && t.status === 'closed' && (Number(t.openedAt) || 0) >= since)
       .map(tradeR).filter((r) => r != null);
     const verdict = forwardVerdict(st.backtest, rs);
     const disarm = st.armed && verdict.status === 'below';

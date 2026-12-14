@@ -254,6 +254,13 @@ describe('forward test verdict', () => {
     expect(bad).toMatchObject({ status: 'below', n: 25, z: -3.75 });
     expect(forwardVerdict(bt, Array(25).fill(0.1)).status).toBe('in-line'); // z = -0.83: noise
     expect(forwardVerdict({ avgR: 0.3 }, Array(25).fill(-1)).status).toBe('collecting'); // old backtest without sdR
+    // With the backtest's own trade count its average is an estimate too:
+    // z = (-0.6-0.3) / (1.2 * sqrt(1/25 + 1/30)) = -2.77
+    expect(forwardVerdict({ ...bt, count: 30 }, Array(25).fill(-0.6)).z).toBe(-2.77);
+    // ...and a result that was "below" against an exact average can be noise:
+    // z = (-0.2-0.3) / (1.2 * sqrt(1/25 + 1/30)) = -1.54, not -2.08
+    expect(forwardVerdict(bt, Array(25).fill(-0.2)).status).toBe('below');
+    expect(forwardVerdict({ ...bt, count: 30 }, Array(25).fill(-0.2)).status).toBe('in-line');
   });
 });
 

@@ -1169,6 +1169,24 @@ describe('forward test', () => {
     engine.trades = [];
     engine.syncStrategies([]);
   });
+
+  it('ignores Signals-page outcomes that carry the same strategy id', () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
+    const book = { id: 'st-sig', pair: 'XAU/USD', armed: true, setup: 'trend', entryRules: [], riskRules: [],
+      backtest: { version: 3, passed: true, setup: 'trend', avgR: 0.4, sdR: 1, count: 40, at: 1 } };
+    localStorage.setItem('fxorbit-strategies', JSON.stringify([book]));
+    engine.syncStrategies([book]);
+    engine.trades = Array.from({ length: 25 }, (_, k) => ({
+      id: `T-S${k}`, symbol: 'XAU/USD', side: 'BUY', entry: 100, sl: 99, exit: 99, status: 'closed',
+      source: 'Trade Signal', strategyId: 'st-sig', openedAt: 1000 + k, pnl: -1,
+    }));
+    engine.forwardCheck('st-sig');
+    const saved = JSON.parse(localStorage.getItem('fxorbit-strategies'))[0];
+    expect(saved.armed).toBe(true);
+    expect(saved.forward).toMatchObject({ status: 'collecting', n: 0 });
+    engine.trades = [];
+    engine.syncStrategies([]);
+  });
 });
 
 describe('higher-timeframe bars across a market closure', () => {
