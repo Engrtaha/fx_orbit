@@ -1,0 +1,87 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mergeDb } from '../scripts/merge-db.mjs';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fxorbit-merge-'));
+const base = path.join(dir, 'base.db');
+let store;
+
+const trade = (id, over = {}) => ({
+  id, symbol: 'XAU/USD', side: 'BUY', status: 'open', source: 'Manual', lots: 0.01, entry: 3000, sl: 2990, tp: 3020,
+  exit: null, pips: 0, pnl: 0, openedAt: 1760000000000, closedAt: null, ...over,
+});
+const news = (id) => ({ kind: 'headline', feed: 'news', id, time: 1760000000, title: `Headline ${id}`, currencies: ['USD'] });
+const read = (file) => {
+  const db = new DatabaseSync(file, { readOnly: true });
+  const out = {
+    trades: Object.fromEntries(db.prepare('SELECT id, status FROM trade_history ORDER BY id').all().map((r) => [r.id, r.status])),
+    news: db.prepare('SELECT id FROM news_items ORDER BY id').all().map((r) => r.id),
+    deleted: db.prepare('SELECT id FROM deleted_trades ORDER BY id').all().map((r) => r.id),
+  };
+  db.close();
+  return out;
+};
+const sql = (file, text) => { const d = new DatabaseSync(file); d.exec(text); d.close(); };
+const ins = (id, status, updated) => `INSERT OR REPLACE INTO trade_history (id, symbol, side, status, updated_at) VALUES ('${id}', 'XAU/USD', 'BUY', '${status}', ${updated});`;
+const head = (id) => `INSERT INTO news_items (id, time, title, saved_at) VALUES ('${id}', 1, '${id}', 1);`;
+
+// The base is written by the app's own store, so its schema is the real one.
+beforeAll(async () => {
+  process.env.FXORBIT_DB_FILE = base;
+  store = await import('../server/db/sqlite.js');
+  await store.initDb();
+  await store.saveTrades([trade('T-BASE'), trade('T-BOTH')]);
+  await store.saveNewsItems([news('N-BASE')]);
+  await store.closeDb();
+});
+afterAll(() => {
+  delete process.env.FXORBIT_DB_FILE;
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe('database merge driver', () => {
+  it('keeps both sides: new trades, headlines, closes and deletions', async () => {
+    const ours = path.join(dir, 'ours.db');
+    const theirs = path.join(dir, 'theirs.db');
+    fs.copyFileSync(base, ours);
+    fs.copyFileSync(base, theirs);
+    sql(ours, `${ins('T-OURS', 'open', 5)} ${head('N-OURS')}
+      INSERT INTO deleted_trades (id, deleted_at, reason) VALUES ('T-BASE', 1, 'bad fill'); DELETE FROM trade_history WHERE id = 'T-BASE';`);
+    sql(theirs, `${ins('T-THEIRS', 'open', 5)} ${ins('T-BOTH', 'closed', 1)} ${head('N-THEIRS')}`);
+    mergeDb(ours, theirs);
+    expect(read(ours)).toEqual({
+      trades: { 'T-BOTH': 'closed', 'T-OURS': 'open', 'T-THEIRS': 'open' }, // T-BASE stays deleted
+      news: ['N-BASE', 'N-OURS', 'N-THEIRS'],
+      deleted: ['T-BASE'],
+    });
+    expect(store).toBeTruthy();
+  });
+
+  it('runs as git\'s merge driver so a merge of two database commits succeeds', () => {
+    const repo = path.join(dir, 'repo');
+    fs.mkdirSync(path.join(repo, 'data'), { recursive: true });
+    const git = (...a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' });
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'test@example.invalid');
+    git('config', 'user.name', 'test');
+    git('config', 'merge.fxorbit-db.driver', `node "${path.resolve('scripts/merge-db.mjs')}" %O %A %B`);
+    fs.writeFileSync(path.join(repo, '.gitattributes'), 'data/*.db binary merge=fxorbit-db\n');
+    const db = path.join(repo, 'data', 'fxorbit.db');
+    fs.copyFileSync(base, db);
+    git('add', '.');
+    git('commit', '-qm', 'base');
+    git('checkout', '-qb', 'student');
+    const edit = (sql) => { const d = new DatabaseSync(db); d.exec(sql); d.close(); };
+    edit(head('N-STUDENT'));
+    git('commit', '-qam', 'student');
+    git('checkout', '-q', 'main');
+    edit(head('N-TEACHER'));
+    git('commit', '-qam', 'teacher');
+    git('merge', '-q', '--no-edit', 'student');
+    expect(read(db).news).toEqual(['N-BASE', 'N-STUDENT', 'N-TEACHER']);
+  });
+});

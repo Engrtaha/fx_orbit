@@ -54,15 +54,16 @@ committed with the repo, so everyone who clones it works from the same history.
 It uses Node's built-in `node:sqlite` (Node 22.13 or newer); there is no database
 server to install.
 
-Git cannot merge a binary file, and the app writes to the database whenever it
-runs: every news poll archives headlines, and every 10 s the browser saves the
-trade book. So if two people run the app between pulls, the second pull stops on a
-conflict in `data/fxorbit.db`. Keeping either side loses the other side's new
-rows. **Take turns:**
+Git cannot merge a binary file on its own, and the app writes to the database
+whenever it runs. So `npm install` registers a merge driver for this clone
+(`scripts/merge-db.mjs`; run `npm run db:merge-setup` if you skipped install).
+When both of you committed the database, `git pull` combines the two:
+- every trade and headline from both sides;
+- deletions from both sides;
+- a trade on both sides keeps the closed copy, or else the newer one.
 
-1. `git pull` before you start the app.
-2. Use the app, then stop it (`Ctrl+C`).
-3. Commit `data/fxorbit.db` and `git push` straight away.
+Still stop the app before you pull, and commit and push the database soon after
+using it. That keeps merges small.
 
 If you pull while the app is running, reload the browser page afterwards. The page
 keeps its own copy of the trade book and would save that copy back over what you

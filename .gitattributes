@@ -1,2 +1,4 @@
-# The shared SQLite archive: never diff or merge it as text.
-data/*.db binary
+# The shared SQLite archive: never diff it as text. Merges go through
+# scripts/merge-db.mjs (registered by `npm install` / `npm run db:merge-setup`),
+# which combines both sides' trades, headlines and deletions.
+data/*.db binary merge=fxorbit-db

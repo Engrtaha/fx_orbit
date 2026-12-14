@@ -18,7 +18,9 @@
     "test:e2e": "playwright test",
     "preview": "vite preview",
     "db:import": "node scripts/import-to-sqlite.mjs",
-    "db:delete-trade": "node scripts/delete-trade.mjs"
+    "db:delete-trade": "node scripts/delete-trade.mjs",
+    "db:merge-setup": "node scripts/setup-git.mjs",
+    "postinstall": "node scripts/setup-git.mjs"
   },
   "dependencies": {
     "dukascopy-node": "^1.52.0",
