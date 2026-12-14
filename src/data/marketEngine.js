@@ -1120,10 +1120,28 @@ class MarketEngine {
   setJournal(t, journal) {
     if (!t) return null;
     t.journal = normalizeJournal(journal);
-    t.journalDirty = true;
+    t.syncDirty = true;
     this.tradesVersion += 1;
     this.emit();
     return t;
+  }
+
+  // Closed trades from a MetaTrader statement (utils/mtImport.js): pips in the
+  // catalog's pip, the stop as the first stop for R, sent to the archive on
+  // the next sync. They never count toward the account (EXTERNAL_SOURCES).
+  importTrades(list) {
+    const rows = (list ?? []).map((t) => {
+      const pip = this.pipFor(t.symbol);
+      const dir = t.side === 'SELL' ? -1 : 1;
+      return {
+        ...t,
+        pips: +(((t.exit - t.entry) * dir) / pip).toFixed(1),
+        context: { ...(t.context ?? {}), ...(t.sl > 0 ? { initialSl: t.sl } : {}), origin: 'import' },
+      };
+    });
+    const n = this.loadTrades(rows);
+    for (const t of this.trades) if (rows.some((r) => r.id === t.id)) t.syncDirty = true;
+    return n;
   }
 
   closeTradeManually(t) {

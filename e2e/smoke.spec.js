@@ -141,3 +141,19 @@ test('Settings toggles take keyboard focus and switch with the space bar', async
   await page.keyboard.press('Space');
   await expect(box).toBeChecked({ checked: !before });
 });
+
+test('imports an MT5 report into History without changing the paper balance', async ({ page }) => {
+  const report = `<table><tr><td>Time</td><td>Position</td><td>Symbol</td><td>Type</td><td>Volume</td><td>Price</td><td>S / L</td><td>T / P</td><td>Time</td><td>Price</td><td>Commission</td><td>Swap</td><td>Profit</td></tr>
+<tr><td>2026.12.01 08:00:05</td><td>51234</td><td>EURUSD</td><td>buy</td><td>0.10</td><td>1.08500</td><td>1.08300</td><td>1.08900</td><td>2026.12.01 11:30:00</td><td>1.08900</td><td>-0.70</td><td>0.00</td><td>40.00</td></tr></table>`;
+  // MT5 writes its report as UTF-16 with a byte-order mark.
+  const buffer = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(report, 'utf16le')]);
+  await page.goto('/#/portfolio');
+  const balance = await page.locator('.main').innerText();
+  const before = balance.match(/\$[\d,]+\.\d{2}/)?.[0];
+  await page.goto('/#/history');
+  await page.locator('.hist-import input[type=file]').setInputFiles({ name: 'ReportHistory.html', mimeType: 'text/html', buffer });
+  await expect(page.locator('.hist-import')).toContainText('Imported 1 closed trade');
+  await expect(page.locator('table.watch')).toContainText('MT-51234');
+  await page.goto('/#/portfolio');
+  expect((await page.locator('.main').innerText()).match(/\$[\d,]+\.\d{2}/)?.[0]).toBe(before);
+});

@@ -1655,3 +1655,5 @@ select.inp { appearance: none; cursor: pointer; }
 .td-shots img { width: 160px; height: auto; border-radius: 6px; border: 1px solid var(--border-strong); }
 .td-comment { font-size: 12px; padding: 6px 8px; border-radius: 8px; background: rgba(148, 163, 184, 0.06); }
 .td-comment p { margin: 3px 0 0; white-space: pre-wrap; }
+
+.hist-import { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 10px; font-size: 12px; }

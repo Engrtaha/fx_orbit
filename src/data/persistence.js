@@ -51,17 +51,17 @@ export async function syncTrades() {
   syncing = true;
   try {
     const book = engine.getTrades();
-    // Plus any trade whose journal was edited, however old.
-    const dirty = book.filter((t) => t.journalDirty);
+    // Plus any trade whose journal was edited or that was imported, however old.
+    const dirty = book.filter((t) => t.syncDirty);
     const trades = [...new Map([...book.slice(0, SYNC_ROWS), ...book.filter((t) => t.status === 'open'), ...dirty]
       .map((t) => [t.id, t])).values()];
     if (!trades.length) return;
     await fetchJson(`${bridgeUrl()}/api/trades`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ trades: trades.map(({ journalDirty: _d, ...t }) => t) }),
+      body: JSON.stringify({ trades: trades.map(({ syncDirty: _d, ...t }) => t) }),
     });
-    for (const t of dirty) t.journalDirty = false;
+    for (const t of dirty) t.syncDirty = false;
   } catch {
     /* bridge offline — the book stays in memory and retries on the next tick */
   } finally {

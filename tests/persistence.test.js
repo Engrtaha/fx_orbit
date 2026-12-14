@@ -70,7 +70,7 @@ describe('journal sync', () => {
     await syncTrades();
     const sent = posts[0].trades.find((t) => t.id === 'T-J0');
     expect(sent.journal.tags).toEqual(['late']);
-    expect(sent).not.toHaveProperty('journalDirty');
+    expect(sent).not.toHaveProperty('syncDirty');
     await syncTrades();
     expect(posts[1].trades.some((t) => t.id === 'T-J0')).toBe(false);
     engine.trades = [];

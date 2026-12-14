@@ -5,14 +5,15 @@ import { GROUPINGS, breakdown, equitySeries, journalStats, rBuckets, tradeR } fr
 import { EquityChart, ExcursionScatter, RHistogram } from '../components/TradeCharts';
 import { engine, fmt } from '../data/marketEngine';
 import { ArchiveNotice, Badges } from '../components/shared';
-import { loadSettings } from '../data/settings';
+import { UNIVERSE, loadSettings } from '../data/settings';
 import { fetchBacktestBars } from '../data/tvClient';
 import { whatIfGrid } from '../utils/whatIf';
 import TradeDetail from '../components/TradeDetail';
+import { decodeReport, parseMtHistory } from '../utils/mtImport';
 
 const FILTERS = ['All', 'Open', 'Wins', 'Losses'];
 // Every source the engines book under (marketEngine.js, newsEngine.js).
-const SOURCES = ['All Sources', 'Manual', 'AI Signal', 'Trade Signal', 'News AI', 'Strategy'];
+const SOURCES = ['All Sources', 'Manual', 'AI Signal', 'Trade Signal', 'News AI', 'Strategy', 'MT5 Import'];
 
 
 // Cumulative P&L of the closed book, in time order, with its drawdown.
@@ -168,6 +169,17 @@ export default function HistoryPage() {
   const [source, setSource] = useState('All Sources');
   const [detail, setDetail] = useState(null);
   const [grouping, setGrouping] = useState('source'); // older trades carry no context; source is always known
+  const [importNote, setImportNote] = useState('');
+  // A MetaTrader statement (MT5 HTML report, MT4 statement or CSV) into the
+  // journal; it never moves the paper balance (settings.EXTERNAL_SOURCES).
+  const importFile = async (file) => {
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) { setImportNote('That file is over 20 MB — export a shorter period.'); return; }
+    const { trades, skipped } = parseMtHistory(decodeReport(await file.arrayBuffer()), { universe: UNIVERSE });
+    if (!trades.length) { setImportNote('No closed positions found. Export the MT5 report (History → Report → HTML) or a CSV with the same columns.'); return; }
+    engine.importTrades(trades);
+    setImportNote(`Imported ${trades.length} closed trade${trades.length === 1 ? '' : 's'}${skipped ? ` (${skipped} non-trade rows skipped)` : ''}. They show in the journal and charts, never in the paper balance.`);
+  };
 
   useEffect(() => engine.subscribe(() => setVersion(engine.tradesVersion)), []);
   useEffect(() => {
@@ -251,6 +263,14 @@ export default function HistoryPage() {
       <WhatWorks trades={trades} grouping={grouping} onGrouping={setGrouping} />
 
       <WhatIfExits trades={trades} />
+
+      <div className="hist-import">
+        <label className="btn ghost sm">
+          Import MetaTrader history
+          <input type="file" accept=".htm,.html,.csv,.txt" hidden onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ''; }} />
+        </label>
+        {importNote && <span className="dim" role="status">{importNote}</span>}
+      </div>
 
       <div className="hist-controls">
         <div className="pills">
