@@ -42,6 +42,29 @@ describe('SQLite archive', () => {
     expect(await db.loadTrades({ status: 'open' })).toEqual([]);
   });
 
+  it('keeps the entry context and upgrades a file made before the column existed', async () => {
+    await db.saveTrades([trade({ id: 'T-CTX', context: { setup: 'trend', sessions: ['London'] } })]);
+    expect((await db.loadTrades()).find((t) => t.id === 'T-CTX').context).toEqual({ setup: 'trend', sessions: ['London'] });
+
+    const { DatabaseSync } = await import('node:sqlite');
+    const old = path.join(dir, 'old.db');
+    const raw = new DatabaseSync(old);
+    // The schema as committed before the context column existed.
+    raw.exec(`CREATE TABLE trade_history (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, side TEXT NOT NULL,
+      status TEXT NOT NULL, source TEXT, strategy_id TEXT, lots REAL, entry REAL, sl REAL, tp REAL, "exit" REAL,
+      pips REAL, pnl REAL, exit_reason TEXT, note TEXT, opened_at INTEGER, closed_at INTEGER, max_hold_ms INTEGER,
+      updated_at INTEGER NOT NULL)`);
+    raw.close();
+    process.env.FXORBIT_DB_FILE = old;
+    const { vi } = await import('vitest');
+    vi.resetModules();
+    const fresh = await import('../server/db/sqlite.js');
+    expect(await fresh.saveTrades([trade({ id: 'T-OLD', context: { setup: 'news' } })])).toBe(1);
+    expect((await fresh.loadTrades())[0].context).toEqual({ setup: 'news' });
+    process.env.FXORBIT_DB_FILE = file;
+    await db.saveTrades([trade({ id: 'T-CTX' })]); // back to the main test file
+  });
+
   it('leaves the file untouched when an upsert changes nothing', async () => {
     const t = (await db.loadTrades())[0];
     const before = fs.readFileSync(file);
@@ -67,6 +90,18 @@ describe('SQLite archive', () => {
     fs.rmSync(file);
     fs.renameSync(copy, file);
     await db.saveTrades([trade({ id: 'T-B2' })]);
-    expect((await db.loadTrades()).map((t) => t.id).sort()).toEqual(['T-A1', 'T-B2']);
+    expect((await db.loadTrades()).map((t) => t.id).sort()).toEqual(['T-A1', 'T-B2', 'T-CTX']);
+  });
+});
+
+describe('deleting a trade for good', () => {
+  it('removes the row and refuses a stale book that sends it again', async () => {
+    const { deleteTrade, saveTrades, loadTrades } = await import('../server/db/sqlite.js');
+    await saveTrades([trade({ id: 'T-GONE' })]);
+    expect(await deleteTrade('T-GONE', 'bad price')).toBe(true);
+    expect(await saveTrades([trade({ id: 'T-GONE' }), trade({ id: 'T-STAYS' })])).toBe(1);
+    const ids = (await loadTrades()).map((t) => t.id);
+    expect(ids).not.toContain('T-GONE');
+    expect(ids).toContain('T-STAYS');
   });
 });

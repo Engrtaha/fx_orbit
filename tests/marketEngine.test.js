@@ -687,9 +687,17 @@ describe('armed reversal strategies', () => {
       entryRules: ['Sell the liquidity sweep of buy-side highs'],
       riskRules: ['Stop beyond the sweep wick', 'TP at 1:4.5 risk to reward', 'Time-stop: exit after 6 hours'],
     };
+    // Armed but never backtested: it must not trade.
+    engine.syncStrategies([book]);
+    engine.checkStrategies(s);
+    expect(engine.getTrades().find((x) => x.strategyId === 'st-rev')).toBeUndefined();
+
+    book.backtest = { passed: true, avgR: 0.4 };
+    engine.reversalSeen = new Map();
     engine.syncStrategies([book]);
     engine.checkStrategies(s);
     const t = engine.getTrades().find((x) => x.strategyId === 'st-rev');
+    expect(t.context).toMatchObject({ setup: 'reversal', tf: '15m', rr: 4.5, backtestAvgR: 0.4 });
     expect(t).toBeTruthy();
     expect(t.side).toBe('SELL');
     expect(t.sl).toBeGreaterThan(p * 1.004); // beyond the swept high
@@ -907,8 +915,126 @@ describe('quote ticks carry their own time', () => {
     expect(s.lastLiveMid).toBe(4050);
     engine.applyTvTick('XAU/USD', { price: 4002, time: t0 - 30 }); // inside the bar: folded in
     expect(m1[m1.length - 1]).toMatchObject({ high: 4002, close: 4002 });
-    // a stamp far from the clock (ms-scaled) is ignored, not trusted
+    // a stamp far from the clock (ms-scaled) is not trusted; nor is a missing
+    // one (the live feed sends none): the clock says this bar has closed
     engine.applyTvTick('XAU/USD', { price: 4003, time: Date.now() });
-    expect(m1[m1.length - 1].close).toBe(4003);
+    engine.applyTvTick('XAU/USD', { price: 4004 });
+    expect(m1[m1.length - 1].close).toBe(4002);
+    expect(s.lastLiveMid).toBe(4004);
+  });
+});
+
+describe('higher-timeframe bars built from live 1m candles', () => {
+  it('match a direct aggregation: gapped opens and fractional volume included', () => {
+    const s = engine.getState('US100');
+    s.tv = true;
+    s.liveTfs = new Set();
+    s.candlesByTf = new Map();
+    s.foldVol = null;
+    const t0 = Math.floor(Date.now() / 1000 / 900) * 900 - 1800; // two 15m periods ago
+    // Every 1m bar opens away from the previous close, as an index CFD does.
+    const m1 = Array.from({ length: 30 }, (_, i) => {
+      const o = 30000 + i * 3 + (i % 2 ? 1.5 : -1.5);
+      return { time: t0 + i * 60, open: o, high: o + 4, low: o - 3, close: o + 1, volume: 0.25 + i / 8 };
+    });
+    engine.applyTvHistory('US100', '1m', [{ time: t0 - 60, open: 29990, high: 29995, low: 29985, close: 29992, volume: 1 }]);
+    engine.applyTvHistory('US100', '15m', [{ time: t0 - 900, open: 29980, high: 29999, low: 29970, close: 29992, volume: 10 }]);
+    for (const c of m1) {
+      // The feed resends the forming minute with a running volume total.
+      engine.applyTvCandle('US100', '1m', { ...c, close: c.open, high: c.open, low: c.open, volume: c.volume / 2 });
+      engine.applyTvCandle('US100', '1m', c);
+    }
+    const built = engine.getCandles('US100', '15m').filter((b) => b.time >= t0);
+    expect(built).toHaveLength(2);
+    for (const [k, b] of built.entries()) {
+      const part = m1.slice(k * 15, k * 15 + 15);
+      expect(b).toEqual({
+        time: t0 + k * 900,
+        open: part[0].open, // not the previous bar's close
+        high: Math.max(...part.map((c) => c.high)),
+        low: Math.min(...part.map((c) => c.low)),
+        close: part.at(-1).close,
+        volume: +part.reduce((a, c) => a + c.volume, 0).toFixed(4),
+      });
+    }
+    s.liveTfs.delete('15m');
+  });
+});
+
+describe('armed trend strategies', () => {
+  it('trade a closed-bar EMA cross on their own timeframe, once, with a 1.4×ATR stop', () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
+    engine.trades = [];
+    engine.strategyOpen = new Map();
+    engine.crossSeen = new Map();
+    const s = engine.getState('XAU/USD');
+    Object.assign(s, { tv: true, lastLiveMid: s.mid });
+    const p = s.mid;
+    const step = 3600;
+    const now = Math.floor(Date.now() / 1000 / step) * step;
+    // A slow slide, then one strong closed bar that lifts EMA 9 over EMA 21,
+    // then the bar now forming.
+    const bars = [];
+    for (let i = 0; i < 40; i++) {
+      const c = p - i * p * 0.0004; // falling: EMA 9 sits under EMA 21
+      bars.push({ time: now - (41 - i) * step, open: c + p * 0.0002, high: c + p * 0.0006, low: c - p * 0.0006, close: c });
+    }
+    bars.push({ time: now - step, open: p - p * 0.0004, high: p + p * 0.03, low: p - p * 0.0006, close: p + p * 0.028 });
+    bars.push({ time: now, open: p + p * 0.028, high: p + p * 0.0285, low: p + p * 0.0275, close: p + p * 0.028 });
+    engine.applyTvHistory('XAU/USD', '1H', bars);
+    s.lastLiveMid = s.mid; // applyTvHistory(1H) leaves the 1m price alone
+    const book = {
+      id: 'st-trend', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'trend', rr: 2,
+      entryRules: ['Trade the 9/21 EMA cross'], riskRules: [], backtest: { passed: true, avgR: 0.2 },
+    };
+    engine.syncStrategies([book]);
+    engine.checkStrategies(s);
+    const t = engine.getTrades().find((x) => x.strategyId === 'st-trend');
+    expect(t).toBeTruthy();
+    expect(t.side).toBe('BUY');
+    expect(t.context).toMatchObject({ setup: 'trend', tf: '1H', rr: 2 });
+    expect((t.tp - t.entry) / (t.entry - t.sl)).toBeCloseTo(2, 6);
+    // ATR(14) of the closed 1H bars, as the engine and the backtest read it
+    const closed = bars.slice(0, -1);
+    let tr = 0;
+    for (let k = closed.length - 14; k < closed.length; k++) {
+      const c = closed[k], prev = closed[k - 1];
+      tr += Math.max(c.high - c.low, Math.abs(c.high - prev.close), Math.abs(c.low - prev.close));
+    }
+    expect(t.entry - t.sl).toBeCloseTo(1.4 * (tr / 14), 6);
+
+    engine.closeTrade(t, t.entry, 'cleanup');
+    engine.syncStrategies([book]);
+    engine.checkStrategies(s);
+    expect(engine.getTrades().filter((x) => x.strategyId === 'st-trend')).toHaveLength(1); // same cross, no re-entry
+    engine.syncStrategies([]);
+    engine.trades = [];
+    s.liveTfs.delete('1H');
+  });
+});
+
+describe('higher-timeframe bars across a market closure', () => {
+  it('restart at the session open and refetch the feed\'s own closed bar', async () => {
+    const s = engine.getState('US100');
+    s.tv = true;
+    s.liveTfs = new Set();
+    s.candlesByTf = new Map();
+    const fri = Date.parse('2026-10-09T16:00:00Z') / 1000; // Friday's last 4H bar (grid 16:00)
+    const sun = Date.parse('2026-10-11T23:00:00Z') / 1000; // Sunday-night reopen
+    engine.applyTvHistory('US100', '4H', [{ time: fri, open: 1, high: 2, low: 0.5, close: 1.5 }]);
+    const asked = [];
+    engine.historyLoader = async (sym, tf) => { asked.push(`${sym}:${tf}`); };
+    try {
+      engine.foldLive(s, 1.6, sun, 1.7, 1.55, 1.6);
+      engine.foldLive(s, 1.8, sun + 4 * 3600, 1.8, 1.8, 1.8);
+      const bars = engine.getCandles('US100', '4H');
+      expect(bars.map((b) => new Date(b.time * 1000).toISOString().slice(11, 16))).toEqual(['16:00', '23:00', '03:00']);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(asked).toEqual(['US100:4H', 'US100:4H']); // once per closed bar
+    } finally {
+      engine.historyLoader = null;
+      s.liveTfs.delete('4H');
+    }
   });
 });

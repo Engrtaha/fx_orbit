@@ -4,6 +4,51 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-15 — Backtested strategies, trade reasons, news pause, true charts
+
+### Added
+
+- **Strategies are backtested before they trade.** Auto-trade runs the book's own
+  rule over up to 5000 past bars of its timeframe (TradingView history through the
+  bridge), with the live stop/target math and the spread charged. It arms only with
+  at least 20 trades and a positive average R; the card shows trades, win rate,
+  R/trade, profit factor and max drawdown. Changing a book's trading rules disarms
+  it until it passes again, and the engine ignores an armed book without a pass.
+- **Every trade records why it was taken** (`trade_history.context`): RSI,
+  momentum, score, spread, ATR, session, hour, news bias, and the caller's setup
+  (strategy, momentum, news, AI vs engine signal). History → *What works* groups
+  closed trades by setup, source, AI vs engine, session, news alignment or
+  instrument, in R and P&L.
+- **Entries pause around high-impact news.** No new trade or signal on an
+  instrument from 15 minutes before to 15 minutes after a high-impact release on
+  either currency (Settings → Trading Preferences; 0 turns it off). The calendar is
+  refreshed every 5 minutes on every page, and Signals shows the pause.
+- `npm run db:delete-trade -- <id>` removes a trade and blocks it from being
+  written back by a stale browser tab (T-1023 had come back that way).
+
+### Fixed
+
+- Higher-timeframe bars built from live 1m candles now match TradingView's own
+  15m and 1H bars exactly in a replay of real XAU/USD, EUR/USD, BTC/USD and US100
+  data. A new bar opens at its first 1m open, not the previous close (US100 was off
+  on every bar), and volume accumulates instead of staying 0. Crypto volume keeps
+  4 decimals. After a market closure the first bar starts at the session open
+  (US100 4H restarts at 23:00 on Sunday). TradingView's own 1m history can miss a
+  session's first minutes, so when a built bar closes the timeframe is refetched
+  and the closed bar becomes the feed's own.
+- A live quote tick past a minute boundary no longer lands in the closed 1m bar
+  (the feed sends ticks without a time; the clock decides). Verified against a
+  4-minute live stream: every closed 1m bar matched the REST bars.
+- The news pause reads the calendar from its own request, so a long headline
+  feed can no longer push upcoming releases out of it. Headlines are polled only
+  from the keyless RSS source, to spare quota-limited providers.
+- The chart labels simulated bars and redraws when the real bars arrive; it used
+  to show the walk unlabelled until the pair or timeframe changed. Same for the
+  trade detail chart.
+- Trend strategies cross the EMAs on their own timeframe's closed bars, once per
+  cross (they used 1m closes whatever the timeframe).
+- The signal-detail cache is keyed on score and price, not only the tick count.
+
 ## 2026-12-14 — Shared SQLite archive, bridge hardening
 
 ### Changed

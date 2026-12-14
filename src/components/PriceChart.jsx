@@ -36,6 +36,12 @@ const reversalMarkers = (bars) => findReversals(bars).map((r) => ({
   text: r.kind === 'sweep' ? 'SWP' : 'RSI',
 }));
 
+// The bars for (symbol, tf) are the feed's, not the simulated walk.
+const isLiveTf = (symbol, tf) => {
+  const s = engine.getState(symbol);
+  return !!s?.tv && !!s.liveTfs?.has(tf);
+};
+
 function emaSeries(candles, period) {
   const k = 2 / (period + 1);
   let prev;
@@ -105,6 +111,13 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
   const markersRef = useRef(null);
   const [reversals, setReversals] = useState(0);
   const [backtest, setBacktest] = useState(null);
+  // Whether the bars on screen are market data. Before a timeframe's history
+  // loads (or while the feed is down) the engine hands out its simulated walk,
+  // which the chart used to draw with no label — and kept drawing after the
+  // real bars arrived, because only the last bar was ever updated.
+  const [simulated, setSimulated] = useState(false);
+  const [redraw, setRedraw] = useState(0);
+  const drawnLiveRef = useRef(false);
   // The series holds the DISPLAYED timeframe's bars; streaming into it before
   // setData has run, or with a bar older than what it holds, makes
   // lightweight-charts throw. Both are tracked here.
@@ -219,6 +232,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
     backfill.then(() => {
       if (cancelled) return;
       const data = engine.getCandles(symbol, tf);
+      drawnLiveRef.current = isLiveTf(symbol, tf);
+      setSimulated(!drawnLiveRef.current);
       const dec = engine.getState(symbol)?.decimals ?? pair.decimals;
       const minMove = 10 ** -dec;
 
@@ -240,12 +255,23 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
       drawnRef.current = true;
     });
     return () => { cancelled = true; };
-  }, [symbol, tf, pair.decimals]);
+  }, [symbol, tf, pair.decimals, redraw]);
 
   // stream live ticks into the active chart
   useEffect(() => {
     const unsub = engine.subscribe(() => {
       if (!drawnRef.current) return;
+      const live = isLiveTf(symbol, tf);
+      if (live !== drawnLiveRef.current) {
+        if (live) {
+          // Real bars replaced the walk: draw them whole, not just the last one.
+          drawnRef.current = false;
+          setRedraw((n) => n + 1);
+          return;
+        }
+        drawnLiveRef.current = false; // feed dropped: say so until it is back
+        setSimulated(true);
+      }
       // The 1m candle is NOT the bar this series holds. Streaming s.liveCandle
       // into a 15m chart appended a bogus intraday bar and then, once the real
       // 15m bar rolled, threw "Cannot update oldest data" — inside the engine's
@@ -369,6 +395,11 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
           {symbol} · {tf} · Volatility {fmt(volatilityPips(pair), 1)} pips
           {' · '}{reversals ? `${reversals} reversal${reversals === 1 ? '' : 's'} marked (SWP sweep · RSI exhaustion)` : 'no reversals in view'}
         </div>
+        {simulated && (
+          <div className="chart-sim" role="status">
+            Simulated bars — not market data. Real {tf} bars load from the TradingView bridge when it is connected.
+          </div>
+        )}
         {backtest?.count > 0 && (
           <div
             className={`chart-backtest ${backtest.avgR >= 0 ? 'up' : 'dn'}`}

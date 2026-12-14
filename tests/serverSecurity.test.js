@@ -107,7 +107,7 @@ describe('symbol mapping is prototype-safe', () => {
     const out = normHistory(long);
     expect(out.length).toBe(320);
     expect(out[0].time).toBe(1e9 + 180);
-    expect(out[out.length - 1].volume).toBe(4);
+    expect(out[out.length - 1].volume).toBe(3.7); // kept, not rounded: crypto trades fractions
 
     const dup = normHistory([
       { time: 100, open: 1, high: 1, low: 1, close: 1, volume: 1 },

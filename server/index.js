@@ -15,7 +15,7 @@ import {
   isLoopback, hostAllowed, allowedOrigin, foreignOrigin, requestUrl, sanitizeSubscribe, hasOwn,
 } from './security.js';
 import {
-  TF_TO_TV, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES,
+  TF_TO_TV, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES, BACKTEST_MAX_CANDLES,
 } from './feed.js';
 import {
   backend, initDb, closeDb, dbStatus,
@@ -580,11 +580,14 @@ async function handle(req, res) {
     if (!symbol || symbol.length > 24 || !hasOwn(TF_TO_TV, tf)) {
       return json(res, 400, { ok: false, error: 'missing/unknown symbol or tf' });
     }
-    const count = Math.min(MAX_CANDLES, Math.max(1, Number(url.searchParams.get('count')) || HISTORY_COUNT));
+    // backtest=1 lifts the cap for the Strategies page's backtest; the live
+    // chart keeps MAX_CANDLES.
+    const cap = url.searchParams.get('backtest') === '1' ? BACKTEST_MAX_CANDLES : MAX_CANDLES;
+    const count = Math.min(cap, Math.max(1, Number(url.searchParams.get('count')) || HISTORY_COUNT));
     try {
       const tvSymbol = toTvSymbol(symbol);
       const candles = await getCandles({ symbol: tvSymbol, timeframe: TF_TO_TV[tf], count });
-      return json(res, 200, { ok: true, symbol, tvSymbol, tf, candles: normHistory(candles) });
+      return json(res, 200, { ok: true, symbol, tvSymbol, tf, candles: normHistory(candles, cap) });
     } catch (err) {
       return json(res, 502, { ok: false, error: String(err?.message ?? err) });
     }

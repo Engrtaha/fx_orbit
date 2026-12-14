@@ -24,12 +24,24 @@ export const FIELDS = [
   { col: 'opened_at', key: 'openedAt' },
   { col: 'closed_at', key: 'closedAt' },
   { col: 'max_hold_ms', key: 'maxHoldMs' },
+  { col: 'context', key: 'context' },
 ];
 
 // null/undefined/'' stay SQL NULL; a real 0 must never be swallowed into null.
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const int = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
 const str = (v) => (v == null || v === '' ? null : String(v));
+// The entry context is a small object; stored as JSON text so both stores
+// (TEXT in SQLite and PostgreSQL) read it back the same way.
+const json = (v) => {
+  if (v == null || typeof v !== 'object') return null;
+  try { return JSON.stringify(v).slice(0, 4000); } catch { return null; }
+};
+const parseJson = (v) => {
+  if (v == null) return null;
+  if (typeof v === 'object') return v;
+  try { return JSON.parse(v); } catch { return null; }
+};
 
 // Pure row mapper — one engine trade in, one parameter list out (same order as FIELDS).
 export function tradeRow(trade) {
@@ -38,6 +50,7 @@ export function tradeRow(trade) {
     if (key === 'id' || key === 'symbol' || key === 'side' || key === 'status') return str(v);
     if (key === 'openedAt' || key === 'closedAt' || key === 'maxHoldMs') return int(v);
     if (key === 'strategyId' || key === 'source' || key === 'exitReason' || key === 'note') return str(v);
+    if (key === 'context') return json(v);
     return num(v);
   });
 }
@@ -63,6 +76,7 @@ export function tradeShape(row) {
     openedAt: row.opened_at == null ? null : Number(row.opened_at),
     closedAt: row.closed_at == null ? null : Number(row.closed_at),
     maxHoldMs: row.max_hold_ms == null ? null : Number(row.max_hold_ms),
+    context: parseJson(row.context),
   };
 }
 

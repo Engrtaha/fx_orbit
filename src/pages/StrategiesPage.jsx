@@ -4,7 +4,8 @@ import {
   Brain, RefreshCw, ShieldCheck, FileText, Upload, Sparkles, X, AlertTriangle,
   Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock,
 } from 'lucide-react';
-import { engine, fmt, TIMEFRAMES } from '../data/marketEngine';
+import { backtestStrategy, engine, fmt, TIMEFRAMES } from '../data/marketEngine';
+import { fetchBacktestBars } from '../data/tvClient';
 import { UNIVERSE, loadSettings } from '../data/settings';
 import {
   ORIGINS, addStrategy, applyActive, armStrategy, bookDirections, findStrategy, loadLibrary, mergeStrategies,
@@ -15,7 +16,7 @@ import {
   downscale, parseJsonLoose, aiReady, aiChat, aiErrorText, aiSupportsVision, attachmentContent,
   fileKind, readFile, clipText, videoFrames,
 } from '../utils/ai';
-import { isReversalBook, rrLabel } from '../utils/riskReward';
+import { rrLabel } from '../utils/riskReward';
 
 const MAX_FILES = 8;
 const MAX_MB = 25;
@@ -225,6 +226,12 @@ const relTime = (ts) => {
   return new Date(ts).toISOString().slice(0, 10);
 };
 
+// What the backtest ran on: anything that changes which trades the book takes.
+const tradingSig = (s) => JSON.stringify([s.pair, s.timeframes, s.rr, s.holdHours, s.setup, s.entryRules, s.riskRules]);
+
+const backtestLine = (b) => `${b.count} trades · win ${Math.round(b.winRate * 100)}% · `
+  + `${b.avgR >= 0 ? '+' : ''}${b.avgR.toFixed(2)}R/trade · PF ${b.profitFactor} · max DD ${b.maxDrawdownR}R`;
+
 export default function StrategiesPage() {
   // Read once: the library may import a strategy saved before it existed, and
   // the active pointer is matched by id first, by title second.
@@ -240,6 +247,7 @@ export default function StrategiesPage() {
   const [files, setFiles] = useState([]); // {id, name, kind, size, dataUrl?|frames?|text?|unsupported}
   const [busy, setBusy] = useState(false);
   const [merging, setMerging] = useState(false);
+  const [testingId, setTestingId] = useState(null);
   const [error, setError] = useState(null);
   const [drag, setDrag] = useState(false);
   const [library, setLibrary] = useState(boot.list);
@@ -322,7 +330,8 @@ export default function StrategiesPage() {
   });
 
   const saveEdit = () => {
-    const next = write(updateStrategy(library, edit.id, {
+    const before = library.find((s) => s.id === edit.id);
+    const next0 = updateStrategy(library, edit.id, {
       title: edit.title,
       pair: edit.pair,
       timeframes: edit.timeframes,
@@ -334,17 +343,47 @@ export default function StrategiesPage() {
       analysis: lines(edit.analysis),
       entryRules: lines(edit.entryRules),
       riskRules: lines(edit.riskRules),
-    }));
+    });
+    // A changed trading rule makes the last backtest describe a different book:
+    // drop it and disarm, so the new rule is tested before it trades.
+    const after = next0.find((s) => s.id === edit.id);
+    const changed = before && tradingSig(before) !== tradingSig(after);
+    const next = write(changed
+      ? next0.map((s) => (s.id === edit.id ? { ...s, backtest: null, armed: false } : s))
+      : next0);
     if (edit.id === activeId) applyActive(next, activeId); // keep the mirror other pages read in step
     setEdit(null);
-    flash('Strategy updated');
+    flash(changed && before.armed ? 'Strategy updated — disarmed until it passes a new backtest' : 'Strategy updated');
   };
 
-  const toggleArm = (s) => {
-    write(armStrategy(library, s.id, !s.armed));
-    flash(s.armed
-      ? `“${s.title}” disarmed`
-      : `“${s.title}” armed — it trades ${s.pair} ${isReversalBook(s) ? 'on live reversals (sweeps / RSI exhaustion)' : 'off the EMA cross'}`);
+  // Arming runs the book's own rule over up to 5000 past bars of its timeframe
+  // first (backtestStrategy) and arms only on a pass: at least 20 trades and a
+  // positive average R after the spread.
+  const toggleArm = async (s) => {
+    if (s.armed) {
+      write(armStrategy(loadLibrary(), s.id, false));
+      flash(`“${s.title}” disarmed`);
+      return;
+    }
+    if (testingId) return;
+    setTestingId(s.id);
+    try {
+      const tf = s.timeframes?.[0] ?? '15m';
+      const bars = await fetchBacktestBars(loadSettings().tvBackendUrl, s.pair, tf);
+      const def = engine.defs.get(s.pair);
+      const pip = engine.pipFor(s.pair);
+      const { trades, ...stats } = backtestStrategy(s, bars, { spread: (def?.spread ?? 0) * pip, minRisk: 3 * pip });
+      const backtest = { ...stats, at: Date.now(), tf, from: bars[0]?.time ?? null, to: bars.at(-1)?.time ?? null, recent: trades.slice(-5) };
+      // The library as it is now: the fetch took seconds and the page stayed usable.
+      write(loadLibrary().map((x) => (x.id === s.id ? { ...x, backtest, armed: backtest.passed } : x)));
+      flash(backtest.passed
+        ? `“${s.title}” armed — backtest ${backtestLine(backtest)}`
+        : `“${s.title}” not armed — the backtest ${backtest.reason}`);
+    } catch (err) {
+      flash(`“${s.title}” not armed — the backtest needs the bridge's history (${err.message})`);
+    } finally {
+      setTestingId(null);
+    }
   };
 
   const removeOne = (s) => {
@@ -683,6 +722,7 @@ export default function StrategiesPage() {
                   <span className={`origin-chip ${s.origin}`}>{ORIGINS[s.origin]}</span>
                   {s.id === activeId && <span className="active-chip"><Star size={9} /> Active</span>}
                   {s.armed && <span className="armed-chip"><ShieldCheck size={9} /> Armed</span>}
+                  {s.armed && !s.backtest?.passed && <span className="armed-chip warn">Needs backtest</span>}
                 </div>
                 <h3 className="strat-card-title">{s.title}</h3>
                 <div className="strat-card-meta">
@@ -696,13 +736,19 @@ export default function StrategiesPage() {
                   <span>{relTime(s.updatedAt)}</span>
                 </div>
                 <p className="strat-card-sum">{s.analysis[0]}</p>
+                {s.backtest && (
+                  <p className={`strat-card-bt ${s.backtest.passed ? 'pass' : 'fail'}`}>
+                    Backtest {s.backtest.tf}: {backtestLine(s.backtest)}
+                    {!s.backtest.passed && ` — ${s.backtest.reason}`}
+                  </p>
+                )}
                 <div className="strat-card-actions">
                   {s.id === activeId
                     ? <span className="in-use"><Check size={12} /> In use</span>
                     : <button className="btn ghost xs" onClick={() => activate(s.id)}><Star size={12} /> Use</button>}
                   <button className="btn ghost xs" onClick={() => startEdit(s)}><Pencil size={12} /> Edit</button>
-                  <button className={`btn xs ${s.armed ? 'warn' : 'ghost'}`} onClick={() => toggleArm(s)}>
-                    <ShieldCheck size={12} /> {s.armed ? 'Disarm' : 'Auto-trade'}
+                  <button className={`btn xs ${s.armed ? 'warn' : 'ghost'}`} onClick={() => toggleArm(s)} disabled={!!testingId}>
+                    <ShieldCheck size={12} /> {testingId === s.id ? 'Backtesting…' : s.armed ? 'Disarm' : 'Auto-trade'}
                   </button>
                   <button
                     className={`btn xs ${mergeSel.includes(s.id) ? 'primary' : 'ghost'}`}

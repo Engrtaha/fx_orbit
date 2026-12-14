@@ -88,8 +88,9 @@ export default function SettingsPage() {
 
   const savePreferences = () => {
     const risk = Math.min(100, Math.max(0.1, +settings.riskPerTrade || 1));
-    saveSettings({ riskPerTrade: risk, defaultPair: settings.defaultPair });
-    setSettings((s) => ({ ...s, riskPerTrade: risk }));
+    const blackout = Math.min(240, Math.max(0, Math.round(+settings.newsBlackoutMin || 0)));
+    saveSettings({ riskPerTrade: risk, defaultPair: settings.defaultPair, newsBlackoutMin: blackout });
+    setSettings((s) => ({ ...s, riskPerTrade: risk, newsBlackoutMin: blackout }));
     notify('Trading preferences saved');
   };
 
@@ -260,6 +261,11 @@ export default function SettingsPage() {
           <select className="inp" value={settings.defaultPair} onChange={setField('defaultPair')}>
             {UNIVERSE.map((d) => <option key={d.symbol} value={d.symbol}>{d.symbol}</option>)}
           </select>
+        </div>
+        <div className="field">
+          <label htmlFor="news-blackout">Pause entries around high-impact news (minutes, 0 = off)</label>
+          <input id="news-blackout" className="inp" type="number" min="0" max="240" step="5"
+            value={settings.newsBlackoutMin} onChange={setField('newsBlackoutMin')} />
         </div>
         <div className="btn-row">
           <button className="btn primary" onClick={savePreferences}><Save size={14} /> Save Settings</button>

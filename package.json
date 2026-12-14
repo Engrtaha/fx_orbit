@@ -16,7 +16,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "preview": "vite preview",
-    "db:import": "node scripts/import-to-sqlite.mjs"
+    "db:import": "node scripts/import-to-sqlite.mjs",
+    "db:delete-trade": "node scripts/delete-trade.mjs"
   },
   "dependencies": {
     "lightweight-charts": "^5.2.1",

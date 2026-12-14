@@ -10,6 +10,7 @@ import {
   NEWS_CATEGORIES, NEWS_PROVIDERS, analyzeItem, closeNewsTrade, deskAnalysis, fetchNewsFeed, itemInUniverse,
   itemTitle, newsTrades, placeNewsTrade, riskFlags, subjectLabel, tradeLive, universeCurrencies,
 } from '../data/newsEngine';
+import { ingestNews } from '../data/newsWatch';
 import {
   downscale, readFile, parseJsonLoose, aiReady, aiChat, aiErrorText, aiSupportsVision,
 } from '../utils/ai';
@@ -102,6 +103,7 @@ export default function NewsPage() {
     try {
       const feed = await fetchNewsFeed();
       if (seq !== refreshSeq.current) return;
+      ingestNews(feed.items); // the news pause and bias read the same feed
       setItems(feed.items);
       setWarnings(feed.warnings);
       setFetchedAt(feed.fetchedAt);

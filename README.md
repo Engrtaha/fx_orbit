@@ -42,6 +42,12 @@ npm run db:import                                                   # from docke
 DATABASE_URL=postgres://user@%2Ftmp/fxorbit npm run db:import       # from a live database
 ```
 
+Remove a bad trade for good (a browser tab that still holds it cannot write it back):
+
+```bash
+npm run db:delete-trade -- T-1023 "bad price"
+```
+
 To keep using PostgreSQL instead of the file, start the app with `DATABASE_URL`
 set: `DATABASE_URL=postgres://user:pass@localhost:5432/fxorbit npm run dev`.
 

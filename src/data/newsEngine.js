@@ -525,6 +525,7 @@ export function placeNewsTrade(plan, item) {
     symbol: plan.symbol, side: plan.side, source: NEWS_SOURCE,
     slPips: plan.slPips, tpPips: plan.tpPips, note: itemTitle(item),
     maxHoldMs: newsHoldMs(plan.horizon),
+    context: { setup: 'news', newsItem: item?.id ?? null, impact: item?.impact ?? null, horizon: plan.horizon ?? null },
   });
 }
 

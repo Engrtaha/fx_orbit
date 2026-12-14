@@ -22,6 +22,7 @@ import { loadLibrary } from './data/strategyBook';
 import { syncTvFeed } from './data/tvClient';
 import { tickSignals, syncSignalOutcomes } from './data/signalEngine';
 import { startTradeSync } from './data/persistence';
+import { startNewsWatch } from './data/newsWatch';
 
 const TITLES = {
   '/': { eyebrow: 'Overview', title: 'Dashboard' },
@@ -76,11 +77,13 @@ function Layout() {
     const unsubSettings = subscribeSettings(() => syncTvFeed());
     const sigTimer = setInterval(() => { void tickSignals(); }, 1000);
     const stopTradeSync = startTradeSync();
+    const stopNewsWatch = startNewsWatch();
     return () => {
       unsub();
       unsubSettings();
       clearInterval(sigTimer);
       stopTradeSync();
+      stopNewsWatch();
     };
   }, []);
 

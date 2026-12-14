@@ -99,6 +99,9 @@ export function normalizeStrategy(s = {}) {
       : (detectTimeframes(s) ?? []),
     armed: !!s.armed,
     simulated: !!s.simulated,
+    // Last backtest summary (StrategiesPage); the engine trades an armed book
+    // only while this says passed.
+    backtest: s.backtest && typeof s.backtest === 'object' && !Array.isArray(s.backtest) ? s.backtest : null,
     ...tradeFields(s),
     createdAt: Number.isFinite(s.createdAt) ? s.createdAt : stamp,
     updatedAt: Number.isFinite(s.updatedAt) ? s.updatedAt : stamp,

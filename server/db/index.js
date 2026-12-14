@@ -69,6 +69,8 @@ CREATE INDEX IF NOT EXISTS trade_history_status_idx ON trade_history (status);
 -- ADD COLUMN IF NOT EXISTS upgrades an existing archive — and a database seeded
 -- from an older snapshot — in place.
 ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS max_hold_ms BIGINT;
+-- Why each trade was taken (JSON text): market state, setup, AI vs engine, news.
+ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS context TEXT;
 
 CREATE TABLE IF NOT EXISTS news_items (
   id         TEXT PRIMARY KEY,

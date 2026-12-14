@@ -39,9 +39,9 @@ describe('trade row mapper', () => {
     openedAt: 1760000000000, closedAt: 1760000001000,
   };
 
-  it('maps the camelCase engine trade onto the 18 columns', () => {
+  it('maps the camelCase engine trade onto the 19 columns', () => {
     const row = tradeRow(trade);
-    expect(row).toHaveLength(18);
+    expect(row).toHaveLength(19);
     expect(row[0]).toBe('T-007');
     expect(row[4]).toBe('News AI');
     expect(row[15]).toBe(1760000000000); // opened_at as BIGINT
@@ -75,10 +75,22 @@ describe('trade hold time column', () => {
   it('round-trips max_hold_ms and leaves it NULL when unset', async () => {
     const { tradeRow, tradeShape } = await import('../server/db/tradeHistory.js');
     const row = tradeRow({ id: 'T-1', symbol: 'XAU/USD', side: 'BUY', status: 'open', maxHoldMs: 6 * 3600e3 });
-    expect(row[row.length - 1]).toBe(21600000);
-    expect(tradeRow({ id: 'T-2', symbol: 'XAU/USD', side: 'BUY', status: 'open' }).at(-1)).toBeNull();
+    expect(row[17]).toBe(21600000);
+    expect(tradeRow({ id: 'T-2', symbol: 'XAU/USD', side: 'BUY', status: 'open' })[17]).toBeNull();
     expect(tradeShape({ id: 'T-1', max_hold_ms: '21600000' }).maxHoldMs).toBe(21600000); // int8 arrives as text
     expect(tradeShape({ id: 'T-2', max_hold_ms: null }).maxHoldMs).toBeNull();
+  });
+});
+
+describe('trade entry context column', () => {
+  it('stores the context as JSON text and reads it back as an object', async () => {
+    const { tradeRow, tradeShape } = await import('../server/db/tradeHistory.js');
+    const context = { setup: 'reversal', sessions: ['London'], newsBias: -0.4 };
+    const row = tradeRow({ id: 'T-1', symbol: 'XAU/USD', side: 'BUY', status: 'open', context });
+    expect(row[18]).toBe(JSON.stringify(context));
+    expect(tradeShape({ id: 'T-1', context: row[18] }).context).toEqual(context);
+    expect(tradeRow({ id: 'T-2', symbol: 'XAU/USD', side: 'BUY', status: 'open' })[18]).toBeNull();
+    expect(tradeShape({ id: 'T-3', context: '{broken' }).context).toBeNull();
   });
 });
 

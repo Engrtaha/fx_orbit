@@ -299,6 +299,7 @@ export function syncSignalOutcomes() {
 export function saveSignal(result, mode = 'ai') {
   if (!result || result.side === 'WAIT' || result.sl == null || result.tp == null) return null;
   if (symbolMarketClosed(result.symbol).closed || isTradingPaused() || activeSignalFor(result.symbol) || engine.hasOpenTrade(result.symbol)) return null;
+  if (engine.entryBlock?.(result.symbol)) return null; // high-impact news window (newsWatch.js)
   // A signal priced off the simulated walk would be scored against the first
   // live price and booked into the balance as a phantom TP or SL. Its levels
   // are moved onto the live price, keeping their distances.
@@ -331,6 +332,15 @@ export function saveSignal(result, mode = 'ai') {
     decimals: result.decimals,
     lastPrice: live,
     createdAt: Date.now(),
+    // Booked onto the trade when the signal closes (engine.bookSignalOutcome).
+    context: {
+      ...engine.entryContext(st),
+      setup: result.reversal ? 'reversal' : 'momentum',
+      reversal: result.reversal?.kind ?? null,
+      origin: result.simulated ? 'engine' : 'ai',
+      confidence: result.confidence ?? null,
+      tf: result.tf ?? null,
+    },
   };
   state().active = [...state().active, sig];
   emit();

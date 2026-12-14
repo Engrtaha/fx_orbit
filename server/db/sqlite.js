@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS trade_history (
   opened_at   INTEGER,
   closed_at   INTEGER,
   max_hold_ms INTEGER,
+  context     TEXT,  -- JSON: why the trade was taken
   updated_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS trade_history_opened_idx ON trade_history (opened_at DESC);
@@ -72,6 +73,15 @@ CREATE TABLE IF NOT EXISTS news_items (
 );
 CREATE INDEX IF NOT EXISTS news_items_time_idx ON news_items (time DESC);
 CREATE INDEX IF NOT EXISTS news_items_feed_idx ON news_items (feed);
+
+-- Trades removed on purpose. A browser tab opened before the delete still holds
+-- the row in memory and re-sends the whole book every 10 s, which brought a
+-- deleted trade straight back; saveTrades skips every id listed here.
+CREATE TABLE IF NOT EXISTS deleted_trades (
+  id         TEXT PRIMARY KEY,
+  deleted_at INTEGER NOT NULL,
+  reason     TEXT
+);
 `;
 
 // Upserts skip rows whose values did not change. The browser re-sends the whole
@@ -91,6 +101,17 @@ const NEWS_UPSERT = upsertSql('news_items', COLS, 'saved_at', '');
 const NEWS_PRUNE = `DELETE FROM news_items WHERE id NOT IN
   (SELECT id FROM news_items ORDER BY time DESC LIMIT ${MAX_NEWS})`;
 
+// Columns added after a file may already be committed: SQLite has no
+// ADD COLUMN IF NOT EXISTS, so read the table first. A pulled older file gets
+// upgraded on its first open.
+const ADDED_COLUMNS = [['trade_history', 'context', 'TEXT']];
+function migrate(db) {
+  for (const [table, col, type] of ADDED_COLUMNS) {
+    const has = db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+    if (!has) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
+  }
+}
+
 let status = 'unknown';
 
 export const dbStatus = () => status;
@@ -108,6 +129,7 @@ function withDb(fn) {
     fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
     db = new DatabaseSync(DB_FILE);
     db.exec(`PRAGMA journal_mode = DELETE; PRAGMA busy_timeout = 3000; ${SCHEMA}`);
+    migrate(db);
     const out = fn(db);
     status = 'up';
     return out;
@@ -147,10 +169,23 @@ export async function saveTrades(trades) {
   if (!valid.length) return 0;
   const now = Date.now();
   return withDb((d) => {
+    const gone = new Set(d.prepare('SELECT id FROM deleted_trades').all().map((r) => r.id));
+    const keep = valid.filter((t) => !gone.has(String(t.id)));
     const stmt = d.prepare(TRADE_UPSERT);
-    inTransaction(d, () => { for (const t of valid) stmt.run(...tradeRow(t), now); });
-    return valid.length;
+    inTransaction(d, () => { for (const t of keep) stmt.run(...tradeRow(t), now); });
+    return keep.length;
   });
+}
+
+// Removes a trade for good: deletes the row and records the id so a stale
+// browser book cannot write it back. Returns whether a row was removed.
+export async function deleteTrade(id, reason = null) {
+  return withDb((d) => inTransaction(d, () => {
+    const removed = d.prepare('DELETE FROM trade_history WHERE id = ?').run(String(id)).changes > 0;
+    d.prepare('INSERT INTO deleted_trades (id, deleted_at, reason) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING')
+      .run(String(id), Date.now(), reason == null ? null : String(reason));
+    return removed;
+  }));
 }
 
 export async function loadTrades({ limit = 500, status: want = null } = {}) {

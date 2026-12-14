@@ -56,6 +56,15 @@ export async function fetchTvHistory(baseUrl, symbol, tf) {
   return body.candles.length;
 }
 
+// Long history for a strategy backtest — not ingested into the engine, which
+// keeps only the recent window the live chart needs.
+export async function fetchBacktestBars(baseUrl, symbol, tf, count = 5000) {
+  const target = `${(baseUrl || '').replace(/\/$/, '')}/api/candles?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&count=${count}&backtest=1`;
+  const body = await fetchJson(target, { timeoutMs: 60_000 });
+  if (!body.ok || !Array.isArray(body.candles)) throw new Error(body.error || 'The bridge returned no candles');
+  return body.candles;
+}
+
 // The engine asks for a timeframe's real bars the first time something needs
 // them (signal levels, reversal detection, armed strategies); the feed itself
 // only streams 1-minute bars.

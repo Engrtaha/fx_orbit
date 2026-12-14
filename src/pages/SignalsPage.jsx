@@ -10,6 +10,7 @@ import {
 import { loadSettings, isTradingPaused, stopTradingForToday, resumeTrading, subscribeSettings } from '../data/settings';
 import { allowedTimeframes, applyActive, bookDirections, loadLibrary, timeframeLabel } from '../data/strategyBook';
 import { rrLabel, strategyRewardRisk } from '../utils/riskReward';
+import { blackoutFor, blackoutText } from '../data/newsWatch';
 import {
   generateAiSignal, saveSignal, activeSignals, recentOutcomes, subscribeSignals, signalProgress, closeSignalManually,
 } from '../data/signalEngine';
@@ -108,6 +109,8 @@ export default function SignalsPage() {
   const selectedOpenTrade = openTrades.find((t) => t.symbol === pair);
   const selectedActiveSignal = liveSigs.find((s) => s.symbol === pair);
   const pairLocked = !!selectedOpenTrade || !!selectedActiveSignal;
+  // Re-read on every engine tick like the market-hours check above.
+  const newsPause = blackoutFor(pair);
 
 
   const generate = async (override = null) => {
@@ -122,6 +125,11 @@ export default function SignalsPage() {
     const targetTf = tfs.includes(target.timeframe) ? target.timeframe : tfs[0];
     const locked = engine.hasOpenTrade(target.symbol) || activeSignals().some((s) => s.symbol === target.symbol);
     if (!targetState || busy || paused || symbolMarketClosed(target.symbol).closed || locked || !tfs.includes(targetTf)) return null;
+    const pause = blackoutFor(target.symbol);
+    if (pause) {
+      showToast(`${target.symbol}: entries paused around high-impact news — ${blackoutText(pause)}`);
+      return null;
+    }
     if (override) {
       setPair(target.symbol);
       setTf(targetTf);
@@ -343,6 +351,19 @@ export default function SignalsPage() {
           </div>
         )}
 
+        {newsPause && !pairLocked && (
+          <div className="sig-closed">
+            <Clock size={17} />
+            <div>
+              <b>High-impact news — entries paused</b>
+              <span>
+                {blackoutText(newsPause)}. New trades and signals on {pair} resume{' '}
+                {settings.newsBlackoutMin} min after the release (Settings → Trading Preferences).
+              </span>
+            </div>
+          </div>
+        )}
+
         {pairLocked && (
           <div className="sig-closed">
             <Clock size={17} />
@@ -358,9 +379,9 @@ export default function SignalsPage() {
         )}
 
         <button
-          className={`sig-generate${(paused || closed.closed || pairLocked) && !busy ? ' closed' : ''}`}
+          className={`sig-generate${(paused || closed.closed || pairLocked || newsPause) && !busy ? ' closed' : ''}`}
           onClick={() => generate()}
-          disabled={busy || paused || closed.closed || pairLocked}
+          disabled={busy || paused || closed.closed || pairLocked || !!newsPause}
         >
           {busy ? <Loader2 size={16} className="spin" /> : paused ? <Pause size={16} /> : closed.closed ? <Moon size={16} /> : pairLocked ? <Clock size={16} /> : <Zap size={16} />}
           {busy
@@ -371,7 +392,9 @@ export default function SignalsPage() {
                 ? 'Market closed — signals resume when it reopens'
                 : pairLocked
                   ? `Waiting for TP, SL, manual or weekend close — ${pair}`
-                  : `Generate Signal for ${pair}`}
+                  : newsPause
+                    ? `News pause — ${blackoutText(newsPause)}`
+                    : `Generate Signal for ${pair}`}
         </button>
         <p className="sig-tf-note">
           <Zap size={13} />

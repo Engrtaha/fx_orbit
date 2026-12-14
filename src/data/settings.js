@@ -121,6 +121,9 @@ const defaults = {
   pairs: [...DEFAULT_ENABLED],
   autoTrade: [],
   tradingPausedUntil: 0,
+  // Minutes before and after a high-impact release on either currency during
+  // which no new trade or signal opens on that instrument (0 = off).
+  newsBlackoutMin: 15,
 };
 
 // localStorage is an outside input, not our own object: a corrupted, hand-edited

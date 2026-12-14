@@ -154,6 +154,20 @@ function calcRsi(closes, period = 14) {
   return 100 - 100 / (1 + gains / losses);
 }
 
+// Crypto volume is fractions of a coin per minute: rounding to integers made it 0.
+const vol4 = (v) => (Number.isFinite(Number(v)) ? +Number(v).toFixed(4) : 0);
+const STRATEGY_DEFAULT_RR = 2.5;
+const TREND_STOP_ATR = 1.4;
+export const MIN_BACKTEST_TRADES = 20;
+
+// EMA fast/slow cross completed on closed bar i (from i-1 to i).
+export function emaCrossAt(fast, slow, i) {
+  if (i < 1 || fast[i] == null || slow[i] == null) return null;
+  if (fast[i - 1] <= slow[i - 1] && fast[i] > slow[i]) return 'BUY';
+  if (fast[i - 1] >= slow[i - 1] && fast[i] < slow[i]) return 'SELL';
+  return null;
+}
+
 function emaSeries(closes, period) {
   if (!closes.length) return [];
   const k = 2 / (period + 1);
@@ -201,7 +215,7 @@ class MarketEngine {
       spark: [],
       candlesByTf: new Map(),
       rsi: 50, momentum: 0, score: 0, signal: 'NEUTRAL', confidence: 54,
-      detailTick: -1, detail: null,
+      detailKey: '', detail: null,
       tv: false,
       lastLiveMid: null,
       // Timeframes whose bars came from the feed. Any other timeframe in
@@ -452,7 +466,12 @@ class MarketEngine {
   // own last bar, not from the epoch: TradingView can anchor FX 4H/1D bars to the
   // New York session (22:00 UTC), and an epoch grid then dropped every update
   // or inserted bars between the real ones.
-  foldLive(s, price, timeSec, high = price, low = price) {
+  // `open` is the first price of the new period (the 1m candle's own open) and
+  // `volume` the volume added since the last fold. A new bar used to open at
+  // the previous bar's close with zero volume: right for FX, which rarely gaps,
+  // but every US100 bar opened a few points off TradingView's, and the volume
+  // histogram of every built bar was empty.
+  foldLive(s, price, timeSec, high = price, low = price, open = price, volume = 0) {
     for (const tf of s.liveTfs) {
       if (tf === '1m') continue;
       const arr = s.candlesByTf.get(tf);
@@ -460,15 +479,37 @@ class MarketEngine {
       if (!last || timeSec < last.time) continue;
       const step = (TF_MINUTES[tf] ?? 1) * 60;
       if (timeSec >= last.time + step) {
-        const time = last.time + Math.floor((timeSec - last.time) / step) * step;
-        arr.push({ time, open: last.close, high, low, close: price, volume: 0 });
+        // A whole empty period means the market was shut (a weekend): the feed
+        // restarts its grid at the session open (US100 4H: 23:00, 03:00, 07:00
+        // on Sunday night), so the new bar starts at the reopening hour instead
+        // of continuing Friday's grid.
+        const time = timeSec >= last.time + 2 * step
+          ? timeSec - (timeSec % Math.min(step, 3600))
+          : last.time + Math.floor((timeSec - last.time) / step) * step;
+        arr.push({ time, open, high, low, close: price, volume });
         if (arr.length > 320) arr.shift();
+        // The bar that just closed was built from 1m candles, and the feed's 1m
+        // history can miss a session's first minutes. Its own bar is the
+        // authority: refetch the timeframe so the closed bar is TradingView's.
+        if (this.historyLoader) {
+          Promise.resolve().then(() => this.historyLoader(s.symbol, tf)).catch(() => { /* keep the built bar */ });
+        }
       } else {
         last.close = price;
         if (high > last.high) last.high = high;
         if (low < last.low) last.low = low;
+        last.volume = +((last.volume || 0) + volume).toFixed(4);
       }
     }
+  }
+
+  // Volume a 1m update adds: the feed resends the forming minute with its
+  // running total, so only the growth since the last update counts.
+  volumeDelta(s, c) {
+    const prev = s.foldVol;
+    s.foldVol = { time: c.time, volume: c.volume };
+    if (prev?.time === c.time) return Math.max(0, +(c.volume - prev.volume).toFixed(4));
+    return c.volume;
   }
 
   applyTvHistory(symbol, tf, candles) {
@@ -481,7 +522,7 @@ class MarketEngine {
         high: +c.high,
         low: +c.low,
         close: +c.close,
-        volume: Math.round(c.volume ?? 0),
+        volume: vol4(c.volume),
       }))
       .sort((a, b) => a.time - b.time);
     const deduped = [];
@@ -492,6 +533,10 @@ class MarketEngine {
     while (deduped.length > 320) deduped.shift();
     s.candlesByTf.set(tf, deduped);
     s.liveTfs.add(tf);
+    // History already counts the forming minute's volume so far; later 1m
+    // updates of that minute add only what comes on top.
+    const m1Last = s.candlesByTf.get('1m')?.at(-1);
+    if (m1Last && s.liveTfs.has('1m')) s.foldVol = { time: m1Last.time, volume: m1Last.volume };
     if (tf === '1m') {
       const prev = s.liveCandle?.close;
       const last = deduped[deduped.length - 1];
@@ -521,7 +566,7 @@ class MarketEngine {
       high: +candle.high,
       low: +candle.low,
       close: +candle.close,
-      volume: Math.round(candle.volume ?? 0),
+      volume: vol4(candle.volume),
     };
     let arr = s.candlesByTf.get(tf);
     if (!arr) {
@@ -544,7 +589,7 @@ class MarketEngine {
     }
     s.liveTfs.add('1m');
     s.lastLiveMid = c.close;
-    this.foldLive(s, c.close, c.time, c.high, c.low);
+    this.foldLive(s, c.close, c.time, c.high, c.low, c.open, this.volumeDelta(s, c));
     const prev = s.liveCandle?.close;
     s.dir = prev != null && c.close > prev ? 1 : c.close < prev ? -1 : 0;
     s.mid = c.close;
@@ -579,17 +624,19 @@ class MarketEngine {
     // to the next bar, which the feed's next 1m candle opens. Writing it into the
     // closed 1m bar (and through it the closed 15m/1H bar) skewed both.
     // Trusted only near the wall clock (unix seconds), so a stale or ms-scaled
-    // stamp can never open bars in the future.
+    // stamp can never open bars in the future. The live quote feed sends no
+    // time at all, so the clock stands in: a tick in a minute the feed has not
+    // opened yet belongs to that minute, not to the closed bar.
+    const nowSec = Math.floor(Date.now() / 1000);
     const stamp = Math.floor(Number(tick.time));
-    const at = Number.isFinite(stamp) && Math.abs(stamp - Date.now() / 1000) < 86400 ? stamp : null;
-    if (last && (at == null || at < last.time + 60)) {
+    const at = Number.isFinite(stamp) && Math.abs(stamp - nowSec) < 86400 ? stamp : nowSec;
+    if (last && at < last.time + 60) {
       last.close = tick.price;
       if (tick.price > last.high) last.high = tick.price;
       if (tick.price < last.low) last.low = tick.price;
-      if (tick.volume != null) last.volume = Math.round(tick.volume);
       s.liveCandle = last;
     }
-    if (last) this.foldLive(s, tick.price, Math.max(last.time, at ?? 0));
+    if (last) this.foldLive(s, tick.price, Math.max(last.time, at));
     if (tick.bid != null) s.bid = tick.bid;
     if (tick.ask != null) s.ask = tick.ask;
     if (tick.change != null) s.change = tick.change;
@@ -637,8 +684,12 @@ class MarketEngine {
 
   // ── Signal detail (entry / SL / TP / reasons) ──────────────────────────────
   getDetail(s) {
-    if (s.detailTick === this.tickCount && s.detail) return s.detail;
-    s.detailTick = this.tickCount;
+    // Keyed on what the detail is computed from, not the tick count alone: a
+    // live candle moves score and price between ticks, and a detail cached
+    // before that handed out a stale side.
+    const key = `${this.tickCount}:${s.score}:${s.mid}`;
+    if (s.detailKey === key && s.detail) return s.detail;
+    s.detailKey = key;
 
     // A live symbol sizes stops from real 15m bars only; until they load, the
     // volatility fallback below beats an ATR of the seeded walk.
@@ -705,6 +756,7 @@ class MarketEngine {
         openedAt: Number(r.openedAt) || 0,
         closedAt: r.status === 'open' ? null : (Number(r.closedAt) || 0),
         maxHoldMs: Number(r.maxHoldMs) > 0 ? Number(r.maxHoldMs) : null,
+        context: r.context && typeof r.context === 'object' ? r.context : null,
         exitReason: r.exitReason ?? (r.status === 'open' ? null : 'Closed'),
         openTick: r.status === 'open' ? this.tickCount : 0,
       });
@@ -721,9 +773,9 @@ class MarketEngine {
     return this.trades.some((t) => t.status === 'open' && t.symbol === symbol);
   }
 
-  openTrade({ symbol, side, source = 'Manual', strategyId = null, slPips, tpPips, note = null, maxHoldMs = null }) {
+  openTrade({ symbol, side, source = 'Manual', strategyId = null, slPips, tpPips, note = null, maxHoldMs = null, context = null }) {
     const s = this.states.get(symbol);
-    if (!s || this.hasOpenTrade(symbol) || this.hasActiveSignal?.(symbol)
+    if (!s || this.hasOpenTrade(symbol) || this.hasActiveSignal?.(symbol) || this.entryBlock?.(symbol)
       || symbolMarketClosed(symbol).closed || isTradingPaused()) return null;
     // Without the bridge the engine is a random walk, and those fills would sit
     // in the archived book forever and drag the balance with them.
@@ -739,10 +791,32 @@ class MarketEngine {
       openedAt: Date.now(), openTick: this.tickCount,
       source, strategyId, status: 'open', note,
       maxHoldMs: Number(maxHoldMs) > 0 ? Number(maxHoldMs) : null,
+      context: { ...this.entryContext(s), ...context },
     };
     this.trades.unshift(trade);
     this.tradesVersion += 1;
     return trade;
+  }
+
+  // What the market looked like when a trade or signal was taken, stored with
+  // it (trade_history.context) so the History page can show what actually wins:
+  // by session, by setup, AI vs engine, with or against the news.
+  // `newsBias` is installed by newsWatch.js (the engine cannot import it).
+  entryContext(s) {
+    if (!s) return {};
+    const hour = new Date().getUTCHours();
+    const d = this.getDetail(s);
+    const bias = this.newsBiasFor?.(s.symbol);
+    return {
+      rsi: +Number(s.rsi).toFixed(1),
+      momentum: +Number(s.momentum).toFixed(4),
+      score: s.score,
+      spreadPips: s.spread,
+      atrPips: +(d.atr / s.pip).toFixed(1),
+      sessions: SESSIONS.filter((x) => sessionOpen(x, hour)).map((x) => x.name),
+      hourUtc: hour,
+      newsBias: Number.isFinite(bias) ? +bias.toFixed(2) : null,
+    };
   }
 
   // Closed trades that belong to the current account (see inAccount): history
@@ -883,6 +957,8 @@ class MarketEngine {
       maxHoldMs: Number(outcome.expiresAt) > 0 && Number(outcome.createdAt) > 0
         ? Number(outcome.expiresAt) - Number(outcome.createdAt)
         : null,
+      // Captured by saveSignal when the signal was booked, not now at its close.
+      context: outcome.context ?? null,
     };
     this.trades.unshift(trade);
     this.tradesVersion += 1;
@@ -926,6 +1002,7 @@ class MarketEngine {
     const t = this.openTrade({
       symbol: s.symbol, side, source: 'AI Signal',
       slPips: Math.max(d.slPips, 3), tpPips: Math.max(d.tpPips, 5),
+      context: { setup: 'momentum' },
     });
     if (t) this.autoOpen.set(s.symbol, t.id);
   }
@@ -957,9 +1034,10 @@ class MarketEngine {
   // ordinary noise closed that trade within seconds.
   checkStrategies(s) {
     if (!this.strategies.length) return;
-    const closes = (s.candlesByTf.get('1m') ?? []).map((c) => c.close);
     for (const st of this.strategies) {
-      if (!st.armed) continue;
+      // A book trades only after its own rule made money on past bars
+      // (backtestStrategy, run when it is armed on the Strategies page).
+      if (!st.armed || !st.backtest?.passed) continue;
       if (st.pair !== s.symbol) continue;
       if (this.strategyOpen.has(`${st.id}:${s.symbol}`)) continue;
 
@@ -986,23 +1064,39 @@ class MarketEngine {
         const beyond = r.side === 'SHORT' ? r.extreme - s.mid : s.mid - r.extreme;
         slPips = Math.max((beyond + 0.25 * d.atr) / s.pip, (0.5 * d.atr) / s.pip, 3);
       } else {
-        if (closes.length < 30) continue; // too little history for a meaningful cross
-        const fast = emaSeries(closes, EMA_FAST);
-        const slow = emaSeries(closes, EMA_SLOW);
-        const f0 = fast[fast.length - 2], f1 = fast[fast.length - 1];
-        const w0 = slow[slow.length - 2], w1 = slow[slow.length - 1];
-        if (f0 <= w0 && f1 > w1 && wantLong) side = 'BUY';
-        else if (f0 >= w0 && f1 < w1 && wantShort) side = 'SELL';
+        // The EMA cross on the book's own timeframe, on closed bars, once per
+        // cross — the same rule backtestStrategy replays. It used to cross on
+        // 1m closes whatever timeframe the book named.
+        const tf = st.timeframes?.[0] ?? '15m';
+        const bars = (this.liveCandles(s.symbol, tf) ?? []).slice(0, -1);
+        if (bars.length < 30) continue; // too little history for a meaningful cross
+        const closes = bars.map((c) => c.close);
+        const i = bars.length - 1;
+        const cross = emaCrossAt(emaSeries(closes, EMA_FAST), emaSeries(closes, EMA_SLOW), i);
+        this.crossSeen ??= new Map();
+        if (!cross || this.crossSeen.get(st.id) === bars[i].time) continue;
+        this.crossSeen.set(st.id, bars[i].time);
+        if ((cross === 'BUY' && !wantLong) || (cross === 'SELL' && !wantShort)) continue;
+        const atr = atrAt(bars, i);
+        if (!(atr > 0)) continue;
+        side = cross;
+        slPips = Math.max((TREND_STOP_ATR * atr) / s.pip, 3);
       }
       if (!side) continue;
 
-      // The book's own R:R ("TP at 1:4.5") sizes the target; the engine's 2.5
-      // is only the default for a book that names none.
-      const rr = strategyRewardRisk(st);
+      // The book's own R:R ("TP at 1:4.5") sizes the target; 2.5 is only the
+      // default for a book that names none.
+      const rr = strategyRewardRisk(st) ?? STRATEGY_DEFAULT_RR;
       const t = this.openTrade({
         symbol: s.symbol, side, source: 'Strategy', strategyId: st.id,
-        slPips, tpPips: rr ? slPips * rr : Math.max(d.tpPips, 5),
+        slPips, tpPips: slPips * rr,
         maxHoldMs: strategyMaxHoldMs(st),
+        context: {
+          setup: isReversalBook(st) ? 'reversal' : 'trend',
+          tf: st.timeframes?.[0] ?? '15m',
+          rr,
+          backtestAvgR: st.backtest?.avgR ?? null,
+        },
       });
       if (t) this.strategyOpen.set(`${st.id}:${s.symbol}`, t.id);
     }
@@ -1134,6 +1228,109 @@ function atrAt(candles, i, n = 14) {
     sum += Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close));
   }
   return sum / n;
+}
+
+// ── Strategy backtest ────────────────────────────────────────────────────────
+// Replays a book's own entry rule over past bars of its timeframe with the stop
+// and target math checkStrategies trades live: a reversal book enters on each
+// sweep / RSI-exhaustion print with the stop beyond the extreme, a trend book on
+// each closed-bar EMA 9/21 cross with a 1.4×ATR stop; the target is the book's
+// R:R (2.5 by default). Like the live engine there is no time stop unless
+// maxBars is given, so a trade still open when the data ends is left out rather
+// than guessed. `spread` (price units) is charged on every trade, `minRisk` is
+// the live 3-pip floor. A book passes with at least MIN_BACKTEST_TRADES trades
+// and a positive average R.
+export function backtestStrategy(book, candles, { spread = 0, minRisk = 0, rr: rrIn = null, maxBars = Infinity } = {}) {
+  const closed = (candles ?? []).slice(0, -1); // the last bar is still forming
+  const reversal = isReversalBook(book);
+  const rr = rrIn ?? strategyRewardRisk(book) ?? STRATEGY_DEFAULT_RR;
+  const dirs = book?.directions ?? [];
+  const wantLong = !dirs.length || dirs.includes('bull');
+  const wantShort = !dirs.length || dirs.includes('bear');
+  const closes = closed.map((c) => c.close);
+  const fast = reversal ? null : emaSeries(closes, EMA_FAST);
+  const slow = reversal ? null : emaSeries(closes, EMA_SLOW);
+  const trades = [];
+  let busyUntil = -1;
+  for (let i = EMA_SLOW; i < closed.length - 1; i++) {
+    if (i <= busyUntil) continue;
+    const atr = atrAt(closed, i);
+    if (!(atr > 0)) continue;
+    const entry = closed[i].close;
+    let side = null;
+    let risk = 0;
+    let kind = 'cross';
+    if (reversal) {
+      const r = reversalAt(closed, i);
+      if (!r) continue;
+      side = r.side === 'LONG' ? 'BUY' : 'SELL';
+      const beyond = r.side === 'SHORT' ? r.extreme - entry : entry - r.extreme;
+      risk = Math.max(beyond + 0.25 * atr, 0.5 * atr, minRisk);
+      kind = r.kind;
+    } else {
+      side = emaCrossAt(fast, slow, i);
+      risk = Math.max(TREND_STOP_ATR * atr, minRisk);
+    }
+    if (!side || (side === 'BUY' && !wantLong) || (side === 'SELL' && !wantShort)) continue;
+    const dir = side === 'BUY' ? 1 : -1;
+    const sl = entry - dir * risk;
+    const tp = entry + dir * risk * rr;
+    const last = Number.isFinite(maxBars) ? i + maxBars : closed.length - 1;
+    let R = null;
+    let exit = last;
+    for (let j = i + 1; j <= Math.min(last, closed.length - 1); j++) {
+      const c = closed[j];
+      // The stop is assumed first when one bar reaches both, as live.
+      if (dir > 0 ? c.low <= sl : c.high >= sl) {
+        const fill = dir > 0 ? Math.min(c.open, sl) : Math.max(c.open, sl); // a gap fills past the stop
+        R = ((fill - entry) * dir) / risk;
+        exit = j;
+        break;
+      }
+      if (dir > 0 ? c.high >= tp : c.low <= tp) { R = rr; exit = j; break; }
+    }
+    if (R == null) {
+      if (!Number.isFinite(maxBars) || last > closed.length - 1) break; // unresolved: unknown, not a loss
+      R = ((closed[last].close - entry) * dir) / risk;
+    }
+    const outcome = R >= rr ? 'tp' : R < 0 && exit < last ? 'sl' : 'time';
+    trades.push({ time: closed[i].time, side, kind, R: +(R - spread / risk).toFixed(3), outcome });
+    busyUntil = exit;
+  }
+  return { setup: reversal ? 'reversal' : 'trend', rr, bars: closed.length, ...backtestStats(trades) };
+}
+
+export function backtestStats(trades) {
+  let totalR = 0;
+  let peak = 0;
+  let maxDrawdownR = 0;
+  let gain = 0;
+  let loss = 0;
+  for (const t of trades) {
+    totalR += t.R;
+    peak = Math.max(peak, totalR);
+    maxDrawdownR = Math.max(maxDrawdownR, peak - totalR);
+    if (t.R > 0) gain += t.R; else loss -= t.R;
+  }
+  const count = trades.length;
+  const wins = trades.filter((t) => t.R > 0).length;
+  const avgR = count ? totalR / count : 0;
+  const passed = count >= MIN_BACKTEST_TRADES && avgR > 0;
+  const reason = count < MIN_BACKTEST_TRADES
+    ? `only ${count} trade${count === 1 ? '' : 's'} in the history — needs ${MIN_BACKTEST_TRADES}`
+    : avgR > 0 ? null : `loses ${Math.abs(avgR).toFixed(2)}R per trade`;
+  return {
+    trades,
+    count,
+    wins,
+    winRate: count ? wins / count : 0,
+    avgR: +avgR.toFixed(3),
+    totalR: +totalR.toFixed(2),
+    profitFactor: loss > 0 ? +(gain / loss).toFixed(2) : gain > 0 ? 99 : 0,
+    maxDrawdownR: +maxDrawdownR.toFixed(2),
+    passed,
+    reason,
+  };
 }
 
 export function backtestReversals(candles, { rr = 2.5, maxBars = 16, lookback = REVERSAL_LOOKBACK } = {}) {

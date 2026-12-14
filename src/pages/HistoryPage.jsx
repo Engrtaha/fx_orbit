@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { TrendingUp, Percent, Layers, Activity, Sigma } from 'lucide-react';
+import { TrendingUp, Percent, Layers, Activity, Sigma, Lightbulb } from 'lucide-react';
+import { GROUPINGS, breakdown } from '../utils/tradeStats';
 import { engine, fmt } from '../data/marketEngine';
 import { Badges } from '../components/shared';
 import TradeDetail from '../components/TradeDetail';
@@ -52,6 +53,46 @@ function EquityCurve({ trades }) {
   );
 }
 
+// Closed trades grouped by why they were taken (each trade's entry context).
+// Trades from before recording started read "Not recorded".
+function WhatWorks({ trades, grouping, onGrouping }) {
+  const rows = breakdown(trades, grouping);
+  return (
+    <section className="panel ww-panel rise">
+      <div className="panel-head">
+        <span className="panel-title"><Lightbulb size={14} /> What works</span>
+        <label className="ww-pick">
+          <span className="panel-sub">group closed trades by</span>
+          <select className="inp sm" value={grouping} onChange={(e) => onGrouping(e.target.value)} aria-label="Group closed trades by">
+            {Object.entries(GROUPINGS).map(([k, g]) => <option key={k} value={k}>{g.label}</option>)}
+          </select>
+        </label>
+      </div>
+      {rows.length === 0
+        ? <p className="dim empty">No closed trades yet.</p>
+        : (
+          <table className="ww-table">
+            <thead>
+              <tr><th>{GROUPINGS[grouping].label}</th><th className="num">Trades</th><th className="num">Win rate</th><th className="num">Avg R</th><th className="num">Avg P&amp;L</th><th className="num">Total P&amp;L</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.key}>
+                  <td>{r.key}</td>
+                  <td className="num">{r.count}</td>
+                  <td className="num">{Math.round(r.winRate * 100)}%</td>
+                  <td className={`num ${r.avgR == null ? '' : r.avgR >= 0 ? 'up' : 'down'}`}>{r.avgR == null ? '—' : `${r.avgR >= 0 ? '+' : ''}${r.avgR.toFixed(2)}R`}</td>
+                  <td className={`num ${r.avgPnl >= 0 ? 'up' : 'down'}`}>{r.avgPnl >= 0 ? '+' : ''}{fmt(r.avgPnl, 2)}</td>
+                  <td className={`num ${r.pnl >= 0 ? 'up' : 'down'}`}>{r.pnl >= 0 ? '+' : ''}{fmt(r.pnl, 2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+    </section>
+  );
+}
+
 export default function HistoryPage() {
   // Re-render when the book changes (same value = no render), not on every
   // price tick; the 30 s clock keeps the "x min ago" column current.
@@ -60,6 +101,7 @@ export default function HistoryPage() {
   const [filter, setFilter] = useState('All');
   const [source, setSource] = useState('All Sources');
   const [detail, setDetail] = useState(null);
+  const [grouping, setGrouping] = useState('source'); // older trades carry no context; source is always known
 
   useEffect(() => engine.subscribe(() => setVersion(engine.tradesVersion)), []);
   useEffect(() => {
@@ -111,6 +153,8 @@ export default function HistoryPage() {
         </div>
         <EquityCurve trades={trades} />
       </section>
+
+      <WhatWorks trades={trades} grouping={grouping} onGrouping={setGrouping} />
 
       <div className="hist-controls">
         <div className="pills">
