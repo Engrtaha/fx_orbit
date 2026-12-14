@@ -133,7 +133,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
     const chart = createChart(el, {
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
-        textColor: '#55637e',
+        textColor: '#7584a0',
         fontFamily: "'JetBrains Mono', monospace",
         fontSize: 10,
         attributionLogo: false,

@@ -16,6 +16,7 @@ const PortfolioPage = lazy(() => import('./pages/PortfolioPage'));
 const SessionsPage = lazy(() => import('./pages/SessionsPage'));
 const TelegramPage = lazy(() => import('./pages/TelegramPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const ReplayPage = lazy(() => import('./pages/ReplayPage'));
 import { engine } from './data/marketEngine';
 import { subscribeSettings } from './data/settings';
 import { loadLibrary } from './data/strategyBook';
@@ -30,6 +31,7 @@ const TITLES = {
   '/signals': { eyebrow: 'Signal Engine', title: 'Trade Signals' },
   '/charts': { eyebrow: 'Price Action', title: 'Market Charts' },
   '/history': { eyebrow: 'Performance', title: 'Trade History' },
+  '/replay': { eyebrow: 'Practice', title: 'Bar Replay' },
   '/news': { eyebrow: 'Desk Feed', title: 'News Analysis' },
   '/strategies': { eyebrow: 'Systems', title: 'Trading Strategy' },
   '/portfolio': { eyebrow: 'Account', title: 'Portfolio' },
@@ -162,6 +164,7 @@ function Layout() {
             <Route path="/signals" element={<SignalsPage />} />
             <Route path="/charts" element={<ChartsPage />} />
             <Route path="/history" element={<HistoryPage />} />
+            <Route path="/replay" element={<ReplayPage />} />
             <Route path="/news" element={<NewsPage />} />
             <Route path="/strategies" element={<StrategiesPage />} />
             <Route path="/portfolio" element={<PortfolioPage />} />

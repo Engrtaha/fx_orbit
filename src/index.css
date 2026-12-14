@@ -1657,3 +1657,14 @@ select.inp { appearance: none; cursor: pointer; }
 .td-comment p { margin: 3px 0 0; white-space: pre-wrap; }
 
 .hist-import { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 10px; font-size: 12px; }
+
+/* ── Bar replay ──────────────────────────────────────────────────────────── */
+.replay-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.replay-chart { width: 100%; height: 420px; }
+.replay-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; }
+.replay-bar .k { color: var(--muted); font-size: 11px; }
+.replay-bar .inp.sm { width: 64px; }
+.replay-at { margin-left: auto; font-family: var(--mono); }
+.btn.buy { background: rgba(45, 212, 167, 0.16); border: 1px solid rgba(45, 212, 167, 0.45); color: var(--green); }
+.btn.sell { background: rgba(251, 75, 106, 0.14); border: 1px solid rgba(251, 75, 106, 0.45); color: var(--red); }
+.td-replay { margin-top: 10px; align-self: flex-start; }

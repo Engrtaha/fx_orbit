@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-const PAGES = ['/', '/signals', '/charts', '/history', '/news', '/strategies', '/portfolio', '/sessions', '/telegram', '/settings'];
+const PAGES = ['/', '/signals', '/charts', '/history', '/replay', '/news', '/strategies', '/portfolio', '/sessions', '/telegram', '/settings'];
 
 // Uncaught exceptions only: with no bridge running, failed fetch/WebSocket
 // calls to it are expected console noise, not bugs.
@@ -156,4 +156,24 @@ test('imports an MT5 report into History without changing the paper balance', as
   await expect(page.locator('table.watch')).toContainText('MT-51234');
   await page.goto('/#/portfolio');
   expect((await page.locator('.main').innerText()).match(/\$[\d,]+\.\d{2}/)?.[0]).toBe(before);
+});
+
+test('bar replay: load history, buy, step until the target, see the result', async ({ page }) => {
+  // Synthetic 1H bars from the bridge: flat, then a steady climb.
+  const t0 = Date.parse('2026-06-01T00:00:00Z') / 1000;
+  const candles = Array.from({ length: 400 }, (_, i) => {
+    const c = 1.1 + (i < 200 ? (i % 2 ? 0.0004 : -0.0004) : (i - 200) * 0.0008);
+    return { time: t0 + i * 3600, open: c - 0.0002, high: c + 0.0006, low: c - 0.0006, close: c, volume: 1 };
+  });
+  await page.route('**/api/candles**', (route) => route.fulfill({ json: { ok: true, candles, source: 'dukascopy' } }));
+  await page.goto('/#/replay?symbol=EUR%2FUSD&tf=1H&at=' + Date.parse('2026-06-09T00:00:00Z'));
+  await page.getByRole('button', { name: 'Load' }).click();
+  await expect(page.locator('.replay-controls')).toContainText('400 bars from Dukascopy');
+  await page.getByRole('button', { name: '+10' }).click(); // into the climb
+  for (let k = 0; k < 4; k++) await page.getByRole('button', { name: '+10' }).click();
+  await page.getByRole('button', { name: 'Buy' }).click();
+  await expect(page.locator('.replay-bar').nth(1)).toContainText('BUY at');
+  for (let k = 0; k < 10; k++) await page.getByRole('button', { name: '+10' }).click();
+  await expect(page.locator('.panel', { hasText: 'Practice results' })).toContainText('1 trades');
+  await expect(page.locator('table.watch')).toContainText('TP');
 });

@@ -148,7 +148,7 @@ export default function TradeDetail({ trade, onClose }) {
       height: 300,
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
-        textColor: '#55637e',
+        textColor: '#7584a0',
         fontFamily: "'JetBrains Mono', monospace",
         fontSize: 10,
         attributionLogo: false,
@@ -284,6 +284,11 @@ export default function TradeDetail({ trade, onClose }) {
         </div>
 
         <BrokerMirror trade={trade} />
+
+        <a className="btn ghost sm td-replay" onClick={onClose}
+          href={`#/replay?symbol=${encodeURIComponent(trade.symbol)}&tf=${encodeURIComponent(view.tf === '1m' || view.tf === '5m' ? '15m' : view.tf)}&at=${trade.openedAt - 3 * 86400e3}`}>
+          Practise this setup in Bar Replay
+        </a>
 
         {trade.status === 'closed' && (
           <TradeReview trade={trade} captureChart={() => chartApi.current?.takeScreenshot() ?? null} />
