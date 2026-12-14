@@ -1,0 +1,250 @@
+// ── Trading rules shared by live trading and the backtest ────────────────────
+// Sessions, indicators, the entry rules of every setup and the reversal
+// detector. marketEngine.js trades them live, backtest.js replays them; both
+// read this one copy so live and replay cannot drift apart.
+
+import { ADX, ChandelierExit, DonchianChannels, KeltnerChannels, SuperTrend } from 'trading-signals';
+import { bookSetup } from '../utils/riskReward';
+
+export const EMA_FAST = 9;
+export const EMA_SLOW = 21;
+export const STRATEGY_DEFAULT_RR = 2.5;
+
+export const SESSIONS = [
+  { name: 'Sydney',    utc: [21, 6] },
+  { name: 'Tokyo',     utc: [0, 9]  },
+  { name: 'London',    utc: [8, 17] },
+  { name: 'New York',  utc: [13, 22] },
+];
+
+export const sessionOpen = (s, hourUtc) => {
+  const [a, b] = s.utc;
+  return a < b ? hourUtc >= a && hourUtc < b : hourUtc >= a || hourUtc < b;
+};
+
+// A book that names sessions enters only while one of them is open (at its
+// entry time, unix seconds); a book that names none trades around the clock.
+export const sessionKey = (book) => (Array.isArray(book?.sessions) ? [...book.sessions].sort().join('+') : '');
+export function inSessions(book, sec) {
+  const names = Array.isArray(book?.sessions) ? book.sessions : [];
+  if (!names.length) return true;
+  const hour = new Date(sec * 1000).getUTCHours();
+  return SESSIONS.some((x) => names.includes(x.name) && sessionOpen(x, hour));
+}
+
+export function calcRsi(closes, period = 14) {
+  if (closes.length < period + 1) return 50;
+  let gains = 0, losses = 0;
+  for (let i = closes.length - period; i < closes.length; i++) {
+    const d = closes[i] - closes[i - 1];
+    if (d >= 0) gains += d; else losses -= d;
+  }
+  if (losses === 0) return 100;
+  if (gains === 0) return 0;
+  return 100 - 100 / (1 + gains / losses);
+}
+
+
+export const TREND_STOP_ATR = 1.4;
+// Breakout book: a close beyond the prior 20-bar Donchian channel (the classic
+// Turtle entry), stop 2×ATR (the Turtles' 2N). Trend-strength filter: Wilder's
+// ADX(14) at 20 or more. All conventional values, fixed before any backtest was
+// run — tuning them on the same few thousand bars the gate judges would fit noise.
+export const DONCHIAN_PERIOD = 20;
+const BREAKOUT_STOP_ATR = 2;
+export const ADX_PERIOD = 14;
+export const ADX_MIN = 20;
+// SuperTrend(10, 3): enter when it flips, stop at its line. Keltner(EMA 20 ±
+// 2×ATR 10): enter on the first close outside a band, stop at the middle line.
+// Chandelier exit(22, 3): an optional trailing stop at the highest high (lowest
+// low) of 22 bars minus (plus) 3×ATR, with no fixed target. Textbook defaults.
+const KELTNER = { emaInterval: 20, atrInterval: 10, multiplier: 2 };
+const SUPERTREND = { interval: 10, multiplier: 3 };
+const CHANDELIER = { interval: 22, multiplier: 3 };
+
+// Chandelier stop levels per bar ({ long, short } or null while warming up).
+export function chandelierSeries(bars) {
+  const ce = new ChandelierExit(CHANDELIER);
+  return bars.map((c) => ce.update({ high: c.high, low: c.low, close: c.close }, false) ?? null);
+}
+// EMA fast/slow cross completed on closed bar i (from i-1 to i).
+export function emaCrossAt(fast, slow, i) {
+  if (i < 1 || fast[i] == null || slow[i] == null) return null;
+  if (fast[i - 1] <= slow[i - 1] && fast[i] > slow[i]) return 'BUY';
+  if (fast[i - 1] >= slow[i - 1] && fast[i] < slow[i]) return 'SELL';
+  return null;
+}
+
+// Per-bar indicator series a trend or breakout book's entry reads. ADX and
+// Donchian come from trading-signals (checked against Tulip Indicators); EMA and
+// ATR stay the engine's own so existing stops and crosses are unchanged.
+export function entrySeries(book, bars) {
+  const out = {};
+  const setup = bookSetup(book);
+  const hlc = (c) => ({ high: c.high, low: c.low, close: c.close });
+  if (setup === 'supertrend') {
+    const st = new SuperTrend(SUPERTREND);
+    out.st = bars.map((c) => st.update(hlc(c), false) ?? null);
+  } else if (setup === 'keltner') {
+    const kc = new KeltnerChannels(KELTNER);
+    out.kc = bars.map((c) => kc.update(hlc(c), false) ?? null);
+  } else if (setup === 'breakout') {
+    const dc = new DonchianChannels(DONCHIAN_PERIOD);
+    out.upper = [];
+    out.lower = [];
+    for (const c of bars) {
+      const r = dc.update({ high: c.high, low: c.low }, false);
+      out.upper.push(r?.upper ?? null);
+      out.lower.push(r?.lower ?? null);
+    }
+  } else {
+    const closes = bars.map((c) => c.close);
+    out.fast = emaSeries(closes, EMA_FAST);
+    out.slow = emaSeries(closes, EMA_SLOW);
+  }
+  if (book?.adxFilter) {
+    const adx = new ADX(ADX_PERIOD);
+    out.adx = bars.map((c) => adx.update({ high: c.high, low: c.low, close: c.close }, false) ?? null);
+  }
+  return out;
+}
+
+// A trend or breakout book's entry on closed bar i: { side, risk, kind } with
+// risk in price units, or null. The one rule both checkStrategies and
+// backtestStrategy trade, so live and replay cannot drift apart.
+export function trendEntry(book, bars, i, series) {
+  const atr = atrAt(bars, i);
+  if (!(atr > 0)) return null;
+  if (series.adx && !(series.adx[i] >= ADX_MIN)) return null; // not warm yet, or a ranging market
+  const setup = bookSetup(book);
+  const c = bars[i].close;
+  if (setup === 'supertrend') {
+    const now = series.st[i];
+    const before = series.st[i - 1];
+    if (!now || !before || now.trend === before.trend) return null;
+    return { side: now.trend === 'BULLISH' ? 'BUY' : 'SELL', risk: Math.max(Math.abs(c - now.supertrend), 0.5 * atr), kind: 'supertrend' };
+  }
+  if (setup === 'keltner') {
+    const now = series.kc[i];
+    const before = series.kc[i - 1];
+    if (!now || !before) return null;
+    const p = bars[i - 1].close;
+    const risk = Math.max(Math.abs(c - now.middle), 0.5 * atr);
+    if (c > now.upper && p <= before.upper) return { side: 'BUY', risk, kind: 'keltner' };
+    if (c < now.lower && p >= before.lower) return { side: 'SELL', risk, kind: 'keltner' };
+    return null;
+  }
+  if (setup === 'breakout') {
+    // Channel of the 20 bars BEFORE bar i (a channel holding bar i can never be
+    // broken by its own close), and only the first close beyond it.
+    const up = series.upper;
+    const lo = series.lower;
+    if (i < 2 || up[i - 1] == null || up[i - 2] == null) return null;
+    const p = bars[i - 1].close;
+    if (c > up[i - 1] && p <= up[i - 2]) return { side: 'BUY', risk: BREAKOUT_STOP_ATR * atr, kind: 'breakout' };
+    if (c < lo[i - 1] && p >= lo[i - 2]) return { side: 'SELL', risk: BREAKOUT_STOP_ATR * atr, kind: 'breakout' };
+    return null;
+  }
+  const side = emaCrossAt(series.fast, series.slow, i);
+  return side ? { side, risk: TREND_STOP_ATR * atr, kind: 'cross' } : null;
+}
+
+export function emaSeries(closes, period) {
+  if (!closes.length) return [];
+  const k = 2 / (period + 1);
+  const out = [closes[0]];
+  for (let i = 1; i < closes.length; i++) out.push(closes[i] * k + out[i - 1] * (1 - k));
+  return out;
+}
+
+
+// ── Reversal detection ───────────────────────────────────────────────────────
+// The engine's own score follows momentum — RSI 70 counts as bullish — so on
+// its own it can never call a top or a bottom. These are the two reversal
+// prints the desk reads off closed bars, shared by the chart markers and the
+// signal generator:
+//   sweep      — the bar runs an ESTABLISHED swing high (low) — the extreme of
+//                the prior N bars, set at least SWING_AGE bars ago and not exceeded
+//                since — then closes back inside the range in the lower (upper)
+//                half of its own bar: resting liquidity taken and rejected.
+//                Without the age rule every bar of a steady trend "swept" the
+//                bar before it and the chart was a wall of arrows.
+//   exhaustion — RSI was stretched (>= 75 / <= 25) into the bar and the bar is
+//                the FIRST to close through the previous bar's low (high).
+export const REVERSAL_LOOKBACK = 20;
+const SWING_AGE = 3;
+
+export function reversalAt(candles, i, lookback = REVERSAL_LOOKBACK) {
+  if (!Array.isArray(candles) || i < Math.max(lookback, 15) || i >= candles.length) return null;
+  const c = candles[i];
+  const range = c.high - c.low;
+  if (!(range > 0)) return null;
+  let hi = -Infinity;
+  let lo = Infinity;
+  for (let j = i - lookback; j <= i - SWING_AGE; j++) {
+    if (candles[j].high > hi) hi = candles[j].high;
+    if (candles[j].low < lo) lo = candles[j].low;
+  }
+  let recentHi = -Infinity;
+  let recentLo = Infinity;
+  for (let j = i - SWING_AGE + 1; j < i; j++) {
+    if (candles[j].high > recentHi) recentHi = candles[j].high;
+    if (candles[j].low < recentLo) recentLo = candles[j].low;
+  }
+  if (recentHi <= hi && c.high > hi && c.close < hi && (c.high - c.close) / range >= 0.5) {
+    return { side: 'SHORT', kind: 'sweep', time: c.time, level: hi, extreme: c.high };
+  }
+  if (recentLo >= lo && c.low < lo && c.close > lo && (c.close - c.low) / range >= 0.5) {
+    return { side: 'LONG', kind: 'sweep', time: c.time, level: lo, extreme: c.low };
+  }
+  const prev = candles[i - 1];
+  const prev2 = candles[i - 2];
+  const rsi = calcRsi(candles.slice(0, i).map((x) => x.close));
+  if (rsi >= 75 && c.close < prev.low && c.close < c.open && prev.close >= prev2.low) {
+    return { side: 'SHORT', kind: 'exhaustion', time: c.time, level: prev.low, extreme: Math.max(c.high, prev.high), rsi };
+  }
+  if (rsi <= 25 && c.close > prev.high && c.close > c.open && prev.close <= prev2.high) {
+    return { side: 'LONG', kind: 'exhaustion', time: c.time, level: prev.high, extreme: Math.min(c.low, prev.low), rsi };
+  }
+  return null;
+}
+
+// Every reversal on CLOSED bars — the last bar is still forming and can un-print
+// a sweep before it closes, so it is never marked.
+export function findReversals(candles, lookback = REVERSAL_LOOKBACK) {
+  const out = [];
+  for (let i = 0; i < (candles?.length ?? 0) - 1; i++) {
+    const r = reversalAt(candles, i, lookback);
+    if (r) out.push(r);
+  }
+  return out;
+}
+
+// The setup a signal may act on: a reversal on one of the last `within` closed
+// bars that price has not already invalidated by trading through its extreme.
+export function latestReversal(candles, price, within = 3) {
+  const n = candles?.length ?? 0;
+  for (let i = n - 2; i >= Math.max(0, n - 1 - within); i--) {
+    const r = reversalAt(candles, i);
+    if (!r) continue;
+    const intact = r.side === 'SHORT' ? price < r.extreme : price > r.extreme;
+    return intact ? r : null;
+  }
+  return null;
+}
+
+export const reversalLabel = (r) => (r
+  ? `${r.side === 'SHORT' ? 'Bearish' : 'Bullish'} ${r.kind === 'sweep' ? 'liquidity-sweep' : 'RSI-exhaustion'} reversal`
+  : '');
+
+export function atrAt(candles, i, n = 14) {
+  if (i < n) return null;
+  let sum = 0;
+  for (let k = i - n + 1; k <= i; k++) {
+    const c = candles[k];
+    const p = candles[k - 1];
+    sum += Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close));
+  }
+  return sum / n;
+}
+
