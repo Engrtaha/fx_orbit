@@ -671,6 +671,8 @@ async function handle(req, res) {
   // OANDA practice account (server/broker.js): off unless configured; every
   // order comes from a click in the trade view. Errors come back as 502.
   if (url.pathname.startsWith('/api/broker/')) {
+    // Orders reach a brokerage account: this machine only, even with TV_ALLOW_LAN.
+    if (!isLoopback(req.socket.remoteAddress)) return json(res, 403, { ok: false, error: 'broker routes are local-only' });
     try {
       if (url.pathname === '/api/broker/status' && req.method === 'GET') return json(res, 200, { ok: true, ...(await brokerStatus()) });
       if (url.pathname === '/api/broker/trades' && req.method === 'GET') return json(res, 200, { ok: true, trades: await brokerTrades() });
@@ -694,6 +696,7 @@ async function handle(req, res) {
       limit,
       feed: url.searchParams.get('feed') || null,
       currency: url.searchParams.get('currency') || null,
+      impact: ['high', 'medium', 'low'].includes(url.searchParams.get('impact')) ? url.searchParams.get('impact') : null,
     });
     return json(res, 200, { ok: dbStatus() !== 'down', db: dbStatus(), count: await newsCount(), items });
   }

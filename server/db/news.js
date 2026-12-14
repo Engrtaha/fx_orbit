@@ -63,10 +63,11 @@ export async function saveNewsItems(items) {
   return stored;
 }
 
-export async function recentNews({ limit = 100, feed = null, currency = null } = {}) {
+export async function recentNews({ limit = 100, feed = null, currency = null, impact = null } = {}) {
   const where = [];
   const params = [];
   if (feed) { params.push(String(feed)); where.push(`feed = $${params.length}`); }
+  if (impact) { params.push(String(impact)); where.push(`impact = $${params.length}`); }
   if (currency) { params.push(String(currency).toUpperCase()); where.push(`$${params.length} = ANY(currencies)`); }
   params.push(Math.min(1000, Math.max(1, Number(limit) || 100)));
   const res = await query(

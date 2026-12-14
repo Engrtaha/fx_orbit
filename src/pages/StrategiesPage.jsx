@@ -436,7 +436,7 @@ export default function StrategiesPage() {
       const streams = [];
       for (const s of books) {
         const { trades } = await runBacktest(s);
-        streams.push({ id: s.id, title: s.title, trades });
+        streams.push({ id: s.id, title: s.title, symbol: s.pair, trades });
       }
       setTogether({ ...portfolioStats(streams), titles: books.map((s) => s.title), basis: armed.length ? 'armed' : 'passing' });
     } catch (err) {
@@ -817,6 +817,7 @@ export default function StrategiesPage() {
                 {together.books} {together.basis} strategies together ({together.titles.join(', ')}): {together.count} trades,{' '}
                 {signedR(together.totalR)} total, {signedR(together.avgR)}/trade · max drawdown {together.maxDrawdownR}R
                 (worst single book {together.worstSingleDrawdownR}R) · up to {together.maxOpen} positions open at once
+                {together.skippedSameSymbol > 0 && ` · ${together.skippedSameSymbol} entries skipped: another book held that pair`}
                 {together.correlations.length > 0 && ` · monthly correlation ${together.correlations.map((c) => `${c.a} / ${c.b} ${c.r}`).join(', ')}`}
               </p>
               <EquityChart points={together.curve} unit="R" height={110} label="Together" />

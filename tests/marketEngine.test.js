@@ -711,7 +711,7 @@ describe('armed reversal strategies', () => {
     engine.checkStrategies(s);
     expect(engine.getTrades().find((x) => x.strategyId === 'st-rev')).toBeUndefined();
 
-    book.backtest = { version: 2, passed: true, avgR: 0.4 };
+    book.backtest = { version: 3, passed: true, avgR: 0.4 };
     engine.reversalSeen = new Map();
     engine.syncStrategies([book]);
     engine.checkStrategies(s);
@@ -1004,7 +1004,7 @@ describe('armed trend strategies', () => {
     s.lastLiveMid = s.mid; // applyTvHistory(1H) leaves the 1m price alone
     const book = {
       id: 'st-trend', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'trend', rr: 2,
-      entryRules: ['Trade the 9/21 EMA cross'], riskRules: [], backtest: { version: 2, passed: true, avgR: 0.2 },
+      entryRules: ['Trade the 9/21 EMA cross'], riskRules: [], backtest: { version: 3, passed: true, avgR: 0.2 },
     };
     engine.syncStrategies([book]);
     engine.checkStrategies(s);
@@ -1058,7 +1058,7 @@ describe('armed breakout strategies', () => {
   const book = (over = {}) => ({
     id: 'st-bo', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'breakout', rr: 2,
     entryRules: ['Buy a close above the 20-bar Donchian high'], riskRules: [],
-    backtest: { version: 2, passed: true, setup: 'breakout', avgR: 0.2 }, ...over,
+    backtest: { version: 3, passed: true, setup: 'breakout', avgR: 0.2 }, ...over,
   });
   const cleanup = (s) => { engine.syncStrategies([]); engine.trades = []; s.liveTfs.delete('1H'); };
 
@@ -1075,7 +1075,7 @@ describe('armed breakout strategies', () => {
 
   it('do not trade on a pass recorded for a different rule', () => {
     const s = setup();
-    engine.syncStrategies([book({ id: 'st-old', backtest: { version: 2, passed: true, setup: 'trend' } })]);
+    engine.syncStrategies([book({ id: 'st-old', backtest: { version: 3, passed: true, setup: 'trend' } })]);
     engine.checkStrategies(s);
     engine.syncStrategies([book({ id: 'st-adx', adxFilter: true })]); // filter on, pass recorded without it
     engine.checkStrategies(s);
@@ -1085,7 +1085,7 @@ describe('armed breakout strategies', () => {
 
   it('skip the breakout when the ADX filter reads a ranging market', () => {
     const s = setup();
-    engine.syncStrategies([book({ adxFilter: true, backtest: { version: 2, passed: true, setup: 'breakout', adxFilter: true } })]);
+    engine.syncStrategies([book({ adxFilter: true, backtest: { version: 3, passed: true, setup: 'breakout', adxFilter: true } })]);
     engine.checkStrategies(s);
     expect(engine.getTrades().filter((x) => x.strategyId === 'st-bo')).toHaveLength(0);
     cleanup(s);
@@ -1129,7 +1129,7 @@ describe('forward test', () => {
   it('disarms an armed book whose live trades fall far short of its backtest', () => {
     seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
     const book = { id: 'st-fwd', pair: 'XAU/USD', armed: true, setup: 'trend', entryRules: [], riskRules: [],
-      backtest: { version: 2, passed: true, setup: 'trend', avgR: 0.4, sdR: 1, at: 1 } };
+      backtest: { version: 3, passed: true, setup: 'trend', avgR: 0.4, sdR: 1, at: 1 } };
     localStorage.setItem('fxorbit-strategies', JSON.stringify([book]));
     engine.syncStrategies([book]);
     engine.trades = Array.from({ length: 20 }, (_, k) => ({
@@ -1273,7 +1273,7 @@ describe('strategy entries only at a fresh close', () => {
     bars.push({ time: now, open: p * 1.028, high: p * 1.029, low: p * 1.027, close: p * 1.028 });
     engine.applyTvHistory('XAU/USD', '1H', bars);
     s.lastLiveMid = s.mid;
-    engine.syncStrategies([{ id: 'st-late', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'trend', rr: 2, entryRules: ['EMA cross'], riskRules: [], backtest: { version: 2, passed: true } }]);
+    engine.syncStrategies([{ id: 'st-late', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'trend', rr: 2, entryRules: ['EMA cross'], riskRules: [], backtest: { version: 3, passed: true } }]);
     engine.checkStrategies(s);
     expect(engine.getTrades().find((x) => x.strategyId === 'st-late')).toBeUndefined();
     engine.syncStrategies([]);

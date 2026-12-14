@@ -17,6 +17,8 @@ describe('OANDA practice account', () => {
     expect(orderBody({ symbol: 'EUR/USD', side: 'SELL', units: 1000, sl: 1.1, tp: 1.09 }).order).toMatchObject({
       type: 'MARKET', instrument: 'EUR_USD', units: '-1000', stopLossOnFill: { price: '1.1' }, takeProfitOnFill: { price: '1.09' },
     });
+    expect(orderBody({ symbol: 'EUR/USD', side: 'BUY', units: 1, sl: 1.0849123456 }).order.stopLossOnFill.price).toBe('1.08491');
+    expect(orderBody({ symbol: 'USD/JPY', side: 'BUY', units: 1, sl: 149.123456 }).order.stopLossOnFill.price).toBe('149.123');
     expect(() => orderBody({ symbol: 'EUR/USD', side: 'BUY', units: 1000 })).toThrow(/stop loss/);
     expect(() => orderBody({ symbol: 'EUR/USD', side: 'BUY', units: 0, sl: 1 })).toThrow(/units/);
   });

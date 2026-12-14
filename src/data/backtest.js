@@ -23,8 +23,9 @@ export const WALK_WINDOWS = 5;
 export const MIN_POSITIVE_WINDOWS = 3;
 // Bumped when the gate gets stricter: a pass recorded by an older gate no
 // longer arms a book, which then shows "Needs backtest" until it is re-run.
-// 2 = rolling windows (and long history where the bridge has it).
-export const BACKTEST_VERSION = 2;
+// 2 = rolling windows (and long history where the bridge has it);
+// 3 = swap, real spreads and the news pause (and sdR for the forward test).
+export const BACKTEST_VERSION = 3;
 // Forward test: once an armed book has FORWARD_MIN_TRADES live paper trades,
 // their average R is compared with what its backtest promised. More than
 // FORWARD_Z standard errors below it, and the book is disarmed — the live
@@ -201,7 +202,8 @@ export function backtestStrategy(book, candles, {
     const stopped = exit < last;
     const outcome = weekend ? 'weekend' : !trail && R >= rr ? 'tp' : trail && stopped && R >= 0 ? 'trail' : R < 0 && stopped ? 'sl' : 'time';
     const paid = Math.max(spread, Number(closed[i].spread) || 0);
-    const fin = swap ? swap(side, entry, closed[i].time, closed[exit].time) : null;
+    // Held from the entry (this bar's close, the next bar's open) to the exit bar.
+    const fin = swap ? swap(side, entry, closed[i + 1].time, closed[exit].time) : null;
     trades.push({
       time: closed[i].time, exitTime: closed[exit].time, side, kind, outcome,
       R: +(R - paid / risk + (fin ?? 0) / risk).toFixed(3),

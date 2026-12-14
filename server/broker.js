@@ -37,7 +37,10 @@ export function orderBody({ symbol, side, units, sl, tp }) {
   if (side !== 'BUY' && side !== 'SELL') throw new Error('side must be BUY or SELL');
   if (!(n >= 1 && n <= MAX_UNITS)) throw new Error(`units must be 1–${MAX_UNITS}`);
   if (!(Number(sl) > 0)) throw new Error('a stop loss is required');
-  const price = (v) => String(+Number(v).toPrecision(8));
+  // OANDA rejects prices finer than the instrument's precision: 3 decimals for
+  // JPY pairs and gold, 5 for other FX pairs and silver.
+  const dp = /_JPY$/.test(instrument) || instrument.startsWith('XAU') ? 3 : 5;
+  const price = (v) => String(+Number(v).toFixed(dp));
   const order = {
     type: 'MARKET', instrument, units: String(side === 'BUY' ? n : -n), timeInForce: 'FOK', positionFill: 'DEFAULT',
     stopLossOnFill: { price: price(sl), timeInForce: 'GTC' },

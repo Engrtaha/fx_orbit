@@ -159,8 +159,21 @@ export function rBuckets(rs, { step = 0.5, lo = -2, hi = 5 } = {}) {
 // equity (by exit time), its drawdown against the books' own, how many
 // positions were open at once, and how alike the books' monthly results were
 // (Pearson correlation; near 1 means one bet placed several times).
+// Live trading holds one open trade per instrument, so a book whose entry
+// lands while another book's trade on the same symbol is open is skipped
+// (`skippedSameSymbol`), as it would be live.
 export function portfolioStats(streams) {
-  const all = streams.flatMap((s) => s.trades.map((t) => ({ ...t, book: s.id })));
+  const busy = new Map(); // symbol -> exit time of the trade holding it
+  let skippedSameSymbol = 0;
+  const all = streams
+    .flatMap((s) => s.trades.map((t) => ({ ...t, book: s.id, symbol: s.symbol })))
+    .sort((a, b) => a.time - b.time)
+    .filter((t) => {
+      if (!t.symbol) return true;
+      if (t.time < (busy.get(t.symbol) ?? -Infinity)) { skippedSameSymbol += 1; return false; }
+      busy.set(t.symbol, t.exitTime ?? t.time);
+      return true;
+    });
   const byExit = [...all].sort((a, b) => (a.exitTime ?? a.time) - (b.exitTime ?? b.time));
   const curve = equitySeries(byExit.map((t) => ({ t: t.exitTime ?? t.time, r: t.R })));
   const maxDd = (pts) => -Math.min(0, ...pts.map((p) => p.dd));
@@ -196,6 +209,7 @@ export function portfolioStats(streams) {
     maxDrawdownR: +maxDd(curve).toFixed(2),
     worstSingleDrawdownR: +Math.max(0, ...streams.map((s) => maxDd(equitySeries([...s.trades].sort((p, q) => (p.exitTime ?? p.time) - (q.exitTime ?? q.time)).map((t) => ({ t: t.exitTime ?? t.time, r: t.R })))))).toFixed(2),
     maxOpen,
+    skippedSameSymbol,
     correlations: pairs,
     curve: sampleSeries(curve),
   };

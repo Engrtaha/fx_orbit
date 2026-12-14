@@ -71,7 +71,7 @@ export async function fetchBacktestBars(baseUrl, symbol, tf, { count = 5000, dee
 // backtest's news pause. Empty when the bridge or its archive is unavailable.
 export async function fetchHighImpactEvents(baseUrl) {
   try {
-    const body = await fetchJson(`${(baseUrl || '').replace(/\/$/, '')}/api/news/archive?feed=calendar&limit=1000`, { timeoutMs: 15_000 });
+    const body = await fetchJson(`${(baseUrl || '').replace(/\/$/, '')}/api/news/archive?feed=calendar&impact=high&limit=1000`, { timeoutMs: 15_000 });
     return (body.items ?? []).filter((i) => i.impact === 'high' && i.currency && Number.isFinite(i.time))
       .map((i) => ({ time: i.time, currency: String(i.currency).toUpperCase(), title: i.title }));
   } catch {

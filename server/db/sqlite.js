@@ -227,10 +227,11 @@ export async function saveNewsItems(items) {
 
 const parseList = (v) => { try { return JSON.parse(v ?? '[]'); } catch { return []; } };
 
-export async function recentNews({ limit = 100, feed = null, currency = null } = {}) {
+export async function recentNews({ limit = 100, feed = null, currency = null, impact = null } = {}) {
   const where = [];
   const params = [];
   if (feed) { where.push('feed = ?'); params.push(String(feed)); }
+  if (impact) { where.push('impact = ?'); params.push(String(impact)); }
   if (currency) {
     where.push('EXISTS (SELECT 1 FROM json_each(news_items.currencies) WHERE value = ?)');
     params.push(String(currency).toUpperCase());
