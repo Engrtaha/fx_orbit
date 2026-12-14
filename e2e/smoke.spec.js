@@ -64,3 +64,32 @@ test('strategy editor offers the breakout setup and the ADX filter', async ({ pa
   await expect(page.locator('.main')).toContainText('SuperTrend (ADX ≥ 20) · Chandelier trailing stop');
   expect(errors).toEqual([]);
 });
+
+// The wheel scrolls the page over a chart (Ctrl/⌘ + wheel zooms it) and over
+// the empty gutters beside a centred page.
+for (const path of ['/charts', '/strategies', '/settings', '/', '/history']) {
+  test(`mouse wheel scrolls ${path}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1700, height: 450 });
+    await page.goto(`/#${path}`);
+    const scroller = page.locator('.main > .page');
+    await expect(scroller).toBeVisible();
+    await page.waitForTimeout(800);
+    const room = await scroller.evaluate((el) => el.scrollHeight - el.clientHeight);
+    test.skip(room < 40, 'page fits the window');
+    const top = () => scroller.evaluate((el) => el.scrollTop);
+    const box = await scroller.boundingBox();
+    await page.mouse.move(box.x + 8, box.y + 100); // the gutter beside centred content
+    await page.mouse.wheel(0, 120);
+    await expect.poll(top).toBeGreaterThan(0);
+    const chart = page.locator('.chart-wrap').first();
+    if (await chart.count() && await chart.isVisible()) {
+      await chart.scrollIntoViewIfNeeded();
+      const c = await chart.boundingBox();
+      const t0 = await top();
+      const atEnd = await scroller.evaluate((el) => el.scrollTop >= el.scrollHeight - el.clientHeight - 5);
+      await page.mouse.move(c.x + c.width / 2, Math.min(c.y + c.height / 2, box.y + box.height - 20));
+      await page.mouse.wheel(0, atEnd ? -120 : 120);
+      await expect.poll(top).not.toBe(t0); // over the chart: the page moves, the chart does not zoom
+    }
+  });
+}

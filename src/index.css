@@ -89,6 +89,10 @@ body::after {
 .app {
   display: grid;
   grid-template-columns: 78px minmax(0, 1fr);
+  /* One row the height of the window. Without it the implicit row grew to the
+     page's full content height, body (overflow: hidden) clipped it, and no
+     page could scroll. */
+  grid-template-rows: minmax(0, 1fr);
   height: 100vh;
 }
 
@@ -99,6 +103,7 @@ body::after {
      above an empty remainder. */
   grid-template-rows: 72px minmax(0, 1fr);
   min-width: 0;
+  min-height: 0;
   gap: 0;
 }
 
@@ -530,6 +535,9 @@ table.watch { width: 100%; border-collapse: collapse; }
 }
 
 /* ── shared page scaffolding ─────────────────────────────────────────────── */
+/* Each page is the scroll container and spans the whole column: centred pages
+   centre their content with padding, not max-width + margin, so the wheel also
+   scrolls over the side gutters. */
 .page { padding: 20px 26px 30px; display: flex; flex-direction: column; gap: 18px; overflow-y: auto; }
 .page-head { display: flex; align-items: baseline; gap: 14px; }
 /* Render failure in one page: the shell stays up and says what broke. */
@@ -578,7 +586,7 @@ table.watch { width: 100%; border-collapse: collapse; }
 .stat-ic.cyan  { background: rgba(34, 211, 238, 0.1); color: var(--cyan); border-color: rgba(34, 211, 238, 0.28); }
 
 /* ── dashboard (overview) ────────────────────────────────────────────────── */
-.dash-page { max-width: 1280px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 18px; }
+.dash-page { padding-inline: max(26px, calc((100% - 1280px) / 2 + 26px)); display: flex; flex-direction: column; gap: 18px; }
 .dash-hero { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
 .dash-hello { font-family: var(--disp); font-size: 26px; font-weight: 700; margin: 0; color: var(--text); }
 .dash-sub { color: var(--muted); font-size: 13px; margin: 5px 0 0; }
@@ -628,7 +636,7 @@ table.watch { width: 100%; border-collapse: collapse; }
 .empty { padding: 36px 10px; text-align: center; color: var(--faint); font-size: 13px; }
 
 /* ── signals page ────────────────────────────────────────────────────────── */
-.signals-page { max-width: 900px; margin: 0 auto; width: 100%; }
+.signals-page { padding-inline: max(26px, calc((100% - 900px) / 2 + 26px)); }
 .sig-gen {
   display: flex; flex-direction: column; align-items: center; text-align: center;
   padding: 46px 28px 40px; gap: 16px;
@@ -757,7 +765,7 @@ table.watch { width: 100%; border-collapse: collapse; }
 .reason-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* ── charts page ─────────────────────────────────────────────────────────── */
-.charts-page { max-width: 1280px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 16px; }
+.charts-page { padding-inline: max(26px, calc((100% - 1280px) / 2 + 26px)); display: flex; flex-direction: column; gap: 16px; }
 .charts-page .strat-lead svg { color: var(--green); }
 .pair-chips { display: flex; flex-wrap: wrap; gap: 10px; }
 .pair-chip {
@@ -772,7 +780,7 @@ table.watch { width: 100%; border-collapse: collapse; }
   background: var(--green); color: #04211a; border-color: var(--green);
   box-shadow: 0 0 18px rgba(45, 212, 167, 0.35);
 }
-.charts-page .chart-panel { animation-delay: 60ms; }
+.charts-page .chart-panel { animation-delay: 60ms; flex-shrink: 0; } /* keep the 520px chart; the page scrolls instead */
 .charts-page .chart-wrap { min-height: 520px; }
 .chip {
   font-size: 10px; font-family: var(--ui); color: #9fb0cc;
@@ -919,7 +927,7 @@ table.watch { width: 100%; border-collapse: collapse; }
 }
 
 /* ── news page ───────────────────────────────────────────────────────────── */
-.news-page { max-width: 900px; margin: 0 auto; width: 100%; }
+.news-page { padding-inline: max(26px, calc((100% - 900px) / 2 + 26px)); }
 .news-lead { margin: 0; font-size: 12.5px; color: var(--muted); }
 
 .news-upload { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 36px 24px 32px; }
@@ -1008,7 +1016,7 @@ table.watch { width: 100%; border-collapse: collapse; }
   color: #06202b; background: linear-gradient(120deg, #22d3ee, #8b5cf6);
   box-shadow: 0 0 18px rgba(34, 211, 238, 0.3);
 }
-.strat-page { max-width: 1180px; margin: 0 auto; width: 100%; }
+.strat-page { padding-inline: max(26px, calc((100% - 1180px) / 2 + 26px)); }
 .strat-lead { margin: 0; font-size: 12.5px; color: var(--muted); }
 .strat-input { position: relative; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
 .strat-input.dragging { border-color: rgba(34, 211, 238, 0.5); }
@@ -1270,7 +1278,7 @@ select.inp { appearance: none; cursor: pointer; }
 .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
 
 /* ── settings page ───────────────────────────────────────────────────────── */
-.settings-page { max-width: 820px; margin: 0 auto; width: 100%; }
+.settings-page { padding-inline: max(26px, calc((100% - 820px) / 2 + 26px)); }
 .profile-card { display: flex; align-items: center; gap: 16px; padding: 20px 22px; }
 .profile-avatar {
   width: 52px; height: 52px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center;
@@ -1285,7 +1293,7 @@ select.inp { appearance: none; cursor: pointer; }
 .section-desc { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
 
 /* ── portfolio page ──────────────────────────────────────────────────────── */
-.portfolio-page { max-width: 1180px; margin: 0 auto; width: 100%; }
+.portfolio-page { padding-inline: max(26px, calc((100% - 1180px) / 2 + 26px)); }
 .pf-head { display: flex; justify-content: flex-end; }
 .portfolio-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; padding: 22px 26px; }
 .pf-stat .k { font-size: 11.5px; color: var(--muted); margin-bottom: 6px; }
@@ -1328,7 +1336,7 @@ select.inp { appearance: none; cursor: pointer; }
 .result-badge.loss { color: var(--red); background: rgba(251, 75, 106, 0.1); border: 1px solid rgba(251, 75, 106, 0.28); }
 
 /* ── sessions page ───────────────────────────────────────────────────────── */
-.sessions-page { max-width: 1180px; margin: 0 auto; width: 100%; }
+.sessions-page { padding-inline: max(26px, calc((100% - 1180px) / 2 + 26px)); }
 .sessions-clock { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 20px 24px; }
 .sessions-clock .k { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .sessions-clock .v { font-family: var(--mono); font-size: 26px; font-weight: 700; color: var(--ink); letter-spacing: 0.02em; }

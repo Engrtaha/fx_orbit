@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   createChart, createSeriesMarkers, CandlestickSeries, HistogramSeries, LineSeries, ColorType, CrosshairMode,
 } from 'lightweight-charts';
+import { wheelScrollsPage } from '../utils/chartWheel';
 import { Activity, Timer } from 'lucide-react';
 import {
   TIMEFRAMES, backtestReversals, barCloseIn, engine, findReversals, fmt, symbolMarketClosed, tfPeriodMs, volatilityPips,
@@ -210,7 +211,9 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
     });
     ro.observe(el);
 
+    const releaseWheel = wheelScrollsPage(el);
     return () => {
+      releaseWheel();
       ro.disconnect();
       try { chartCapture.last = chart.takeScreenshot().toDataURL('image/png'); } catch { /* chart already gone */ }
       chart.remove();

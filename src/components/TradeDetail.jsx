@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createChart, CandlestickSeries, ColorType, CrosshairMode, LineStyle, createSeriesMarkers,
 } from 'lightweight-charts';
+import { wheelScrollsPage } from '../utils/chartWheel';
 import { X } from 'lucide-react';
 import { engine, fmt } from '../data/marketEngine';
 import { Badges } from './shared';
@@ -156,7 +157,9 @@ export default function TradeDetail({ trade, onClose }) {
     });
     ro.observe(el);
 
+    const releaseWheel = wheelScrollsPage(el);
     return () => {
+      releaseWheel();
       ro.disconnect();
       chart.remove();
     };

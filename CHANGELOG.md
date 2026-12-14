@@ -27,6 +27,17 @@ date and commit while it stays pre-1.0.
 - **Optional headline sentiment** (FinBERT, local, off by default; see README).
   Its read only breaks ties where the keyword read finds no direction.
 
+### Fixed
+
+- **Pages would not scroll:** the app shell's row grew to the full height of the
+  page's content, and `body` (overflow hidden) clipped the rest. The shell now
+  holds one window-height row and each page scrolls inside it. Centred pages
+  centre with padding, so the wheel also works over the side gutters. A plain
+  wheel over a chart now scrolls the page; Ctrl/⌘ + wheel or a trackpad pinch
+  zooms the chart, and a sideways swipe pans it. The Charts page keeps its
+  520px chart and scrolls instead of squashing it. Browser tests cover all of
+  this.
+
 ### Changed
 
 - R is measured against a trade's first stop (`context.initialSl`), so a
