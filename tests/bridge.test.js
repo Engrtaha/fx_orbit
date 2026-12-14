@@ -1,0 +1,73 @@
+// The real bridge process end to end: access rules, the broker gate and the
+// trade archive. It imports the vendored TradingView build, which is not in
+// git (README: build it once), so this file skips where that build is missing.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+const vendorBuilt = fs.existsSync(path.resolve('server/vendor/Tradingview-API/dist/data/index.js'));
+const port = 5300 + Math.floor(Math.random() * 400);
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fxorbit-bridge-'));
+let proc;
+
+// node:http, not fetch: fetch drops a custom Host header, which the rebinding check needs.
+const req = (p, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
+  const r = http.request({ host: '127.0.0.1', port, path: p, method, headers: { Host: `localhost:${port}`, ...headers } }, (res) => {
+    let data = '';
+    res.on('data', (c) => { data += c; });
+    res.on('end', () => {
+      let parsed = null;
+      try { parsed = JSON.parse(data); } catch { /* not JSON */ }
+      resolve({ status: res.statusCode, body: parsed });
+    });
+  });
+  r.on('error', reject);
+  if (body) r.write(body);
+  r.end();
+});
+
+describe.skipIf(!vendorBuilt)('bridge process', () => {
+  beforeAll(async () => {
+    proc = spawn(process.execPath, ['server/index.js'], {
+      env: { ...process.env, TV_PORT: String(port), FXORBIT_DB_FILE: path.join(dir, 'bridge.db'), TV_ALLOW_LAN: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('bridge did not start')), 15000);
+      proc.stdout.on('data', (d) => { if (String(d).includes('listening')) { clearTimeout(t); resolve(); } });
+    });
+  }, 20000);
+
+  afterAll(() => {
+    proc?.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('refuses other websites even in LAN mode, and serves the terminal page', async () => {
+    expect((await req('/api/status', { headers: { Origin: 'https://evil.example' } })).status).toBe(403);
+    expect((await req('/api/status', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status).toBe(403);
+    const own = await req('/api/status', { headers: { Origin: 'http://localhost:5173' } });
+    expect(own.status).toBe(200);
+    expect(own.body.ok).toBe(true);
+  });
+
+  it('keeps the OANDA routes to JSON from this machine', async () => {
+    const form = await req('/api/broker/orders', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '{}' });
+    expect(form.status).toBe(403);
+    expect((await req('/api/broker/status', { headers: { Host: `evil.example:${port}` } })).status).toBe(403);
+    expect((await req('/api/broker/trades')).status).toBe(404); // removed route
+  });
+
+  it('stores trades and never reopens a closed one', async () => {
+    const t = { id: 'T-BRIDGE', symbol: 'XAU/USD', side: 'BUY', status: 'open', lots: 0.01, entry: 3000, sl: 2990, tp: 3020, openedAt: 1 };
+    const post = (trade) => req('/api/trades', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trades: [trade] }) });
+    expect((await post(t)).status).toBe(200);
+    await post({ ...t, status: 'closed', exit: 3020, pnl: 20, closedAt: 2 });
+    await post(t); // a stale tab
+    const got = await req('/api/trades?limit=10');
+    expect(got.body.trades.find((x) => x.id === 'T-BRIDGE')).toMatchObject({ status: 'closed', exit: 3020 });
+  });
+});
