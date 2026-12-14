@@ -4,6 +4,37 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-15 — Breakout setup, trend-strength filter, browser tests
+
+### Added
+
+- **Breakout setup** (Strategies → Edit → Setup): enters on the first close
+  beyond the previous 20-bar Donchian channel (the classic Turtle entry), stop
+  2×ATR, target at the book's R:R. Live trading and the backtest share one entry
+  rule (`trendEntry`), so they cannot drift apart.
+- **"Only when trending (ADX ≥ 20)"** option for trend and breakout books: skips
+  entries while Wilder's ADX(14) is below 20. It is off by default. Turning it on
+  disarms the book until it passes a new backtest.
+- ADX and Donchian come from [`trading-signals`](https://github.com/bennycode/trading-signals)
+  (MIT, no runtime dependencies). EMA and ATR stay the engine's own, so existing
+  books' stops and crosses are unchanged.
+- **Browser smoke test** (`npm run test:e2e`, Playwright + Chromium). Every page
+  must render without an uncaught error, sidebar clicks must navigate, and prices
+  must tick. It runs as a separate CI job.
+
+### Changed
+
+- An armed book trades only if its stored backtest pass is for the same setup
+  and filter it uses now.
+
+### Notes
+
+- The new rules were replayed on 5000 real bars of XAU/USD, EUR/USD, GBP/USD and
+  USD/JPY (15m, 1H, 4H). That is 60 combinations, and 11 passed the gate. Neither
+  the filter nor the breakout helps across the board. Their parameters are the
+  textbook values, fixed before testing. Treat a single pass as a candidate to
+  paper-trade, not proof: with 60 tries, a few passes are expected by luck.
+
 ## 2026-12-15 — Honest numbers and account risk limits
 
 ### Added

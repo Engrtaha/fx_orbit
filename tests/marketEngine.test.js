@@ -1021,6 +1021,66 @@ describe('armed trend strategies', () => {
   });
 });
 
+describe('armed breakout strategies', () => {
+  const setup = () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
+    engine.trades = [];
+    engine.strategyOpen = new Map();
+    engine.crossSeen = new Map();
+    const s = engine.getState('XAU/USD');
+    Object.assign(s, { tv: true, lastLiveMid: s.mid });
+    const p = s.mid;
+    const step = 3600;
+    const now = Math.floor(Date.now() / 1000 / step) * step;
+    // A tight range, then one closed bar far above its 20-bar high, then the bar forming.
+    const bars = [];
+    for (let i = 0; i < 40; i++) {
+      const c = p + (i % 2 ? 1 : -1) * p * 0.0003;
+      bars.push({ time: now - (41 - i) * step, open: c, high: c + p * 0.0005, low: c - p * 0.0005, close: c });
+    }
+    bars.push({ time: now - step, open: p, high: p * 1.012, low: p * 0.9995, close: p * 1.01 });
+    bars.push({ time: now, open: p * 1.01, high: p * 1.0105, low: p * 1.0095, close: p * 1.01 });
+    engine.applyTvHistory('XAU/USD', '1H', bars);
+    s.lastLiveMid = s.mid;
+    return s;
+  };
+  const book = (over = {}) => ({
+    id: 'st-bo', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'breakout', rr: 2,
+    entryRules: ['Buy a close above the 20-bar Donchian high'], riskRules: [],
+    backtest: { passed: true, setup: 'breakout', avgR: 0.2 }, ...over,
+  });
+  const cleanup = (s) => { engine.syncStrategies([]); engine.trades = []; s.liveTfs.delete('1H'); };
+
+  it('buy the first close beyond the prior 20-bar range with a 2×ATR stop', () => {
+    const s = setup();
+    engine.syncStrategies([book()]);
+    engine.checkStrategies(s);
+    const t = engine.getTrades().find((x) => x.strategyId === 'st-bo');
+    expect(t?.side).toBe('BUY');
+    expect(t.context).toMatchObject({ setup: 'breakout', adxFilter: false, tf: '1H' });
+    expect((t.tp - t.entry) / (t.entry - t.sl)).toBeCloseTo(2, 6);
+    cleanup(s);
+  });
+
+  it('do not trade on a pass recorded for a different rule', () => {
+    const s = setup();
+    engine.syncStrategies([book({ id: 'st-old', backtest: { passed: true, setup: 'trend' } })]);
+    engine.checkStrategies(s);
+    engine.syncStrategies([book({ id: 'st-adx', adxFilter: true })]); // filter on, pass recorded without it
+    engine.checkStrategies(s);
+    expect(engine.getTrades().filter((x) => x.source === 'Strategy')).toHaveLength(0);
+    cleanup(s);
+  });
+
+  it('skip the breakout when the ADX filter reads a ranging market', () => {
+    const s = setup();
+    engine.syncStrategies([book({ adxFilter: true, backtest: { passed: true, setup: 'breakout', adxFilter: true } })]);
+    engine.checkStrategies(s);
+    expect(engine.getTrades().filter((x) => x.strategyId === 'st-bo')).toHaveLength(0);
+    cleanup(s);
+  });
+});
+
 describe('higher-timeframe bars across a market closure', () => {
   it('restart at the session open and refetch the feed\'s own closed bar', async () => {
     const s = engine.getState('US100');

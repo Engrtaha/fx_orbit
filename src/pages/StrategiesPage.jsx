@@ -56,11 +56,11 @@ const SYSTEM_PROMPT = [
   'Analyze the trading strategy the user describes (text plus any attached screenshots, video frames, or document excerpts) and respond with ONLY a JSON object (no markdown) shaped:',
   '{"title":"short strategy name","pair":"best instrument symbol for it, e.g. XAU/USD",',
   '"analysis":["paragraph 1","paragraph 2"],"entryRules":["rule","rule","rule"],',
-  '"riskRules":["rule","rule","rule"],"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend"}',
+  '"riskRules":["rule","rule","rule"],"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout"}',
   'Mirror the direction the user describes exactly: a strategy that buys dips is a LONG strategy — never describe it as short.',
   '"rr" is the reward:risk target the user states (1:4.5 → 4.5), null when none is stated. "maxHoldHours" is the planned hold horizon',
   '(archive context, not an automatic time stop), null when none is stated. "setup" is "reversal" for strategies that enter on sweeps, rejections or exhaustion',
-  'against the move, "trend" for strategies that enter with it.',
+  'against the move, "breakout" for strategies that enter when price closes beyond a recent range or channel, "trend" for other strategies that enter with the move.',
   '"timeframes" lists the chart timeframes the strategy actually trades on (choose from 1m, 5m, 15m, 1H, 4H, 1D);',
   'send an empty array or omit it when the strategy is not timeframe-specific.',
 ].join(' ');
@@ -70,7 +70,7 @@ const MERGE_PROMPT = [
   'Merge the two strategies below into ONE book that preserves BOTH parents\' setups. Respond with ONLY a JSON object (no markdown) shaped:',
   '{"title":"short name for the merged book","pair":"single instrument symbol",',
   '"analysis":["paragraph 1","paragraph 2"],"entryRules":["rule"],"riskRules":["rule"],',
-  '"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend"}',
+  '"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout"}',
   'Keep EVERY rule that does not conflict, from BOTH parents: the merged book fires when EITHER parent\'s setup is fulfilled.',
   'When one parent trades long (bullish trend, green confirmation candle) and the other trades short (bearish trend, red confirmation candle), the merged book MUST contain BOTH a long setup and a short setup. Never reduce a two-sided book to one direction, and never copy only one parent.',
   'When two rules genuinely conflict, keep the stricter one and explain why in the analysis.',
@@ -210,8 +210,9 @@ function simulatedStrategy(text, snapshot) {
 }
 
 // "Reversal · R:R 1:4.5 · hold 4h" — the numbers the engine trades this book by.
+const SETUP_LABEL = { reversal: 'Reversal', trend: 'Trend', breakout: 'Breakout' };
 const tradeSummary = (s) => [
-  s.setup === 'reversal' ? 'Reversal' : 'Trend',
+  `${SETUP_LABEL[s.setup] ?? 'Trend'}${s.adxFilter && s.setup !== 'reversal' ? ' (ADX ≥ 20)' : ''}`,
   `R:R ${s.rr ? rrLabel(s.rr) : '1:2.5 (default)'}`,
   `hold ${s.holdHours ? `${+s.holdHours}h` : '4h (default)'}`,
 ].join(' · ');
@@ -227,7 +228,7 @@ const relTime = (ts) => {
 };
 
 // What the backtest ran on: anything that changes which trades the book takes.
-const tradingSig = (s) => JSON.stringify([s.pair, s.timeframes, s.rr, s.holdHours, s.setup, s.entryRules, s.riskRules]);
+const tradingSig = (s) => JSON.stringify([s.pair, s.timeframes, s.rr, s.holdHours, s.setup, !!s.adxFilter, s.entryRules, s.riskRules]);
 
 const pct = (x) => `${Math.round((x ?? 0) * 100)}%`;
 const signedR = (x) => `${x >= 0 ? '+' : ''}${(x ?? 0).toFixed(2)}R`;
@@ -335,6 +336,7 @@ export default function StrategiesPage() {
     rr: s.rr ?? '',
     holdHours: s.holdHours ?? '',
     setup: s.setup ?? 'trend',
+    adxFilter: !!s.adxFilter,
     analysis: s.analysis.join('\n'),
     entryRules: s.entryRules.join('\n'),
     riskRules: s.riskRules.join('\n'),
@@ -351,6 +353,7 @@ export default function StrategiesPage() {
       rr: edit.rr === '' ? null : Number(edit.rr),
       holdHours: edit.holdHours === '' ? null : Number(edit.holdHours),
       setup: edit.setup,
+      adxFilter: edit.adxFilter,
       analysis: lines(edit.analysis),
       entryRules: lines(edit.entryRules),
       riskRules: lines(edit.riskRules),
@@ -842,7 +845,13 @@ export default function StrategiesPage() {
               <select className="inp" value={edit.setup} onChange={(e) => setEdit({ ...edit, setup: e.target.value })}>
                 <option value="reversal">Reversal — enters on sweeps / exhaustion</option>
                 <option value="trend">Trend — enters with the move (EMA cross)</option>
+                <option value="breakout">Breakout — closes beyond the 20-bar range (Donchian)</option>
               </select>
+              <label className="adx-check">
+                <input type="checkbox" checked={edit.adxFilter} disabled={edit.setup === 'reversal'}
+                  onChange={(e) => setEdit({ ...edit, adxFilter: e.target.checked })} />
+                Only when trending (ADX ≥ 20)
+              </label>
             </div>
             <div className="field">
               <label>Reward : risk (1 : x)</label>

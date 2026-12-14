@@ -265,3 +265,12 @@ describe('bookDirections ignores direction words that name no trade', () => {
     expect(book.bookDirections({ entryRules: ['Go long above the long-term EMA'], riskRules: [] })).toEqual(['bull']);
   });
 });
+
+describe('ADX filter field', () => {
+  it('is on only when the record sets it to true', async () => {
+    const { normalizeStrategy } = await import('../src/data/strategyBook.js');
+    expect(normalizeStrategy({ adxFilter: true }).adxFilter).toBe(true);
+    expect(normalizeStrategy({ adxFilter: 'yes', entryRules: ['ADX above 25'] }).adxFilter).toBe(false);
+    expect(normalizeStrategy({ setup: 'breakout' }).setup).toBe('breakout');
+  });
+});

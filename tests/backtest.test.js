@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { seedStorage } from './setup.js';
 
 seedStorage({ pairs: ['XAU/USD'], defaultPair: 'XAU/USD' });
-const { backtestStrategy, backtestStats, monteCarloDrawdown, MIN_BACKTEST_TRADES } = await import('../src/data/marketEngine.js');
+const { backtestStrategy, backtestStats, monteCarloDrawdown, MIN_BACKTEST_TRADES, entrySeries, trendEntry } = await import('../src/data/marketEngine.js');
+const { bookSetup } = await import('../src/utils/riskReward.js');
 
 // A sine wave around 100: EMA 9/21 cross on every swing, with regular bars.
 const wave = (n, { period = 40, amp = 4, step = 900 } = {}) => Array.from({ length: n }, (_, i) => {
@@ -114,5 +115,58 @@ describe('trust checks', () => {
     expect(r.inSample.count + r.outOfSample.count).toBe(r.count);
     expect(r.outOfSample.count).toBeGreaterThan(0);
     expect(r.monteCarlo.runs).toBe(1000);
+  });
+});
+
+describe('breakout setup and ADX filter', () => {
+  // Flat range of 30 bars, then a staircase up: bar 30 is the first close above the range.
+  const range = (n = 30) => Array.from({ length: n }, (_, i) => ({
+    time: 1_700_000_000 + i * 900, open: 100, high: 100.5, low: 99.5, close: i % 2 ? 100.2 : 99.8,
+  }));
+  const climb = (bars, k) => {
+    for (let j = 0; j < k; j++) {
+      const c = 101 + j;
+      bars.push({ time: bars.at(-1).time + 900, open: c - 1, high: c + 0.1, low: c - 1.1, close: c });
+    }
+    return bars;
+  };
+  const bo = { setup: 'breakout' };
+
+  it('enters on the first close beyond the channel of the bars before it, once', () => {
+    const bars = climb(range(), 5);
+    const series = entrySeries(bo, bars);
+    const hits = bars.map((_, i) => trendEntry(bo, bars, i, series)).map((e, i) => (e ? [i, e.side, e.kind] : null)).filter(Boolean);
+    expect(hits).toEqual([[30, 'BUY', 'breakout']]);
+  });
+
+  it('reads ADX as 100 on a market that only rises (all +DM, no -DM)', () => {
+    const bars = climb(range(2), 60);
+    const { adx } = entrySeries({ setup: 'trend', adxFilter: true }, bars);
+    expect(adx.slice(0, 20).every((v) => v == null)).toBe(true); // warming up
+    expect(adx.at(-1)).toBeCloseTo(100, 6);
+  });
+
+  it('blocks trend entries while ADX is below 20', () => {
+    // Clean swings, then chop: a fast shallow wave still crosses the EMAs but has no trend strength.
+    const swings = wave(400);
+    const chop = wave(400, { period: 10, amp: 0.4 }).map((b, k) => ({ ...b, time: swings.at(-1).time + (k + 1) * 900 }));
+    const bars = [...swings, ...chop];
+    const plain = backtestStrategy(trend, bars, { maxBars: 10 });
+    const filtered = backtestStrategy({ ...trend, adxFilter: true }, bars, { maxBars: 10 });
+    expect(plain.trades.some((t) => t.time > swings.at(-1).time + 40 * 900)).toBe(true); // the chop does cross
+    expect(filtered.adxFilter).toBe(true);
+    expect(filtered.count).toBeLessThan(plain.count);
+    const { adx } = entrySeries({ ...trend, adxFilter: true }, bars.slice(0, -1));
+    for (const t of filtered.trades) expect(adx[(t.time - bars[0].time) / 900]).toBeGreaterThanOrEqual(20);
+  });
+
+  it('reports the setup it replayed', () => {
+    expect(backtestStrategy({ ...trend, setup: 'breakout' }, wave(800)).setup).toBe('breakout');
+  });
+
+  it('reads a breakout book from its text, reversal words first', () => {
+    expect(bookSetup({ entryRules: ['Buy a Donchian 20 breakout'] })).toBe('breakout');
+    expect(bookSetup({ entryRules: ['Fade the false breakout after a liquidity sweep'] })).toBe('reversal');
+    expect(bookSetup({ entryRules: ['Buy the 9/21 EMA cross'] })).toBe('trend');
   });
 });

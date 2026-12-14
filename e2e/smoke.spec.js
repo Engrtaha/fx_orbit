@@ -1,0 +1,60 @@
+import { expect, test } from '@playwright/test';
+
+const PAGES = ['/', '/signals', '/charts', '/history', '/news', '/strategies', '/portfolio', '/sessions', '/telegram', '/settings'];
+
+// Uncaught exceptions only: with no bridge running, failed fetch/WebSocket
+// calls to it are expected console noise, not bugs.
+const watchErrors = (page) => {
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  return errors;
+};
+
+for (const path of PAGES) {
+  test(`renders ${path}`, async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto(`/#${path}`);
+    await expect(page.locator('aside.sidebar')).toBeVisible();
+    await expect(page.locator('.main')).not.toContainText('Loading…', { timeout: 15_000 });
+    expect((await page.locator('.main').innerText()).trim().length).toBeGreaterThan(40);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('sidebar navigation responds to clicks', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/#/');
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await expect(page).toHaveURL(/#\/settings$/);
+  await page.locator('aside.sidebar a.nav-btn').nth(1).click();
+  await expect(page).not.toHaveURL(/#\/settings$/);
+  expect(errors).toEqual([]);
+});
+
+test('prices tick on the simulated feed', async ({ page }) => {
+  await page.goto('/#/');
+  const before = await page.locator('.main').innerText();
+  await expect.poll(async () => page.locator('.main').innerText(), { timeout: 10_000 }).not.toBe(before);
+});
+
+test('strategy editor offers the breakout setup and the ADX filter', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.addInitScript(() => {
+    if (localStorage.getItem('fxorbit-strategies')) return; // only on first load, so a save survives the reload
+    localStorage.setItem('fxorbit-strategies', JSON.stringify([{
+      id: 'e2e-book', title: 'E2E breakout', pair: 'XAU/USD', analysis: ['test'], entryRules: ['Buy the 20-bar breakout'],
+      riskRules: ['2 ATR stop'], timeframes: ['4H'], setup: 'trend',
+    }]));
+  });
+  await page.goto('/#/strategies');
+  await page.getByRole('button', { name: 'Edit' }).first().click();
+  const setup = page.locator('select').filter({ has: page.locator('option[value="breakout"]') });
+  const adx = page.getByLabel('Only when trending (ADX ≥ 20)');
+  await setup.selectOption('reversal');
+  await expect(adx).toBeDisabled(); // the filter does not apply to reversal books
+  await setup.selectOption('breakout');
+  await adx.check();
+  await page.getByRole('button', { name: /save/i }).first().click();
+  await expect(page.locator('.main')).toContainText('Breakout (ADX ≥ 20)');
+  expect(errors).toEqual([]);
+});

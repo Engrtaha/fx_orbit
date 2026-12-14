@@ -45,7 +45,7 @@ export const validHoldHours = (v) => {
   const n = Number(v);
   return v != null && v !== '' && Number.isFinite(n) && n > 0 && n <= 720 ? n : null;
 };
-export const SETUPS = ['reversal', 'trend'];
+export const SETUPS = ['reversal', 'trend', 'breakout'];
 
 // The book's final target: a plan that scales out ("partial at 1:2, runner to
 // 1:4.5") is aiming for the largest ratio it names. Accepts a strategy record,
@@ -102,10 +102,13 @@ export function strategyMaxHoldMs(strategy) {
 // it only hears about a reversal as a reason, never trades into it. Plain
 // "liquidity" is not a tell — trend books talk about "session liquidity" too.
 const REVERSAL_BOOK = /revers|sweep|stop[\s-]?run|liquidity\s+(?:grab|raid|hunt)|fade|mean[\s-]?reversion|exhaust|overbought|oversold|counter[\s-]?trend/i;
-export const isReversalBook = (strategy) => {
-  if (has(strategy, 'setup') && SETUPS.includes(strategy.setup)) return strategy.setup === 'reversal';
-  return REVERSAL_BOOK.test(asText(strategy));
-};
+// A book that enters when price closes beyond a recent range (Donchian / Turtle).
+const BREAKOUT_BOOK = /break[\s-]?out|donchian|turtle|channel\s+break/i;
+const setupOfText = (text) => (REVERSAL_BOOK.test(text) ? 'reversal' : BREAKOUT_BOOK.test(text) ? 'breakout' : 'trend');
+// The entry a book trades: its own setup field, else what its rule text says.
+export const bookSetup = (strategy) =>
+  (has(strategy, 'setup') && SETUPS.includes(strategy.setup) ? strategy.setup : setupOfText(asText(strategy)));
+export const isReversalBook = (strategy) => bookSetup(strategy) === 'reversal';
 
 // What the rule TEXT says, ignoring any explicit fields — how a record saved
 // before the fields existed gets them. The setup reads only the title and entry
@@ -117,7 +120,6 @@ export function fieldsFromText(s) {
   return {
     rr: strategyRewardRisk(text),
     holdHours: hold == null ? null : +(hold / 3600e3).toFixed(2),
-    setup: REVERSAL_BOOK.test([s?.title, ...(Array.isArray(s?.entryRules) ? s.entryRules : [s?.entryRules])].join('\n'))
-      ? 'reversal' : 'trend',
+    setup: setupOfText([s?.title, ...(Array.isArray(s?.entryRules) ? s.entryRules : [s?.entryRules])].join('\n')),
   };
 }

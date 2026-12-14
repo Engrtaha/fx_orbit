@@ -1,0 +1,18 @@
+import { defineConfig, devices } from '@playwright/test';
+
+// Browser smoke test: every page renders and responds to clicks in a real
+// Chromium. The bridge is not started, so pages run on the simulated feed.
+export default defineConfig({
+  testDir: 'e2e',
+  timeout: 30_000,
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI ? 'github' : 'list',
+  use: { baseURL: 'http://127.0.0.1:5199', screenshot: 'only-on-failure' },
+  // PW_CHANNEL=chrome uses an installed Google Chrome instead of Playwright's own build.
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], channel: process.env.PW_CHANNEL || undefined } }],
+  webServer: {
+    command: 'npx vite --host 127.0.0.1 --port 5199 --strictPort',
+    url: 'http://127.0.0.1:5199',
+    reuseExistingServer: !process.env.CI,
+  },
+});

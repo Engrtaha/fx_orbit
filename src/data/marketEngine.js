@@ -6,7 +6,8 @@
 import {
   accountBalance, contractSize, inAccount, isTradingPaused, loadSettings, saveSettings, stopTradingForToday, UNIVERSE, loadStrategies,
 } from './settings';
-import { isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
+import { ADX, DonchianChannels } from 'trading-signals';
+import { bookSetup, isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 
 export const TIMEFRAMES = ['1m', '5m', '15m', '1H', '4H', '1D'];
 
@@ -166,6 +167,14 @@ const pausedByNews = (source) => source !== 'News AI';
 // the bar before it has only just closed.
 const freshClose = (bars) => bars.length > 1 && Date.now() / 1000 - bars[bars.length - 1].time <= 120;
 const TREND_STOP_ATR = 1.4;
+// Breakout book: a close beyond the prior 20-bar Donchian channel (the classic
+// Turtle entry), stop 2×ATR (the Turtles' 2N). Trend-strength filter: Wilder's
+// ADX(14) at 20 or more. All conventional values, fixed before any backtest was
+// run — tuning them on the same few thousand bars the gate judges would fit noise.
+export const DONCHIAN_PERIOD = 20;
+const BREAKOUT_STOP_ATR = 2;
+export const ADX_PERIOD = 14;
+export const ADX_MIN = 20;
 // Pass thresholds. Common practice, not a standard: at least ~30 trades before
 // a result means anything, and a profit factor comfortably above 1 (a PF of
 // 1.01 is noise). Both are settings (backtestMinTrades, backtestMinProfitFactor).
@@ -218,6 +227,55 @@ export function monteCarloDrawdown(trades, { runs = 1000, seed = 7 } = {}) {
   }
   dds.sort((a, b) => a - b);
   return { p95DrawdownR: +dds[Math.floor(0.95 * (dds.length - 1))].toFixed(2), runs, reliable: rs.length >= 200 };
+}
+
+// Per-bar indicator series a trend or breakout book's entry reads. ADX and
+// Donchian come from trading-signals (checked against Tulip Indicators); EMA and
+// ATR stay the engine's own so existing stops and crosses are unchanged.
+export function entrySeries(book, bars) {
+  const out = {};
+  if (bookSetup(book) === 'breakout') {
+    const dc = new DonchianChannels(DONCHIAN_PERIOD);
+    out.upper = [];
+    out.lower = [];
+    for (const c of bars) {
+      const r = dc.update({ high: c.high, low: c.low }, false);
+      out.upper.push(r?.upper ?? null);
+      out.lower.push(r?.lower ?? null);
+    }
+  } else {
+    const closes = bars.map((c) => c.close);
+    out.fast = emaSeries(closes, EMA_FAST);
+    out.slow = emaSeries(closes, EMA_SLOW);
+  }
+  if (book?.adxFilter) {
+    const adx = new ADX(ADX_PERIOD);
+    out.adx = bars.map((c) => adx.update({ high: c.high, low: c.low, close: c.close }, false) ?? null);
+  }
+  return out;
+}
+
+// A trend or breakout book's entry on closed bar i: { side, risk, kind } with
+// risk in price units, or null. The one rule both checkStrategies and
+// backtestStrategy trade, so live and replay cannot drift apart.
+export function trendEntry(book, bars, i, series) {
+  const atr = atrAt(bars, i);
+  if (!(atr > 0)) return null;
+  if (series.adx && !(series.adx[i] >= ADX_MIN)) return null; // not warm yet, or a ranging market
+  if (bookSetup(book) === 'breakout') {
+    // Channel of the 20 bars BEFORE bar i (a channel holding bar i can never be
+    // broken by its own close), and only the first close beyond it.
+    const up = series.upper;
+    const lo = series.lower;
+    if (i < 2 || up[i - 1] == null || up[i - 2] == null) return null;
+    const c = bars[i].close;
+    const p = bars[i - 1].close;
+    if (c > up[i - 1] && p <= up[i - 2]) return { side: 'BUY', risk: BREAKOUT_STOP_ATR * atr, kind: 'breakout' };
+    if (c < lo[i - 1] && p >= lo[i - 2]) return { side: 'SELL', risk: BREAKOUT_STOP_ATR * atr, kind: 'breakout' };
+    return null;
+  }
+  const side = emaCrossAt(series.fast, series.slow, i);
+  return side ? { side, risk: TREND_STOP_ATR * atr, kind: 'cross' } : null;
 }
 
 function emaSeries(closes, period) {
@@ -1229,6 +1287,9 @@ class MarketEngine {
       // A book trades only after its own rule made money on past bars
       // (backtestStrategy, run when it is armed on the Strategies page).
       if (!st.armed || !st.backtest?.passed) continue;
+      // The pass must be for the rule the book trades now: a legacy book whose
+      // setup was re-read from its text, or a filter toggled without a rerun.
+      if ((st.backtest.setup && st.backtest.setup !== bookSetup(st)) || !!st.backtest.adxFilter !== !!st.adxFilter) continue;
       if (st.pair !== s.symbol) continue;
       if (this.strategyOpen.has(`${st.id}:${s.symbol}`)) continue;
 
@@ -1261,25 +1322,23 @@ class MarketEngine {
         const beyond = r.side === 'SHORT' ? r.extreme - s.mid : s.mid - r.extreme;
         slPips = Math.max((beyond + 0.25 * atr) / s.pip, (0.5 * atr) / s.pip, 3);
       } else {
-        // The EMA cross on the book's own timeframe, on closed bars, once per
-        // cross — the same rule backtestStrategy replays. It used to cross on
-        // 1m closes whatever timeframe the book named.
+        // The EMA cross (trend) or Donchian breakout on the book's own
+        // timeframe, on closed bars, once per signal bar — trendEntry, the same
+        // rule backtestStrategy replays.
         const tf = st.timeframes?.[0] ?? '15m';
         const all = this.liveCandles(s.symbol, tf) ?? [];
-        if (!freshClose(all)) continue; // the cross bar closed a while ago: too late to enter at its close
+        if (!freshClose(all)) continue; // the signal bar closed a while ago: too late to enter at its close
         const bars = all.slice(0, -1);
-        if (bars.length < 30) continue; // too little history for a meaningful cross
-        const closes = bars.map((c) => c.close);
+        // Too little history for a meaningful signal; ADX needs ~2×14 bars to warm up.
+        if (bars.length < (st.adxFilter ? 50 : 30)) continue;
         const i = bars.length - 1;
-        const cross = emaCrossAt(emaSeries(closes, EMA_FAST), emaSeries(closes, EMA_SLOW), i);
+        const e = trendEntry(st, bars, i, entrySeries(st, bars));
         this.crossSeen ??= new Map();
-        if (!cross || this.crossSeen.get(st.id) === bars[i].time) continue;
+        if (!e || this.crossSeen.get(st.id) === bars[i].time) continue;
         this.crossSeen.set(st.id, bars[i].time);
-        if ((cross === 'BUY' && !wantLong) || (cross === 'SELL' && !wantShort)) continue;
-        const atr = atrAt(bars, i);
-        if (!(atr > 0)) continue;
-        side = cross;
-        slPips = Math.max((TREND_STOP_ATR * atr) / s.pip, 3);
+        if ((e.side === 'BUY' && !wantLong) || (e.side === 'SELL' && !wantShort)) continue;
+        side = e.side;
+        slPips = Math.max(e.risk / s.pip, 3);
       }
       if (!side) continue;
 
@@ -1291,7 +1350,8 @@ class MarketEngine {
         slPips, tpPips: slPips * rr,
         maxHoldMs: strategyMaxHoldMs(st),
         context: {
-          setup: isReversalBook(st) ? 'reversal' : 'trend',
+          setup: bookSetup(st),
+          adxFilter: !!st.adxFilter,
           tf: st.timeframes?.[0] ?? '15m',
           rr,
           backtestAvgR: st.backtest?.avgR ?? null,
@@ -1455,9 +1515,7 @@ export function backtestStrategy(book, candles, {
   const dirs = book?.directions ?? [];
   const wantLong = !dirs.length || dirs.includes('bull');
   const wantShort = !dirs.length || dirs.includes('bear');
-  const closes = closed.map((c) => c.close);
-  const fast = reversal ? null : emaSeries(closes, EMA_FAST);
-  const slow = reversal ? null : emaSeries(closes, EMA_SLOW);
+  const series = reversal ? null : entrySeries(book, closed);
   const trades = [];
   let busyUntil = -1;
   for (let i = EMA_SLOW; i < closed.length - 1; i++) {
@@ -1476,8 +1534,11 @@ export function backtestStrategy(book, candles, {
       risk = Math.max(beyond + 0.25 * atr, 0.5 * atr, minRisk);
       kind = r.kind;
     } else {
-      side = emaCrossAt(fast, slow, i);
-      risk = Math.max(TREND_STOP_ATR * atr, minRisk);
+      const e = trendEntry(book, closed, i, series);
+      if (!e) continue;
+      side = e.side;
+      risk = Math.max(e.risk, minRisk);
+      kind = e.kind;
     }
     if (!side || (side === 'BUY' && !wantLong) || (side === 'SELL' && !wantShort)) continue;
     const dir = side === 'BUY' ? 1 : -1;
@@ -1519,7 +1580,8 @@ export function backtestStrategy(book, candles, {
   const outOfSample = backtestStats(trades.filter((t) => t.time >= splitTime));
   const all = backtestStats(trades, { ...criteria, outOfSample });
   return {
-    setup: reversal ? 'reversal' : 'trend',
+    setup: bookSetup(book),
+    adxFilter: !reversal && !!book?.adxFilter,
     rr,
     bars: closed.length,
     ...all,

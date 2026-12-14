@@ -27,3 +27,6 @@ dist-ssr
 data/*.db-journal
 data/*.db-wal
 data/*.db-shm
+# Playwright output
+test-results/
+playwright-report/

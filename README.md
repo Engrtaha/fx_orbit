@@ -13,6 +13,14 @@ its compiled `dist/`, which is not committed — build it once:
 (cd server/vendor/Tradingview-API && npm ci && npm run build)
 ```
 
+## Tests
+
+```bash
+npm test                          # unit tests (Vitest)
+npx playwright install chromium   # once, for the browser test
+npm run test:e2e                  # every page renders and responds in Chromium
+```
+
 ## Shared database (SQLite, in the repo)
 
 Trade history and the news archive live in **`data/fxorbit.db`**, a SQLite file
