@@ -117,6 +117,9 @@ body::after {
   border-right: 1px solid var(--border);
   background: rgba(5, 9, 18, 0.9);
   z-index: 30;
+  /* A short window (1080p at 150% is ~600px tall) must still reach Settings. */
+  overflow-y: auto;
+  min-height: 0;
 }
 
 .logo-mark {
@@ -532,6 +535,8 @@ table.watch { width: 100%; border-collapse: collapse; }
   .chart-panel { min-height: 520px; }
   .dash-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dash-grid { grid-template-columns: 1fr; }
+  /* The page scrolls here, so the nav stays put instead of scrolling away. */
+  .sidebar { position: sticky; top: 0; height: 100vh; }
 }
 
 /* ── shared page scaffolding ─────────────────────────────────────────────── */

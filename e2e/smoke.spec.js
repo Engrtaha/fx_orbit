@@ -118,3 +118,16 @@ test('an emptied daily loss limit is refused, and reset asks first', async ({ pa
   await page.getByRole('button', { name: 'Reset to defaults' }).click();
   await expect.poll(() => asked).toContain('API keys, the Telegram bot, your balance and account start are kept');
 });
+
+test('the Settings link is reachable in a short window', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.goto('/#/');
+  const link = page.getByRole('link', { name: 'Settings' });
+  // A mouse wheel over the sidebar, as a user would (scrollIntoView can move
+  // an overflow:hidden page that no wheel can).
+  await page.mouse.move(30, 300);
+  await page.mouse.wheel(0, 600);
+  await expect(link).toBeInViewport({ ratio: 1 });
+  await link.click();
+  await expect(page).toHaveURL(/#\/settings$/);
+});

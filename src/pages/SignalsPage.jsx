@@ -418,7 +418,10 @@ export default function SignalsPage() {
         {openTrades.map((trade) => {
           const s = engine.getState(trade.symbol);
           const dec = s?.decimals ?? 5;
-          const mark = s?.mid ?? trade.entry;
+          // Only a live price marks a trade; with the feed down s.mid is the
+          // simulated walk and its P&L would be invented.
+          const livePrice = engine.lastLivePrice(s);
+          const mark = livePrice ?? trade.entry;
           const live = engine.pnlAt(trade, mark);
           const pips = +live.pips.toFixed(1);
           const pnl = +live.pnl.toFixed(2);
@@ -436,9 +439,11 @@ export default function SignalsPage() {
                 </span>
                 <b className="sig-row-sym">{trade.symbol}</b>
                 <span className="panel-sub">{trade.source || 'Manual'} · {trade.id}</span>
-                <span className={`num ${pips >= 0 ? 'up' : 'down'}`} style={{ marginLeft: 'auto' }}>
-                  {pips >= 0 ? '+' : ''}{pips}p · {pnl >= 0 ? '+' : '-'}${Math.abs(pnl).toFixed(2)}
-                </span>
+                {livePrice != null ? (
+                  <span className={`num ${pips >= 0 ? 'up' : 'down'}`} style={{ marginLeft: 'auto' }}>
+                    {pips >= 0 ? '+' : ''}{pips}p · {pnl >= 0 ? '+' : '-'}${Math.abs(pnl).toFixed(2)}
+                  </span>
+                ) : <span className="num dim" style={{ marginLeft: 'auto' }}>no live price</span>}
               </div>
               <div className="ot-levels">
                 <div className="ot-box"><span>Entry</span><b>{fmt(trade.entry, dec)}</b></div>
@@ -447,11 +452,11 @@ export default function SignalsPage() {
               </div>
               <div className="sig-prog"><i style={{ width: `${Math.round(frac * 100)}%` }} /></div>
               <div className="sig-row-foot">
-                {trade.tp > 0 && <span>to TP {(Math.abs(trade.tp - mark) / pip).toFixed(1)}p</span>}
-                <span>to SL {(Math.abs(trade.sl - mark) / pip).toFixed(1)}p</span>
+                {livePrice != null && trade.tp > 0 && <span>to TP {(Math.abs(trade.tp - mark) / pip).toFixed(1)}p</span>}
+                {livePrice != null && <span>to SL {(Math.abs(trade.sl - mark) / pip).toFixed(1)}p</span>}
                 <span>opened {ago(trade.openedAt)}</span>
                 <span>{Number(trade.lots || 0).toFixed(4)} lots</span>
-                <span>{s ? `live ${fmt(mark, dec)}` : 'price unavailable'}</span>
+                <span>{livePrice != null ? `live ${fmt(livePrice, dec)}` : 'price unavailable'}</span>
               </div>
               <div className="sig-row-actions">
                 <button className="btn ghost sm" disabled={closingId === trade.id} onClick={() => closePosition('trade', trade)}>
