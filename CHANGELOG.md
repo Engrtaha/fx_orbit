@@ -33,6 +33,18 @@ date and commit while it stays pre-1.0.
 - **Optional OANDA practice account:** an open paper trade can be mirrored on
   click, practice server only.
 
+### Notes
+
+- Lab rerun with all of this (swap, real spreads, news pause, 8 years of 4H,
+  5 years of 1H): 4 pairs × 1H/4H × 9 rule versions = 72 combinations, **2
+  passed**: USD/JPY SuperTrend on 1H (483 trades) and on 4H (264 trades).
+  - Every gold 4H pass from the 2023–2026 data failed on 8 years with real
+    costs. The closest was Keltner at profit factor 1.17.
+  - Real spreads: gold's median is 4.2 pips at bar close against the 2.4
+    configured; EUR/USD's is 0.3 against 0.6 (the wider one is charged).
+  - Two passes in 72 tries is about what luck alone could produce. Paper-trade
+    them through the forward test before trusting either.
+
 ### Changed
 
 - `marketEngine.js` is split into `rules.js` (shared trading rules),
