@@ -1182,6 +1182,35 @@ describe('Chandelier trailing stop', () => {
   });
 });
 
+describe('background tab', () => {
+  it('runs strategy checks on the clock and on feed candles, not every 8th tick', () => {
+    seedStorage({ pairs: ['XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
+    const s = engine.getState('XAU/USD');
+    Object.assign(s, { tv: true, lastLiveMid: s.mid, cadenceAt: 0 });
+    const ran = [];
+    const orig = engine.checkStrategies;
+    engine.checkStrategies = (st) => { ran.push(st.symbol); };
+    try {
+      // A hidden tab: one timer a minute. Each of those ticks is due.
+      for (let k = 0; k < 3; k++) {
+        vi.setSystemTime(Date.now() + 60_000);
+        engine.tick();
+      }
+      expect(ran.filter((x) => x === 'XAU/USD')).toHaveLength(3);
+      // A feed candle a minute later runs it without any timer.
+      vi.setSystemTime(Date.now() + 60_000);
+      const t = Math.floor(Date.now() / 60000) * 60;
+      engine.applyTvCandle('XAU/USD', '1m', { time: t, open: s.mid, high: s.mid, low: s.mid, close: s.mid });
+      expect(ran.filter((x) => x === 'XAU/USD')).toHaveLength(4);
+      // ...but not again within the cadence.
+      engine.applyTvCandle('XAU/USD', '1m', { time: t, open: s.mid, high: s.mid, low: s.mid, close: s.mid });
+      expect(ran.filter((x) => x === 'XAU/USD')).toHaveLength(4);
+    } finally {
+      engine.checkStrategies = orig;
+    }
+  });
+});
+
 describe('slippage on paper fills', () => {
   it('slips the entry and a stop by the configured share of the spread, never a target', () => {
     seedStorage({ pairs: ['XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000, slippageSpreads: 0.5 });

@@ -157,6 +157,8 @@ export const newTradeId = () =>
 // A trade whose last exit check is older than this was not watched in between
 // (sleep, feed outage, throttled tab): its stop fills at the level, not the gap.
 const UNWATCHED_MS = 3 * 60_000;
+// How often strategy entries, trailing stops and the daily limit are checked.
+const CADENCE_MS = 7_000;
 
 class MarketEngine {
   constructor() {
@@ -274,12 +276,26 @@ class MarketEngine {
     s.confidence = Math.min(97, 54 + Math.abs(score) * 10);
   }
 
+  // Strategy entries and trailing stops run every few seconds per symbol, timed
+  // by the clock, not by counting ticks: a hidden tab gets about one timer a
+  // minute, and counting 8 of those put entries 8 minutes apart against a
+  // 2-minute entry window. Feed messages also run it (applyTvCandle).
+  runCadence(s, now = Date.now()) {
+    if (now - (s.cadenceAt ?? 0) < CADENCE_MS) return;
+    s.cadenceAt = now;
+    this.trailStops(s);
+    this.checkStrategies(s);
+  }
+
   tick() {
     this.tickCount += 1;
-    const cadence = this.tickCount % 8 === 0;
+    const now = Date.now();
     // Open losses count toward the daily limit, so it can trip with nothing new
     // being opened; checked every few seconds, not every tick.
-    if (cadence) this.checkDailyLoss();
+    if (now - (this.dailyCheckedAt ?? 0) >= CADENCE_MS) {
+      this.dailyCheckedAt = now;
+      this.checkDailyLoss();
+    }
     const nowSec = Math.floor(Date.now() / 1000);
     for (const s of this.states.values()) {
       if (s.tv) {
@@ -294,7 +310,7 @@ class MarketEngine {
         if (live != null && this.bookOpenFor(s)) {
           this.checkTradeExits(s, live);
           this.maybeAutoTrade(s);
-          if (cadence) { this.trailStops(s); this.checkStrategies(s); }
+          this.runCadence(s, now);
         }
         continue;
       }
@@ -594,6 +610,13 @@ class MarketEngine {
     if (this.bookOpenFor(s)) {
       this.checkTradeExits(s, c.close, c);
       this.maybeAutoTrade(s);
+      this.runCadence(s);
+    }
+    // Signal exits too (App sets the hook; signalEngine imports this module).
+    const now = Date.now();
+    if (this.afterCandle && now - (this.afterCandleAt ?? 0) >= 1000) {
+      this.afterCandleAt = now;
+      this.afterCandle();
     }
     this.scheduleEmit();
   }

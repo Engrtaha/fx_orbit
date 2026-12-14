@@ -74,9 +74,12 @@ function startTrading() {
   syncTvFeed();
   const unsubSettings = subscribeSettings(() => syncTvFeed());
   const sigTimer = setInterval(() => { void tickSignals(); }, 1000);
+  // A hidden tab runs that timer about once a minute; feed messages keep coming.
+  engine.afterCandle = () => { void tickSignals(); };
   const stopTradeSync = startTradeSync();
   const stopNewsWatch = startNewsWatch();
   return () => {
+    engine.afterCandle = null;
     unsubSettings();
     clearInterval(sigTimer);
     stopTradeSync();
