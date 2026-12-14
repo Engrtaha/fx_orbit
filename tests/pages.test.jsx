@@ -82,6 +82,14 @@ describe('trade detail window', () => {
   });
 });
 
+describe('prop-firm panel', () => {
+  it('checks the current account against a challenge', async () => {
+    const t = text(await render('/portfolio', 'PortfolioPage'));
+    expect(t).toContain('Prop-firm challenge check');
+    expect(t).toMatch(/IN PROGRESS — Needs/); // +$11.25 on $126 is 8.9%, short of 10% and of 4 days
+  });
+});
+
 describe('pages say what they count', () => {
   it('History explains that its totals start at the account start, and that saved trades are not loaded', async () => {
     const t = text(await render('/history', 'HistoryPage'));

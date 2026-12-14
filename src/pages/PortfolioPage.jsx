@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PROP_PRESETS, propCheck } from '../utils/propFirm';
 import { money, signed } from '../utils/format';
 import { ArchiveNotice } from '../components/shared';
 import { readNumber, MAX_RISK_PCT } from '../utils/fields';
@@ -334,7 +335,36 @@ export default function PortfolioPage() {
         )}
       </section>
 
+      <PropFirmPanel settings={settings} />
+
       {toast && <div className="toast" role="status"><Check size={14} /> {toast}</div>}
     </div>
+  );
+}
+
+// The current account's closed trades against a funded-account challenge.
+function PropFirmPanel({ settings }) {
+  const [preset, setPreset] = useState(Object.keys(PROP_PRESETS)[0]);
+  const rules = { balance: Number(settings.initialBalance) || 0, ...PROP_PRESETS[preset] };
+  // Cheap over a few thousand trades; the parent re-renders when one closes.
+  const result = propCheck(engine.accountTrades(settings), rules);
+  return (
+    <section className="panel rise prop-panel">
+      <div className="panel-head">
+        <span className="panel-title">Prop-firm challenge check</span>
+        <select className="inp sm" aria-label="Challenge rules" value={preset} onChange={(e) => setPreset(e.target.value)}>
+          {Object.keys(PROP_PRESETS).map((k) => <option key={k}>{k}</option>)}
+        </select>
+      </div>
+      <p className={`prop-status ${result.status.replace(' ', '-')}`} role="status">
+        <b>{result.status.toUpperCase()}</b> — {result.reason}
+      </p>
+      <p className="dim prop-rules">
+        Target {rules.target}% · daily loss {rules.dailyLoss}% · {rules.trailing ? 'trailing' : 'maximum'} loss {rules.maxLoss}% ·
+        at least {rules.minDays} trading days · on ${rules.balance.toLocaleString()} from the account start.
+        {result.days != null && ` So far: ${result.gainPct >= 0 ? '+' : ''}${result.gainPct}% over ${result.days} day${result.days === 1 ? '' : 's'}.`}
+        {' '}Checked on closed trades (days start at midnight Prague time), so an open trade's worst moment inside a day is not seen.
+      </p>
+    </section>
   );
 }
