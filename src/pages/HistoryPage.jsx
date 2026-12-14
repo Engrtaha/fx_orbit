@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { TrendingUp, Percent, Layers, Activity, Sigma, Lightbulb } from 'lucide-react';
-import { GROUPINGS, breakdown, journalStats } from '../utils/tradeStats';
+import { TrendingUp, Percent, Layers, Activity, Sigma, Lightbulb, BarChart3, Crosshair } from 'lucide-react';
+import { GROUPINGS, breakdown, equitySeries, journalStats, rBuckets, tradeR } from '../utils/tradeStats';
+import { EquityChart, ExcursionScatter, RHistogram } from '../components/TradeCharts';
 import { engine, fmt } from '../data/marketEngine';
 import { Badges } from '../components/shared';
 import TradeDetail from '../components/TradeDetail';
@@ -17,40 +18,18 @@ function timeAgo(ts) {
   return `${Math.round(h / 24)}d ago`;
 }
 
-function EquityCurve({ trades }) {
-  const closed = trades
-    .filter((t) => t.status === 'closed')
-    .slice()
-    .sort((a, b) => a.closedAt - b.closedAt);
-  let pts = null;
-  if (closed.length >= 2) {
-    let cum = 0;
-    const data = closed.map((t) => ({ t: t.closedAt, v: (cum += t.pnl) }));
-    const min = Math.min(0, ...data.map((d) => d.v));
-    const max = Math.max(1, ...data.map((d) => d.v));
-    const W = 600, H = 130, P = 8;
-    const path = data.map((d, i) => {
-      const x = P + (i / (data.length - 1)) * (W - 2 * P);
-      const y = H - P - ((d.v - min) / (max - min)) * (H - 2 * P);
-      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
-    pts = { path, end: data[data.length - 1].v, W, H, zero: H - P - ((0 - min) / (max - min)) * (H - 2 * P) };
-  }
+// Cumulative P&L of the closed book, in time order, with its drawdown.
+function accountCurve(trades) {
+  const closed = trades.filter((t) => t.status === 'closed').sort((a, b) => a.closedAt - b.closedAt);
+  return equitySeries(closed.map((t) => ({ t: t.closedAt, r: Number(t.pnl) || 0 })));
+}
 
-  if (!pts) return <div className="eq-empty">Close more trades to draw the equity curve.</div>;
-  return (
-    <svg viewBox={`0 0 ${pts.W} ${pts.H}`} className="eq-chart" preserveAspectRatio="none">
-      <line x1="0" y1={pts.zero} x2={pts.W} y2={pts.zero} stroke="rgba(148,163,184,0.2)" strokeDasharray="3 4" />
-      <path d={`${pts.path} L${pts.W - 8},${pts.H} L8,${pts.H} Z`} fill="url(#eqfill)" opacity="0.5" />
-      <path d={pts.path} fill="none" stroke={pts.end >= 0 ? '#2dd4a7' : '#fb4b6a'} strokeWidth="2" strokeLinejoin="round" />
-      <defs>
-        <linearGradient id="eqfill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={pts.end >= 0 ? '#2dd4a7' : '#fb4b6a'} stopOpacity="0.35" />
-          <stop offset="100%" stopColor={pts.end >= 0 ? '#2dd4a7' : '#fb4b6a'} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-    </svg>
-  );
+// Best and worst move of each closed trade that recorded them (MFE/MAE, in R).
+function excursionDots(trades) {
+  return trades
+    .filter((t) => t.status === 'closed' && Number.isFinite(t.context?.mfeR) && Number.isFinite(t.context?.maeR) && tradeR(t) != null)
+    .slice(0, 400)
+    .map((t) => ({ id: t.id, mfe: t.context.mfeR, mae: t.context.maeR, r: +tradeR(t).toFixed(2) }));
 }
 
 // The win rate only means something next to the rate needed to break even at
@@ -170,10 +149,27 @@ export default function HistoryPage() {
       <section className="panel eq-panel rise">
         <div className="panel-head">
           <span className="panel-title"><TrendingUp size={14} /> Equity Curve</span>
-          <span className="panel-sub">cumulative P&amp;L across closed trades</span>
+          <span className="panel-sub">cumulative P&amp;L across closed trades, drawdown from its peak below</span>
         </div>
-        <EquityCurve trades={trades} />
+        <EquityChart points={accountCurve(trades)} unit="USD" label="Net P&L" />
       </section>
+
+      <div className="tc-row">
+        <section className="panel eq-panel rise">
+          <div className="panel-head">
+            <span className="panel-title"><BarChart3 size={14} /> Results in R</span>
+            <span className="panel-sub">a few big winners or many small ones?</span>
+          </div>
+          <RHistogram buckets={rBuckets(trades.filter((t) => t.status === 'closed').map(tradeR).filter((r) => r != null))} />
+        </section>
+        <section className="panel eq-panel rise">
+          <div className="panel-head">
+            <span className="panel-title"><Crosshair size={14} /> Best vs worst move</span>
+            <span className="panel-sub">is the stop too tight, are winners cut early?</span>
+          </div>
+          <ExcursionScatter dots={excursionDots(trades)} />
+        </section>
+      </div>
 
       <WhatWorks trades={trades} grouping={grouping} onGrouping={setGrouping} />
 

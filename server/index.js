@@ -17,6 +17,8 @@ import {
 import {
   TF_TO_TV, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES, BACKTEST_MAX_CANDLES,
 } from './feed.js';
+import { deepCandles, deepInstrument } from './history.js';
+import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
 import {
   backend, initDb, closeDb, dbStatus,
   saveNewsItems, recentNews, newsCount, saveTrades, loadTrades, tradeCount,
@@ -465,7 +467,7 @@ async function newsFeed({ sources, token, newsProvider, topics, category, from, 
   const nowSec = Math.floor(Date.now() / 1000);
   const past = deduped.filter((i) => i.time <= nowSec).sort((a, b) => b.time - a.time);
   const future = deduped.filter((i) => i.time > nowSec).sort((a, b) => a.time - b.time);
-  return { items: [...past, ...future].slice(0, 200), warnings, meta };
+  return { items: await scoreHeadlines([...past, ...future].slice(0, 200)), warnings, meta };
 }
 
 const json = (res, code, body) => {
@@ -557,6 +559,7 @@ async function handle(req, res) {
       sockets: wss.clients.size,
       db: dbStatus(),
       dbBackend: backend,
+      sentiment: sentimentStatus(),
     });
   }
 
@@ -584,10 +587,26 @@ async function handle(req, res) {
     // chart keeps MAX_CANDLES.
     const cap = url.searchParams.get('backtest') === '1' ? BACKTEST_MAX_CANDLES : MAX_CANDLES;
     const count = Math.min(cap, Math.max(1, Number(url.searchParams.get('count')) || HISTORY_COUNT));
+    // deep=1 (backtests): years of FX/metal history from Dukascopy when it
+    // carries the pair and timeframe; TradingView's bars otherwise, or when that
+    // download fails — the reply says which in `source` and why in `warning`.
+    let warning = null;
+    if (cap === BACKTEST_MAX_CANDLES && url.searchParams.get('deep') === '1') {
+      try {
+        const instrument = await deepInstrument(symbol, tf);
+        if (instrument) {
+          const candles = await deepCandles(symbol, tf, instrument);
+          if (candles.length > count) return json(res, 200, { ok: true, symbol, tf, source: 'dukascopy', candles });
+          warning = `Dukascopy returned only ${candles.length} bars`;
+        }
+      } catch (err) {
+        warning = `Long history unavailable (${String(err?.message ?? err).slice(0, 160)})`;
+      }
+    }
     try {
       const tvSymbol = toTvSymbol(symbol);
       const candles = await getCandles({ symbol: tvSymbol, timeframe: TF_TO_TV[tf], count });
-      return json(res, 200, { ok: true, symbol, tvSymbol, tf, candles: normHistory(candles, cap) });
+      return json(res, 200, { ok: true, symbol, tvSymbol, tf, source: 'tradingview', warning, candles: normHistory(candles, cap) });
     } catch (err) {
       return json(res, 502, { ok: false, error: String(err?.message ?? err) });
     }
@@ -839,6 +858,7 @@ server.on('listening', () => {
   console.log('[tv-bridge] WS: /ws  { type: "subscribe", symbols, tfs }');
   console.log(`[tv-bridge] Access: ${ALLOW_LAN ? 'LAN enabled (TV_ALLOW_LAN=1)' : 'loopback clients and the terminal page only'}`);
   void initDb();
+  if (sentimentEnabled()) void scoreHeadlines([]); // start loading the model now, not on the first news request
 });
 
 // Release the port and the socket pool on the way out, so restarting the dev

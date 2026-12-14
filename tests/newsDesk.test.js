@@ -371,3 +371,13 @@ describe('headline tone', () => {
     expect(a.read).toEqual({ symbol: 'XAU/USD', direction: 'bearish' });
   });
 });
+
+describe('model sentiment as a tie-breaker', () => {
+  it('counts only where the keyword read has no direction', () => {
+    const base = { kind: 'headline', title: 'ECB officials meet on inflation outlook', impact: 'high', currencies: ['EUR'] };
+    expect(mod.deskAnalysis(base).sentiment).toBe('neutral');
+    expect(mod.deskAnalysis({ ...base, modelSentiment: 'bearish' }).sentiment).toBe('bearish');
+    const worded = { ...base, title: 'Euro surges after strong inflation data' };
+    expect(mod.deskAnalysis({ ...worded, modelSentiment: 'bearish' }).sentiment).toBe(mod.deskAnalysis(worded).sentiment);
+  });
+});

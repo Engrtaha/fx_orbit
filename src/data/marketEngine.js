@@ -6,7 +6,7 @@
 import {
   accountBalance, contractSize, inAccount, isTradingPaused, loadSettings, saveSettings, stopTradingForToday, UNIVERSE, loadStrategies,
 } from './settings';
-import { ADX, DonchianChannels } from 'trading-signals';
+import { ADX, ChandelierExit, DonchianChannels, KeltnerChannels, SuperTrend } from 'trading-signals';
 import { bookSetup, isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 
 export const TIMEFRAMES = ['1m', '5m', '15m', '1H', '4H', '1D'];
@@ -175,6 +175,19 @@ export const DONCHIAN_PERIOD = 20;
 const BREAKOUT_STOP_ATR = 2;
 export const ADX_PERIOD = 14;
 export const ADX_MIN = 20;
+// SuperTrend(10, 3): enter when it flips, stop at its line. Keltner(EMA 20 ±
+// 2×ATR 10): enter on the first close outside a band, stop at the middle line.
+// Chandelier exit(22, 3): an optional trailing stop at the highest high (lowest
+// low) of 22 bars minus (plus) 3×ATR, with no fixed target. Textbook defaults.
+const KELTNER = { emaInterval: 20, atrInterval: 10, multiplier: 2 };
+const SUPERTREND = { interval: 10, multiplier: 3 };
+const CHANDELIER = { interval: 22, multiplier: 3 };
+
+// Chandelier stop levels per bar ({ long, short } or null while warming up).
+export function chandelierSeries(bars) {
+  const ce = new ChandelierExit(CHANDELIER);
+  return bars.map((c) => ce.update({ high: c.high, low: c.low, close: c.close }, false) ?? null);
+}
 // Pass thresholds. Common practice, not a standard: at least ~30 trades before
 // a result means anything, and a profit factor comfortably above 1 (a PF of
 // 1.01 is noise). Both are settings (backtestMinTrades, backtestMinProfitFactor).
@@ -183,6 +196,16 @@ export const MIN_BACKTEST_PF = 1.2;
 // Share of the history held back: the rule must also make money on the most
 // recent 30% of bars, not just on the history as a whole.
 export const OUT_OF_SAMPLE = 0.3;
+// Rolling-window consistency: the history is cut into WALK_WINDOWS consecutive
+// periods and the rule must make money in at least MIN_POSITIVE_WINDOWS of them
+// (a setting). The rules have no fitted parameters, so this is a stability
+// check across market regimes, not walk-forward optimisation.
+export const WALK_WINDOWS = 5;
+export const MIN_POSITIVE_WINDOWS = 3;
+// Bumped when the gate gets stricter: a pass recorded by an older gate no
+// longer arms a book, which then shows "Needs backtest" until it is re-run.
+// 2 = rolling windows (and long history where the bridge has it).
+export const BACKTEST_VERSION = 2;
 
 // EMA fast/slow cross completed on closed bar i (from i-1 to i).
 export function emaCrossAt(fast, slow, i) {
@@ -233,15 +256,25 @@ export function monteCarloDrawdown(trades, { runs = 1000, seed = 7 } = {}) {
 // legacy book whose setup was re-read from its text, or a filter toggled
 // without a rerun: such a book stays armed but must not trade.
 export const backtestCovers = (book) => !!book?.backtest?.passed
+  && (book.backtest.version ?? 1) >= BACKTEST_VERSION
   && (!book.backtest.setup || book.backtest.setup === bookSetup(book))
-  && !!book.backtest.adxFilter === !!book.adxFilter;
+  && !!book.backtest.adxFilter === !!book.adxFilter
+  && !!book.backtest.chandelier === !!book.chandelier;
 
 // Per-bar indicator series a trend or breakout book's entry reads. ADX and
 // Donchian come from trading-signals (checked against Tulip Indicators); EMA and
 // ATR stay the engine's own so existing stops and crosses are unchanged.
 export function entrySeries(book, bars) {
   const out = {};
-  if (bookSetup(book) === 'breakout') {
+  const setup = bookSetup(book);
+  const hlc = (c) => ({ high: c.high, low: c.low, close: c.close });
+  if (setup === 'supertrend') {
+    const st = new SuperTrend(SUPERTREND);
+    out.st = bars.map((c) => st.update(hlc(c), false) ?? null);
+  } else if (setup === 'keltner') {
+    const kc = new KeltnerChannels(KELTNER);
+    out.kc = bars.map((c) => kc.update(hlc(c), false) ?? null);
+  } else if (setup === 'breakout') {
     const dc = new DonchianChannels(DONCHIAN_PERIOD);
     out.upper = [];
     out.lower = [];
@@ -269,13 +302,30 @@ export function trendEntry(book, bars, i, series) {
   const atr = atrAt(bars, i);
   if (!(atr > 0)) return null;
   if (series.adx && !(series.adx[i] >= ADX_MIN)) return null; // not warm yet, or a ranging market
-  if (bookSetup(book) === 'breakout') {
+  const setup = bookSetup(book);
+  const c = bars[i].close;
+  if (setup === 'supertrend') {
+    const now = series.st[i];
+    const before = series.st[i - 1];
+    if (!now || !before || now.trend === before.trend) return null;
+    return { side: now.trend === 'BULLISH' ? 'BUY' : 'SELL', risk: Math.max(Math.abs(c - now.supertrend), 0.5 * atr), kind: 'supertrend' };
+  }
+  if (setup === 'keltner') {
+    const now = series.kc[i];
+    const before = series.kc[i - 1];
+    if (!now || !before) return null;
+    const p = bars[i - 1].close;
+    const risk = Math.max(Math.abs(c - now.middle), 0.5 * atr);
+    if (c > now.upper && p <= before.upper) return { side: 'BUY', risk, kind: 'keltner' };
+    if (c < now.lower && p >= before.lower) return { side: 'SELL', risk, kind: 'keltner' };
+    return null;
+  }
+  if (setup === 'breakout') {
     // Channel of the 20 bars BEFORE bar i (a channel holding bar i can never be
     // broken by its own close), and only the first close beyond it.
     const up = series.upper;
     const lo = series.lower;
     if (i < 2 || up[i - 1] == null || up[i - 2] == null) return null;
-    const c = bars[i].close;
     const p = bars[i - 1].close;
     if (c > up[i - 1] && p <= up[i - 2]) return { side: 'BUY', risk: BREAKOUT_STOP_ATR * atr, kind: 'breakout' };
     if (c < lo[i - 1] && p >= lo[i - 2]) return { side: 'SELL', risk: BREAKOUT_STOP_ATR * atr, kind: 'breakout' };
@@ -438,7 +488,7 @@ class MarketEngine {
         if (live != null && this.bookOpenFor(s)) {
           this.checkTradeExits(s, live);
           this.maybeAutoTrade(s);
-          if (cadence) this.checkStrategies(s);
+          if (cadence) { this.trailStops(s); this.checkStrategies(s); }
         }
         continue;
       }
@@ -1002,14 +1052,16 @@ class MarketEngine {
     // results carry the cost a broker would take.
     const entry = this.entryFill(s, mid, side);
     const sl = entry - dir * slPips * s.pip;
-    const tp = entry + dir * tpPips * s.pip;
+    // No tpPips: no target (a trailing stop exits it). 0 is a missing level.
+    const tp = tpPips > 0 ? entry + dir * tpPips * s.pip : 0;
     const trade = {
       id: newTradeId(),
       symbol, side, lots: this.riskLots(slPips, symbol), entry, sl, tp,
       openedAt: Date.now(), openTick: this.tickCount,
       source, strategyId, status: 'open', note,
       maxHoldMs: Number(maxHoldMs) > 0 ? Number(maxHoldMs) : null,
-      context: { ...this.entryContext(s), ...context },
+      // The first stop: R is measured against it even after a trailing stop moves sl.
+      context: { ...this.entryContext(s), ...context, initialSl: sl },
     };
     this.trades.unshift(trade);
     this.tradesVersion += 1;
@@ -1137,7 +1189,7 @@ class MarketEngine {
   // on every tick. MFE far above the exit says exits come too early; MAE close
   // to -1R on winners says the stop is tight.
   trackExcursion(t, hi, lo) {
-    const risk = Math.abs(Number(t.entry) - Number(t.sl));
+    const risk = Math.abs(Number(t.entry) - Number(t.context?.initialSl ?? t.sl));
     if (!(risk > 0)) return;
     const dir = t.side === 'BUY' ? 1 : -1;
     const best = ((dir > 0 ? hi : lo) - t.entry) * dir / risk;
@@ -1351,17 +1403,37 @@ class MarketEngine {
       const rr = strategyRewardRisk(st) ?? STRATEGY_DEFAULT_RR;
       const t = this.openTrade({
         symbol: s.symbol, side, source: 'Strategy', strategyId: st.id,
-        slPips, tpPips: slPips * rr,
+        slPips, tpPips: st.chandelier ? null : slPips * rr,
         maxHoldMs: strategyMaxHoldMs(st),
         context: {
           setup: bookSetup(st),
           adxFilter: !!st.adxFilter,
+          trail: st.chandelier ? 'chandelier' : null,
           tf: st.timeframes?.[0] ?? '15m',
           rr,
           backtestAvgR: st.backtest?.avgR ?? null,
         },
       });
       if (t) this.strategyOpen.set(`${st.id}:${s.symbol}`, t.id);
+    }
+  }
+
+  // Chandelier trailing stop for open trades whose book trails: when a bar of
+  // the book's timeframe closes, the stop moves to that bar's Chandelier level
+  // if that is tighter — the rule backtestStrategy replays, never loosened.
+  trailStops(s) {
+    for (const t of this.trades) {
+      if (t.status !== 'open' || t.symbol !== s.symbol || t.context?.trail !== 'chandelier') continue;
+      const all = this.liveCandles(s.symbol, t.context.tf ?? '15m') ?? [];
+      if (!freshClose(all)) continue;
+      const bars = all.slice(0, -1);
+      const last = bars[bars.length - 1];
+      if (!last || t.trailedAt === last.time || last.time * 1000 < (Number(t.openedAt) || 0)) continue;
+      t.trailedAt = last.time;
+      const ce = chandelierSeries(bars).at(-1);
+      if (!ce) continue;
+      const next = t.side === 'BUY' ? Math.max(t.sl, ce.long) : Math.min(t.sl, ce.short);
+      if (next !== t.sl) { t.sl = next; this.tradesVersion += 1; }
     }
   }
 
@@ -1520,6 +1592,7 @@ export function backtestStrategy(book, candles, {
   const wantLong = !dirs.length || dirs.includes('bull');
   const wantShort = !dirs.length || dirs.includes('bear');
   const series = reversal ? null : entrySeries(book, closed);
+  const trail = book?.chandelier ? chandelierSeries(closed) : null;
   const trades = [];
   let busyUntil = -1;
   for (let i = EMA_SLOW; i < closed.length - 1; i++) {
@@ -1546,8 +1619,9 @@ export function backtestStrategy(book, candles, {
     }
     if (!side || (side === 'BUY' && !wantLong) || (side === 'SELL' && !wantShort)) continue;
     const dir = side === 'BUY' ? 1 : -1;
-    const sl = entry - dir * risk;
-    const tp = entry + dir * risk * rr;
+    let sl = entry - dir * risk;
+    // A trailing book has no fixed target: the Chandelier stop takes it out.
+    const tp = trail ? dir * Infinity : entry + dir * risk * rr;
     const last = Number.isFinite(maxBars) ? i + maxBars : closed.length - 1;
     let R = null;
     let exit = last;
@@ -1568,12 +1642,16 @@ export function backtestStrategy(book, candles, {
         weekend = true;
         break;
       }
+      // Trail after the bar closes, only ever tighter — the next bar sees it.
+      const ce = trail?.[j];
+      if (ce) sl = dir > 0 ? Math.max(sl, ce.long) : Math.min(sl, ce.short);
     }
     if (R == null) {
       if (!Number.isFinite(maxBars) || last > closed.length - 1) break; // unresolved: unknown, not a loss
       R = ((closed[last].close - entry) * dir) / risk;
     }
-    const outcome = weekend ? 'weekend' : R >= rr ? 'tp' : R < 0 && exit < last ? 'sl' : 'time';
+    const stopped = exit < last;
+    const outcome = weekend ? 'weekend' : !trail && R >= rr ? 'tp' : trail && stopped && R >= 0 ? 'trail' : R < 0 && stopped ? 'sl' : 'time';
     trades.push({ time: closed[i].time, side, kind, R: +(R - spread / risk).toFixed(3), outcome });
     busyUntil = exit;
   }
@@ -1582,20 +1660,39 @@ export function backtestStrategy(book, candles, {
   const summary = ({ trades: _t, passed: _p, reason: _r, ...rest }) => rest;
   const inSample = backtestStats(trades.filter((t) => t.time < splitTime));
   const outOfSample = backtestStats(trades.filter((t) => t.time >= splitTime));
-  const all = backtestStats(trades, { ...criteria, outOfSample });
+  const windows = windowStats(trades, closed);
+  const all = backtestStats(trades, { ...criteria, outOfSample, windows });
   return {
+    version: BACKTEST_VERSION,
     setup: bookSetup(book),
     adxFilter: !reversal && !!book?.adxFilter,
+    chandelier: !!book?.chandelier,
     rr,
     bars: closed.length,
     ...all,
     inSample: summary(inSample),
     outOfSample: summary(outOfSample),
+    windows,
     monteCarlo: monteCarloDrawdown(trades),
   };
 }
 
-export function backtestStats(trades, { minTrades = MIN_BACKTEST_TRADES, minProfitFactor = MIN_BACKTEST_PF, outOfSample = null } = {}) {
+// The trades of each of WALK_WINDOWS equal stretches of bars: { from, to,
+// count, avgR }. A stretch with no trades made no money.
+export function windowStats(trades, bars, k = WALK_WINDOWS) {
+  if (!bars.length) return [];
+  const edge = (w) => (w >= k ? Infinity : bars[Math.floor((w * bars.length) / k)].time);
+  return Array.from({ length: k }, (_, w) => {
+    const inWin = trades.filter((t) => t.time >= edge(w) && t.time < edge(w + 1));
+    const sum = inWin.reduce((a, t) => a + t.R, 0);
+    return { from: edge(w), to: w + 1 < k ? edge(w + 1) : bars[bars.length - 1].time, count: inWin.length, avgR: inWin.length ? +(sum / inWin.length).toFixed(3) : 0 };
+  });
+}
+
+export function backtestStats(trades, {
+  minTrades = MIN_BACKTEST_TRADES, minProfitFactor = MIN_BACKTEST_PF, outOfSample = null,
+  windows = null, minPositiveWindows = MIN_POSITIVE_WINDOWS,
+} = {}) {
   let totalR = 0;
   let peak = 0;
   let maxDrawdownR = 0;
@@ -1618,10 +1715,12 @@ export function backtestStats(trades, { minTrades = MIN_BACKTEST_TRADES, minProf
   const breakevenWinRate = avgWinR + avgLossR > 0 ? avgLossR / (avgWinR + avgLossR) : null;
   let reason = null;
   if (count < minTrades) reason = `only ${count} trade${count === 1 ? '' : 's'} in the history — needs ${minTrades}`;
-  else if (avgR <= 0) reason = `loses ${Math.abs(avgR).toFixed(2)}R per trade`;
+  else if (avgR <= 0) reason = avgR < -0.005 ? `loses ${Math.abs(avgR).toFixed(2)}R per trade` : 'breaks even at best — no edge after costs';
   else if (profitFactor < minProfitFactor) reason = `profit factor ${profitFactor} is below ${minProfitFactor}`;
   else if (outOfSample && outOfSample.avgR <= 0) {
     reason = `made money on the older bars but ${outOfSample.count ? `lost ${Math.abs(outOfSample.avgR).toFixed(2)}R per trade` : 'took no trades'} on the most recent ${Math.round(OUT_OF_SAMPLE * 100)}%`;
+  } else if (windows?.length && windows.filter((w) => w.avgR > 0).length < Math.min(minPositiveWindows, windows.length)) {
+    reason = `made money in only ${windows.filter((w) => w.avgR > 0).length} of ${windows.length} periods — needs ${Math.min(minPositiveWindows, windows.length)}`;
   }
   return {
     trades,

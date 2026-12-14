@@ -6,7 +6,8 @@
 
 // Result in R: exit distance over stop distance. null when the stop is missing.
 export function tradeR(t) {
-  const risk = Math.abs(Number(t.entry) - Number(t.sl));
+  // Against the first stop: a trailing stop moves sl toward (or past) entry.
+  const risk = Math.abs(Number(t.entry) - Number(t.context?.initialSl ?? t.sl));
   if (!(risk > 0) || !Number.isFinite(Number(t.exit))) return null;
   const dir = t.side === 'SELL' ? -1 : 1;
   return ((Number(t.exit) - Number(t.entry)) * dir) / risk;
@@ -45,7 +46,20 @@ export const GROUPINGS = {
     },
   },
   symbol: { label: 'Instrument', key: (t) => t.symbol },
+  weekday: {
+    label: 'Day opened (UTC)',
+    key: (t) => (Number(t.openedAt) > 0 ? DAYS[new Date(Number(t.openedAt)).getUTCDay()] : NOT_RECORDED),
+  },
+  hour: {
+    label: 'Hour opened (UTC)',
+    key: (t) => {
+      if (!(Number(t.openedAt) > 0)) return NOT_RECORDED;
+      const h = new Date(Number(t.openedAt)).getUTCHours();
+      return `${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00`;
+    },
+  },
 };
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export function breakdown(trades, grouping = 'source') {
   const keyOf = (GROUPINGS[grouping] ?? GROUPINGS.source).key;
@@ -100,4 +114,41 @@ export function journalStats(trades) {
     longestLosing,
     avgMfeR: mfe.length ? +(mfe.reduce((a, r) => a + r, 0) / mfe.length).toFixed(2) : null,
   };
+}
+
+// Running total and its drawdown from the running peak, for an equity chart:
+// [{ t, v, dd }] from [{ t, r }] in time order. dd is <= 0.
+export function equitySeries(steps) {
+  let v = 0;
+  let peak = 0;
+  return steps.map(({ t, r }) => {
+    v += r;
+    peak = Math.max(peak, v);
+    return { t, v: +v.toFixed(3), dd: +(v - peak).toFixed(3) };
+  });
+}
+
+// At most `max` points, always keeping the last one and the deepest drawdown,
+// so a stored backtest curve stays small without hiding its worst moment.
+export function sampleSeries(points, max = 160) {
+  if (points.length <= max) return points;
+  const keep = new Set([points.length - 1]);
+  let worst = 0;
+  points.forEach((p, i) => { if (p.dd < points[worst].dd) worst = i; });
+  keep.add(worst);
+  for (let k = 0; k < max - 2; k++) keep.add(Math.round((k * (points.length - 1)) / (max - 3)));
+  return [...keep].sort((a, b) => a - b).map((i) => points[i]);
+}
+
+// Counts of results per R bucket (width `step`), clamped to [lo, hi] so one
+// outlier does not flatten the rest: [{ from, to, count }].
+export function rBuckets(rs, { step = 0.5, lo = -2, hi = 5 } = {}) {
+  const n = Math.round((hi - lo) / step);
+  const out = Array.from({ length: n }, (_, i) => ({ from: +(lo + i * step).toFixed(2), to: +(lo + (i + 1) * step).toFixed(2), count: 0 }));
+  for (const r of rs) {
+    if (!Number.isFinite(r)) continue;
+    const i = Math.min(n - 1, Math.max(0, Math.floor((r - lo) / step)));
+    out[i].count += 1;
+  }
+  return out;
 }

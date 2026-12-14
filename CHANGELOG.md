@@ -4,6 +4,49 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-15 — Long backtest history, consistency check, trade charts
+
+### Added
+
+- **Years of backtest history:** FX pairs and metals are backtested on Dukascopy
+  bars through the bridge (2 years of 15m, 5 years of 1H) instead of
+  TradingView's ~5000 bars (about 2.5 months of 15m). It uses `dukascopy-node`
+  with its firewall bypass switched off. If Dukascopy refuses, the backtest uses
+  TradingView's bars and the card says so. 4H, crypto, indices and stocks stay on
+  TradingView. The card shows the source and date range.
+- **Rolling-window check:** the history is cut into 5 consecutive periods, and a
+  strategy must make money in at least 3 of them (a setting). Passes recorded
+  before this check show **Needs backtest** until they are re-run.
+- **More setups:** SuperTrend (10, 3) flips and Keltner channel (EMA 20 ± 2 ATR)
+  breakouts, plus an optional **Chandelier trailing stop** (22, 3×ATR) that
+  replaces the fixed target. All use textbook settings, the same rule live and
+  in the backtest, and the backtest gate.
+- **Charts:** an equity curve with drawdown below it (History, and every
+  backtested strategy card), a histogram of results in R, and a best-vs-worst-move
+  (MFE/MAE) scatter. "What works" can group by day and hour opened (UTC).
+- **Optional headline sentiment** (FinBERT, local, off by default; see README).
+  Its read only breaks ties where the keyword read finds no direction.
+
+### Changed
+
+- R is measured against a trade's first stop (`context.initialSl`), so a
+  trailing stop does not distort it.
+
+### Notes
+
+- Lab rerun on the long history (pair spread, weekend close, 48-bar time stop,
+  200 bars for trailing books): 4 pairs × 15m/1H/4H × 9 rule versions = 108
+  combinations. 13 passed.
+  - **None passed on 15m** over 2 years, so the earlier 15m passes on 2.5 months
+    of bars were luck.
+  - On 1H, only USD/JPY SuperTrend passed (483 trades over 5 years).
+  - Most passes are XAU/USD 4H (8 of 9 versions). That history is TradingView's
+    2023–2026, which spans gold's long rally.
+  - Also passed: EUR/USD 4H trend with the trail; USD/JPY 4H SuperTrend,
+    reversal and trend with ADX.
+  - With 108 tries, a few passes are expected by luck. Paper-trade a pass before
+    trusting it.
+
 ## 2026-12-15 — Breakout setup, trend-strength filter, browser tests
 
 ### Added

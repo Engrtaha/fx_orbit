@@ -91,11 +91,13 @@ export default function SettingsPage() {
     const blackout = Math.min(240, Math.max(0, Math.round(+settings.newsBlackoutMin || 0)));
     const minTrades = Math.min(1000, Math.max(10, Math.round(+settings.backtestMinTrades || 30)));
     const minPf = Math.min(5, Math.max(1, +settings.backtestMinProfitFactor || 1.2));
+    const minWin = Math.min(5, Math.max(0, Math.round(+settings.backtestMinWindows)));
     const dailyLoss = Math.min(50, Math.max(0, +settings.dailyLossLimitPct || 0));
     const perCcy = Math.min(10, Math.max(1, Math.round(+settings.maxSameCurrency || 2)));
     const patch = {
       riskPerTrade: risk, defaultPair: settings.defaultPair, newsBlackoutMin: blackout,
-      backtestMinTrades: minTrades, backtestMinProfitFactor: minPf, dailyLossLimitPct: dailyLoss, maxSameCurrency: perCcy,
+      backtestMinTrades: minTrades, backtestMinProfitFactor: minPf,
+      backtestMinWindows: Number.isFinite(minWin) ? minWin : 3, backtestDeepHistory: !!settings.backtestDeepHistory, dailyLossLimitPct: dailyLoss, maxSameCurrency: perCcy,
     };
     saveSettings(patch);
     setSettings((s) => ({ ...s, ...patch }));
@@ -290,6 +292,16 @@ export default function SettingsPage() {
           <input id="bt-pf" className="inp" type="number" min="1" max="5" step="0.05"
             value={settings.backtestMinProfitFactor} onChange={setField('backtestMinProfitFactor')} />
         </div>
+        <div className="field">
+          <label htmlFor="bt-windows">Backtest: profitable periods needed, out of 5 (0 = off)</label>
+          <input id="bt-windows" className="inp" type="number" min="0" max="5" step="1"
+            value={settings.backtestMinWindows} onChange={setField('backtestMinWindows')} />
+        </div>
+        <label className={`pair-check tv-toggle${settings.backtestDeepHistory ? ' on' : ''}`}>
+          <input type="checkbox" checked={!!settings.backtestDeepHistory}
+            onChange={(e) => setSettings({ ...settings, backtestDeepHistory: e.target.checked })} />
+          Backtest FX and metals on years of Dukascopy history (first download of a pair can take minutes)
+        </label>
         <div className="field">
           <label htmlFor="news-blackout">Pause entries around high-impact news (minutes, 0 = off)</label>
           <input id="news-blackout" className="inp" type="number" min="0" max="240" step="5"

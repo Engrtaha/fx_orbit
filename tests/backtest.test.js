@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { seedStorage } from './setup.js';
 
 seedStorage({ pairs: ['XAU/USD'], defaultPair: 'XAU/USD' });
-const { backtestStrategy, backtestStats, monteCarloDrawdown, MIN_BACKTEST_TRADES, entrySeries, trendEntry } = await import('../src/data/marketEngine.js');
+const { backtestStrategy, backtestStats, monteCarloDrawdown, MIN_BACKTEST_TRADES, entrySeries, trendEntry, windowStats, backtestCovers, BACKTEST_VERSION } = await import('../src/data/marketEngine.js');
 const { bookSetup } = await import('../src/utils/riskReward.js');
 
 // A sine wave around 100: EMA 9/21 cross on every swing, with regular bars.
@@ -168,5 +168,64 @@ describe('breakout setup and ADX filter', () => {
     expect(bookSetup({ entryRules: ['Buy a Donchian 20 breakout'] })).toBe('breakout');
     expect(bookSetup({ entryRules: ['Fade the false breakout after a liquidity sweep'] })).toBe('reversal');
     expect(bookSetup({ entryRules: ['Buy the 9/21 EMA cross'] })).toBe('trend');
+  });
+});
+
+describe('rolling windows, new setups and the Chandelier trail', () => {
+  const t = (time, R) => ({ time, R });
+  const bars = Array.from({ length: 100 }, (_, i) => ({ time: i }));
+
+  it('splits the history into five stretches of bars', () => {
+    const w = windowStats([t(5, 1), t(25, -1), t(26, -1), t(95, 2)], bars);
+    expect(w.map((x) => x.count)).toEqual([1, 2, 0, 0, 1]);
+    expect(w.map((x) => x.avgR)).toEqual([1, -1, 0, 0, 2]);
+  });
+
+  it('fails a rule that made money in too few periods', () => {
+    const trades = Array.from({ length: 40 }, (_, i) => t(i, i < 30 ? 1 : -0.5));
+    const windows = [{ avgR: 1 }, { avgR: 1 }, { avgR: -1 }, { avgR: 0 }, { avgR: -1 }];
+    expect(backtestStats(trades, { windows }).reason).toBe('made money in only 2 of 5 periods — needs 3');
+    expect(backtestStats(trades, { windows, minPositiveWindows: 2 }).passed).toBe(true);
+  });
+
+  it('asks for a retest when the pass came from an older gate', () => {
+    const book = { setup: 'trend', backtest: { passed: true, setup: 'trend' } };
+    expect(backtestCovers(book)).toBe(false);
+    expect(backtestCovers({ ...book, backtest: { ...book.backtest, version: BACKTEST_VERSION } })).toBe(true);
+    expect(backtestCovers({ ...book, chandelier: true, backtest: { ...book.backtest, version: BACKTEST_VERSION } })).toBe(false);
+  });
+
+  // Flat chop, then a steady climb.
+  const climbAfterChop = () => {
+    const out = Array.from({ length: 40 }, (_, i) => ({ time: 1_700_000_000 + i * 900, open: 100, high: 100.4, low: 99.6, close: i % 2 ? 100.2 : 99.8 }));
+    for (let j = 0; j < 30; j++) {
+      const c = 100.5 + j * 0.6;
+      out.push({ time: out.at(-1).time + 900, open: c - 0.5, high: c + 0.2, low: c - 0.7, close: c });
+    }
+    return out;
+  };
+  const entries = (book, b) => {
+    const series = entrySeries(book, b);
+    return b.map((_, i) => trendEntry(book, b, i, series)).map((e, i) => (e ? [i, e.side, e.kind] : null)).filter(Boolean);
+  };
+
+  it('buys a SuperTrend flip once, with the stop at its line', () => {
+    const b = climbAfterChop();
+    const hits = entries({ setup: 'supertrend' }, b);
+    expect(hits.filter(([i]) => i >= 40).map(([, side, kind]) => [side, kind])).toEqual([['BUY', 'supertrend']]);
+  });
+
+  it('buys the first close above the Keltner channel, once', () => {
+    const b = climbAfterChop();
+    const hits = entries({ setup: 'keltner' }, b).filter(([i]) => i >= 40);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].slice(1)).toEqual(['BUY', 'keltner']);
+  });
+
+  it('trails instead of taking a fixed target', () => {
+    const r = backtestStrategy({ ...trend, chandelier: true }, wave(800), { maxBars: 60 });
+    expect(r.chandelier).toBe(true);
+    expect(r.trades.some((x) => x.outcome === 'tp')).toBe(false);
+    expect(r.trades.some((x) => x.outcome === 'trail')).toBe(true);
   });
 });

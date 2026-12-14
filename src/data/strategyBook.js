@@ -83,6 +83,8 @@ function tradeFields(s) {
     // breakout entry. Toggling it changes the trades, so the page re-tests it.
     // A reversal book has no such filter (its backtest records none).
     adxFilter: s.adxFilter === true && setup !== 'reversal',
+    // Opt-in: trail with a Chandelier exit instead of a fixed target.
+    chandelier: s.chandelier === true,
   };
 }
 

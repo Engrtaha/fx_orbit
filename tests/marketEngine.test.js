@@ -700,7 +700,7 @@ describe('armed reversal strategies', () => {
     engine.checkStrategies(s);
     expect(engine.getTrades().find((x) => x.strategyId === 'st-rev')).toBeUndefined();
 
-    book.backtest = { passed: true, avgR: 0.4 };
+    book.backtest = { version: 2, passed: true, avgR: 0.4 };
     engine.reversalSeen = new Map();
     engine.syncStrategies([book]);
     engine.checkStrategies(s);
@@ -993,7 +993,7 @@ describe('armed trend strategies', () => {
     s.lastLiveMid = s.mid; // applyTvHistory(1H) leaves the 1m price alone
     const book = {
       id: 'st-trend', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'trend', rr: 2,
-      entryRules: ['Trade the 9/21 EMA cross'], riskRules: [], backtest: { passed: true, avgR: 0.2 },
+      entryRules: ['Trade the 9/21 EMA cross'], riskRules: [], backtest: { version: 2, passed: true, avgR: 0.2 },
     };
     engine.syncStrategies([book]);
     engine.checkStrategies(s);
@@ -1047,7 +1047,7 @@ describe('armed breakout strategies', () => {
   const book = (over = {}) => ({
     id: 'st-bo', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'breakout', rr: 2,
     entryRules: ['Buy a close above the 20-bar Donchian high'], riskRules: [],
-    backtest: { passed: true, setup: 'breakout', avgR: 0.2 }, ...over,
+    backtest: { version: 2, passed: true, setup: 'breakout', avgR: 0.2 }, ...over,
   });
   const cleanup = (s) => { engine.syncStrategies([]); engine.trades = []; s.liveTfs.delete('1H'); };
 
@@ -1064,7 +1064,7 @@ describe('armed breakout strategies', () => {
 
   it('do not trade on a pass recorded for a different rule', () => {
     const s = setup();
-    engine.syncStrategies([book({ id: 'st-old', backtest: { passed: true, setup: 'trend' } })]);
+    engine.syncStrategies([book({ id: 'st-old', backtest: { version: 2, passed: true, setup: 'trend' } })]);
     engine.checkStrategies(s);
     engine.syncStrategies([book({ id: 'st-adx', adxFilter: true })]); // filter on, pass recorded without it
     engine.checkStrategies(s);
@@ -1074,10 +1074,43 @@ describe('armed breakout strategies', () => {
 
   it('skip the breakout when the ADX filter reads a ranging market', () => {
     const s = setup();
-    engine.syncStrategies([book({ adxFilter: true, backtest: { passed: true, setup: 'breakout', adxFilter: true } })]);
+    engine.syncStrategies([book({ adxFilter: true, backtest: { version: 2, passed: true, setup: 'breakout', adxFilter: true } })]);
     engine.checkStrategies(s);
     expect(engine.getTrades().filter((x) => x.strategyId === 'st-bo')).toHaveLength(0);
     cleanup(s);
+  });
+});
+
+describe('Chandelier trailing stop', () => {
+  it('moves the stop up on each closed bar of the book timeframe, never back', () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
+    const s = engine.getState('XAU/USD');
+    Object.assign(s, { tv: true, lastLiveMid: s.mid });
+    const p = s.mid;
+    const step = 3600;
+    const now = Math.floor(Date.now() / 1000 / step) * step;
+    const climb = (k) => Array.from({ length: 40 }, (_, i) => {
+      const c = p * (1 + (i - 40) * 0.001 * k);
+      return { time: now - (40 - i) * step, open: c, high: c * 1.0005, low: c * 0.9995, close: c };
+    }).concat([{ time: now, open: p, high: p, low: p, close: p }]);
+    const t = {
+      id: 'T-TRAIL', symbol: 'XAU/USD', side: 'BUY', lots: 1, entry: p * 0.9, sl: p * 0.8, tp: 0,
+      openedAt: (now - 50 * step) * 1000, status: 'open', source: 'Strategy',
+      context: { trail: 'chandelier', tf: '1H', initialSl: p * 0.8 },
+    };
+    engine.trades = [t];
+    engine.applyTvHistory('XAU/USD', '1H', climb(1));
+    engine.trailStops(s);
+    const raised = t.sl;
+    expect(raised).toBeGreaterThan(p * 0.8);
+    expect(raised).toBeLessThan(p);
+    // A later bar whose Chandelier level is lower leaves the stop where it was.
+    t.trailedAt = null;
+    engine.applyTvHistory('XAU/USD', '1H', climb(3));
+    engine.trailStops(s);
+    expect(t.sl).toBe(raised);
+    engine.trades = [];
+    s.liveTfs.delete('1H');
   });
 });
 
@@ -1208,7 +1241,7 @@ describe('strategy entries only at a fresh close', () => {
     bars.push({ time: now, open: p * 1.028, high: p * 1.029, low: p * 1.027, close: p * 1.028 });
     engine.applyTvHistory('XAU/USD', '1H', bars);
     s.lastLiveMid = s.mid;
-    engine.syncStrategies([{ id: 'st-late', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'trend', rr: 2, entryRules: ['EMA cross'], riskRules: [], backtest: { passed: true } }]);
+    engine.syncStrategies([{ id: 'st-late', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'trend', rr: 2, entryRules: ['EMA cross'], riskRules: [], backtest: { version: 2, passed: true } }]);
     engine.checkStrategies(s);
     expect(engine.getTrades().find((x) => x.strategyId === 'st-late')).toBeUndefined();
     engine.syncStrategies([]);

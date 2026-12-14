@@ -45,7 +45,7 @@ export const validHoldHours = (v) => {
   const n = Number(v);
   return v != null && v !== '' && Number.isFinite(n) && n > 0 && n <= 720 ? n : null;
 };
-export const SETUPS = ['reversal', 'trend', 'breakout'];
+export const SETUPS = ['reversal', 'trend', 'breakout', 'supertrend', 'keltner'];
 
 // The book's final target: a plan that scales out ("partial at 1:2, runner to
 // 1:4.5") is aiming for the largest ratio it names. Accepts a strategy record,
@@ -104,7 +104,10 @@ export function strategyMaxHoldMs(strategy) {
 const REVERSAL_BOOK = /revers|sweep|stop[\s-]?run|liquidity\s+(?:grab|raid|hunt)|fade|mean[\s-]?reversion|exhaust|overbought|oversold|counter[\s-]?trend/i;
 // A book that enters when price closes beyond a recent range (Donchian / Turtle).
 const BREAKOUT_BOOK = /break[\s-]?out|donchian|turtle|channel\s+break/i;
-const setupOfText = (text) => (REVERSAL_BOOK.test(text) ? 'reversal' : BREAKOUT_BOOK.test(text) ? 'breakout' : 'trend');
+const setupOfText = (text) => (REVERSAL_BOOK.test(text) ? 'reversal'
+  : /super\s?trend/i.test(text) ? 'supertrend'
+  : /keltner/i.test(text) ? 'keltner'
+  : BREAKOUT_BOOK.test(text) ? 'breakout' : 'trend');
 // The entry a book trades: its own setup field, else what its rule text says.
 export const bookSetup = (strategy) =>
   (has(strategy, 'setup') && SETUPS.includes(strategy.setup) ? strategy.setup : setupOfText(asText(strategy)));

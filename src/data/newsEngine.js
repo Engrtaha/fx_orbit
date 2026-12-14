@@ -310,6 +310,11 @@ export function deskAnalysis(item) {
   score += sign * headlineTone(title);
   const tone = toneOf(blurb);
   if (Math.abs(tone) >= 2) score += sign * Math.sign(tone);
+  // The bridge's optional FinBERT read (server/sentiment.js) only breaks a tie:
+  // it knows a headline's tone, not which currency it is about.
+  if (score === 0 && (item.modelSentiment === 'bullish' || item.modelSentiment === 'bearish')) {
+    score = item.modelSentiment === 'bullish' ? 1 : -1;
+  }
 
   // The desk commits to a direction only on a tradable tier with an actual
   // edge — a random headline must not always turn into a BUY/SELL plan.

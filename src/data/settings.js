@@ -131,6 +131,11 @@ const defaults = {
   // not a standard) and also makes money on the most recent 30% of history.
   backtestMinTrades: 30,
   backtestMinProfitFactor: 1.2,
+  // Profitable periods out of 5 a backtest needs (marketEngine.WALK_WINDOWS).
+  backtestMinWindows: 3,
+  // Years of FX/metal history from Dukascopy through the bridge, instead of
+  // TradingView's ~5000 bars.
+  backtestDeepHistory: true,
   // Today's realized loss plus open losses reaching this % of the day's
   // starting balance stops new entries until 00:00 UTC (0 = off).
   dailyLossLimitPct: 3,

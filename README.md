@@ -21,6 +21,32 @@ npx playwright install chromium   # once, for the browser test
 npm run test:e2e                  # every page renders and responds in Chromium
 ```
 
+## Backtest history
+
+Strategy backtests on FX pairs and metals use years of bars from
+[Dukascopy](https://www.dukascopy.com/swiss/english/marketwatch/historical/) via
+[`dukascopy-node`](https://github.com/Leo4815162342/dukascopy-node): 2 years of 15m,
+5 years of 1H. 4H, crypto, indices and stocks use TradingView's ~5000 bars. The
+first download of a pair's 15m history takes a few minutes; it is cached in
+`~/.cache/fxorbit/dukascopy` (override with `FXORBIT_HISTORY_CACHE`). Turn it off
+in Settings → Trading Preferences. If Dukascopy refuses a request, the backtest
+falls back to TradingView and the strategy card says so. The app never tries to
+get past Dukascopy's firewall. Check Dukascopy's terms of use before relying on
+the data.
+
+## Headline sentiment model (optional)
+
+The bridge can read RSS headlines with FinBERT running on your machine. It is off
+by default and needs a ~111 MB model download on first use:
+
+```bash
+npm i --no-save @huggingface/transformers   # per machine; npm ci removes it
+FXORBIT_SENTIMENT=1 npm run dev
+```
+
+`/api/status` reports whether the model is ready. Its read only breaks ties:
+it counts where the keyword read found no direction.
+
 ## Shared database (SQLite, in the repo)
 
 Trade history and the news archive live in **`data/fxorbit.db`**, a SQLite file

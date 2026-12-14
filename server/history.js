@@ -1,0 +1,79 @@
+// ── Deep history for backtests (Dukascopy) ───────────────────────────────────
+// TradingView serves an anonymous client about 5000 bars (15m reaches back
+// ~2.5 months), too few for a backtest to mean much. Dukascopy publishes years
+// of FX and metal bars for free; dukascopy-node reads them. Used only for
+// backtests, only for FX/metals (crypto, indices and stocks come from other
+// venues on the chart), and only for 1m–1H: Dukascopy's 4H bars open at
+// different hours than TradingView's, whose 4H history already reaches 2023.
+// The bars are bid prices; on 15m/1H they match TradingView's FX feed to a
+// median 0.1 pip (EUR/USD) and ~1 pip (XAU/USD).
+//
+// wafMode 'off': when Dukascopy's firewall refuses a request, fail and let the
+// caller fall back to TradingView. The library's 'auto' mode would launch a
+// headless browser to get past that check; this app does not do that.
+
+import os from 'node:os';
+import path from 'node:path';
+import { hasOwn } from './security.js';
+import { toTvSymbol } from './feed.js';
+
+const DEEP_TF = { '1m': 'm1', '5m': 'm5', '15m': 'm15', '1H': 'h1' };
+// How far back each timeframe goes (≈ 50k bars at most). The first fetch of
+// 2 years of 15m takes ~3 minutes (built from per-day minute files); later
+// fetches read the disk cache and only download the new days.
+export const DEEP_YEARS = { '1m': 0.1, '5m': 0.5, '15m': 2, '1H': 5 };
+export const DEEP_MAX_CANDLES = 60_000;
+// Per-user cache outside the repo: tens of MB per pair, and the repo may sit in
+// a synced folder (OneDrive, iCloud) that would upload every file.
+export const CACHE_DIR = process.env.FXORBIT_HISTORY_CACHE || path.join(os.homedir(), '.cache', 'fxorbit', 'dukascopy');
+
+let lib = null;
+const load = async () => (lib ??= await import('dukascopy-node'));
+
+// 'EUR/USD' → 'eurusd' when the chart reads it from TradingView's FX feed and
+// Dukascopy lists it; null otherwise (the caller uses TradingView).
+export async function deepInstrument(symbol, tf) {
+  if (!hasOwn(DEEP_TF, tf) || !toTvSymbol(symbol).startsWith('FX:')) return null;
+  const id = String(symbol).replace('/', '').toLowerCase();
+  const { instrumentMetaData } = await load();
+  return hasOwn(instrumentMetaData, id) ? id : null;
+}
+
+export function toCandles(rows) {
+  const out = [];
+  for (const r of rows) {
+    const c = {
+      time: Math.floor(r.timestamp / 1000),
+      open: +r.open, high: +r.high, low: +r.low, close: +r.close,
+      volume: Number.isFinite(Number(r.volume)) ? +Number(r.volume).toFixed(4) : 0,
+    };
+    if (out.length && out[out.length - 1].time >= c.time) continue; // ascending, unique
+    out.push(c);
+  }
+  return out.length > DEEP_MAX_CANDLES ? out.slice(-DEEP_MAX_CANDLES) : out;
+}
+
+// Two tabs backtesting the same pair share one download.
+const inflight = new Map();
+export function deepCandles(symbol, tf, instrument, { now = Date.now() } = {}) {
+  const key = `${instrument}:${tf}`;
+  if (inflight.has(key)) return inflight.get(key);
+  const job = (async () => {
+    const { getHistoricalRates } = await load();
+    const rows = await getHistoricalRates({
+      instrument,
+      dates: { from: new Date(now - DEEP_YEARS[tf] * 365.25 * 86400e3), to: new Date(now) },
+      timeframe: DEEP_TF[tf],
+      priceType: 'bid',
+      format: 'json',
+      volumes: true,
+      ignoreFlats: true,
+      useCache: true,
+      cacheFolderPath: CACHE_DIR,
+      wafMode: 'off',
+    });
+    return toCandles(rows);
+  })().finally(() => inflight.delete(key));
+  inflight.set(key, job);
+  return job;
+}

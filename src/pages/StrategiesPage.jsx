@@ -17,6 +17,8 @@ import {
   fileKind, readFile, clipText, videoFrames,
 } from '../utils/ai';
 import { rrLabel, strategyMaxHoldMs } from '../utils/riskReward';
+import { equitySeries, sampleSeries } from '../utils/tradeStats';
+import { EquityChart } from '../components/TradeCharts';
 
 const MAX_FILES = 8;
 const MAX_MB = 25;
@@ -56,11 +58,11 @@ const SYSTEM_PROMPT = [
   'Analyze the trading strategy the user describes (text plus any attached screenshots, video frames, or document excerpts) and respond with ONLY a JSON object (no markdown) shaped:',
   '{"title":"short strategy name","pair":"best instrument symbol for it, e.g. XAU/USD",',
   '"analysis":["paragraph 1","paragraph 2"],"entryRules":["rule","rule","rule"],',
-  '"riskRules":["rule","rule","rule"],"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout"}',
+  '"riskRules":["rule","rule","rule"],"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner"}',
   'Mirror the direction the user describes exactly: a strategy that buys dips is a LONG strategy — never describe it as short.',
   '"rr" is the reward:risk target the user states (1:4.5 → 4.5), null when none is stated. "maxHoldHours" is the planned hold horizon',
   '(archive context, not an automatic time stop), null when none is stated. "setup" is "reversal" for strategies that enter on sweeps, rejections or exhaustion',
-  'against the move, "breakout" for strategies that enter when price closes beyond a recent range or channel, "trend" for other strategies that enter with the move.',
+  'against the move, "supertrend" or "keltner" for strategies built on that indicator, "breakout" for strategies that enter when price closes beyond a recent range or channel, "trend" for other strategies that enter with the move.',
   '"timeframes" lists the chart timeframes the strategy actually trades on (choose from 1m, 5m, 15m, 1H, 4H, 1D);',
   'send an empty array or omit it when the strategy is not timeframe-specific.',
 ].join(' ');
@@ -70,7 +72,7 @@ const MERGE_PROMPT = [
   'Merge the two strategies below into ONE book that preserves BOTH parents\' setups. Respond with ONLY a JSON object (no markdown) shaped:',
   '{"title":"short name for the merged book","pair":"single instrument symbol",',
   '"analysis":["paragraph 1","paragraph 2"],"entryRules":["rule"],"riskRules":["rule"],',
-  '"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout"}',
+  '"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner"}',
   'Keep EVERY rule that does not conflict, from BOTH parents: the merged book fires when EITHER parent\'s setup is fulfilled.',
   'When one parent trades long (bullish trend, green confirmation candle) and the other trades short (bearish trend, red confirmation candle), the merged book MUST contain BOTH a long setup and a short setup. Never reduce a two-sided book to one direction, and never copy only one parent.',
   'When two rules genuinely conflict, keep the stricter one and explain why in the analysis.',
@@ -210,10 +212,10 @@ function simulatedStrategy(text, snapshot) {
 }
 
 // "Reversal · R:R 1:4.5 · hold 4h" — the numbers the engine trades this book by.
-const SETUP_LABEL = { reversal: 'Reversal', trend: 'Trend', breakout: 'Breakout' };
+const SETUP_LABEL = { reversal: 'Reversal', trend: 'Trend', breakout: 'Breakout', supertrend: 'SuperTrend', keltner: 'Keltner' };
 const tradeSummary = (s) => [
   `${SETUP_LABEL[s.setup] ?? 'Trend'}${s.adxFilter && s.setup !== 'reversal' ? ' (ADX ≥ 20)' : ''}`,
-  `R:R ${s.rr ? rrLabel(s.rr) : '1:2.5 (default)'}`,
+  s.chandelier ? 'Chandelier trailing stop' : `R:R ${s.rr ? rrLabel(s.rr) : '1:2.5 (default)'}`,
   `hold ${s.holdHours ? `${+s.holdHours}h` : '4h (default)'}`,
 ].join(' · ');
 
@@ -228,12 +230,17 @@ const relTime = (ts) => {
 };
 
 // What the backtest ran on: anything that changes which trades the book takes.
-const tradingSig = (s) => JSON.stringify([s.pair, s.timeframes, s.rr, s.holdHours, s.setup, !!s.adxFilter, s.entryRules, s.riskRules]);
+const tradingSig = (s) => JSON.stringify([s.pair, s.timeframes, s.rr, s.holdHours, s.setup, !!s.adxFilter, !!s.chandelier, s.entryRules, s.riskRules]);
 
 const pct = (x) => `${Math.round((x ?? 0) * 100)}%`;
 const signedR = (x) => `${x >= 0 ? '+' : ''}${(x ?? 0).toFixed(2)}R`;
 // Win rate always next to the rate needed to break even at the R the trades
 // made: 32% wins is a profit at 2.5R and a loss at 1R.
+// " · Dukascopy 2024-12-14 → 2026-12-14": which data, over how long.
+const day = (t) => new Date(t * 1000).toISOString().slice(0, 10);
+const backtestSpan = (b) => (b.from && b.to
+  ? ` · ${b.source === 'dukascopy' ? 'Dukascopy' : 'TradingView'} ${day(b.from)} → ${day(b.to)}`
+  : '');
 const backtestLine = (b) => [
   `${b.count} trades`,
   `win ${pct(b.winRate)}${b.breakevenWinRate != null ? ` (breakeven ${pct(b.breakevenWinRate)})` : ''}`,
@@ -241,6 +248,7 @@ const backtestLine = (b) => [
   `PF ${b.profitFactor}`,
   `max DD ${b.maxDrawdownR}R`,
   b.outOfSample ? `recent 30%: ${b.outOfSample.count} trades ${signedR(b.outOfSample.avgR)}` : null,
+  b.windows?.length ? `profitable in ${b.windows.filter((w) => w.avgR > 0).length}/${b.windows.length} periods` : null,
   b.monteCarlo?.runs ? `bad-luck DD (95%) ${b.monteCarlo.p95DrawdownR}R${b.monteCarlo.reliable ? '' : ' — under 200 trades, rough'}` : null,
 ].filter(Boolean).join(' · ');
 
@@ -337,6 +345,7 @@ export default function StrategiesPage() {
     holdHours: s.holdHours ?? '',
     setup: s.setup ?? 'trend',
     adxFilter: !!s.adxFilter,
+    chandelier: !!s.chandelier,
     analysis: s.analysis.join('\n'),
     entryRules: s.entryRules.join('\n'),
     riskRules: s.riskRules.join('\n'),
@@ -354,6 +363,7 @@ export default function StrategiesPage() {
       holdHours: edit.holdHours === '' ? null : Number(edit.holdHours),
       setup: edit.setup,
       adxFilter: edit.adxFilter,
+      chandelier: edit.chandelier,
       analysis: lines(edit.analysis),
       entryRules: lines(edit.entryRules),
       riskRules: lines(edit.riskRules),
@@ -383,17 +393,19 @@ export default function StrategiesPage() {
     setTestingId(s.id);
     try {
       const tf = s.timeframes?.[0] ?? '15m';
-      const bars = await fetchBacktestBars(loadSettings().tvBackendUrl, s.pair, tf);
+      const cfg = loadSettings();
+      if (cfg.backtestDeepHistory) flash(`Backtesting “${s.title}” — the first download of long ${s.pair} history can take a few minutes`);
+      const { candles: bars, source, warning } = await fetchBacktestBars(cfg.tvBackendUrl, s.pair, tf, { deep: !!cfg.backtestDeepHistory });
       const def = engine.defs.get(s.pair);
       const pip = engine.pipFor(s.pair);
-      const cfg = loadSettings();
       const { trades, ...stats } = backtestStrategy(s, bars, {
         spread: (def?.spread ?? 0) * pip, minRisk: 3 * pip, closesWeekend: !def?.alwaysOpen,
         // The book's time stop, in bars of its timeframe, as live trading applies it.
         maxBars: strategyMaxHoldMs(s) ? Math.max(1, Math.round(strategyMaxHoldMs(s) / tfPeriodMs(tf))) : Infinity,
-        criteria: { minTrades: cfg.backtestMinTrades, minProfitFactor: cfg.backtestMinProfitFactor },
+        criteria: { minTrades: cfg.backtestMinTrades, minProfitFactor: cfg.backtestMinProfitFactor, minPositiveWindows: cfg.backtestMinWindows ?? 3 },
       });
-      const backtest = { ...stats, at: Date.now(), tf, from: bars[0]?.time ?? null, to: bars.at(-1)?.time ?? null, recent: trades.slice(-5) };
+      const curve = sampleSeries(equitySeries(trades.map((t) => ({ t: t.time, r: t.R }))));
+      const backtest = { ...stats, at: Date.now(), tf, source, warning, from: bars[0]?.time ?? null, to: bars.at(-1)?.time ?? null, recent: trades.slice(-5), curve };
       // The library as it is now: the fetch took seconds and the page stayed usable.
       // Only onto the book that was tested: rules edited during the fetch make
       // this result describe another book, so it is dropped.
@@ -766,9 +778,13 @@ export default function StrategiesPage() {
                 <p className="strat-card-sum">{s.analysis[0]}</p>
                 {s.backtest && (
                   <p className={`strat-card-bt ${s.backtest.passed ? 'pass' : 'fail'}`}>
-                    Backtest {s.backtest.tf}: {backtestLine(s.backtest)}
+                    Backtest {s.backtest.tf}{backtestSpan(s.backtest)}: {backtestLine(s.backtest)}
                     {!s.backtest.passed && ` — ${s.backtest.reason}`}
+                    {s.backtest.warning && ` (${s.backtest.warning}; used TradingView's bars)`}
                   </p>
+                )}
+                {s.backtest?.curve?.length > 1 && (
+                  <EquityChart points={s.backtest.curve} unit="R" height={96} label="Backtest" />
                 )}
                 <div className="strat-card-actions">
                   {s.id === activeId
@@ -846,11 +862,18 @@ export default function StrategiesPage() {
                 <option value="reversal">Reversal — enters on sweeps / exhaustion</option>
                 <option value="trend">Trend — enters with the move (EMA cross)</option>
                 <option value="breakout">Breakout — closes beyond the 20-bar range (Donchian)</option>
+                <option value="supertrend">SuperTrend — enters when SuperTrend(10, 3) flips</option>
+                <option value="keltner">Keltner — closes outside the Keltner channel (EMA 20 ± 2 ATR)</option>
               </select>
               <label className="adx-check">
                 <input type="checkbox" checked={edit.adxFilter} disabled={edit.setup === 'reversal'}
                   onChange={(e) => setEdit({ ...edit, adxFilter: e.target.checked })} />
                 Only when trending (ADX ≥ 20)
+              </label>
+              <label className="adx-check">
+                <input type="checkbox" checked={edit.chandelier}
+                  onChange={(e) => setEdit({ ...edit, chandelier: e.target.checked })} />
+                Trail with a Chandelier exit (22, 3×ATR) instead of a fixed target
               </label>
             </div>
             <div className="field">

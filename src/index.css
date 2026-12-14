@@ -809,8 +809,23 @@ table.watch { width: 100%; border-collapse: collapse; }
 .ww-table th.num { text-align: right; }
 .ww-table td { padding: 7px 10px; border-bottom: 1px solid rgba(148, 163, 184, 0.06); }
 .ww-table td.num { text-align: right; }
-.eq-chart { width: 100%; height: 150px; display: block; }
 .eq-empty { padding: 40px 0; text-align: center; color: var(--faint); font-size: 12.5px; }
+/* trade charts (components/TradeCharts.jsx) */
+.tc-wrap { position: relative; width: 100%; margin-top: 8px; }
+.tc-svg { display: block; width: 100%; height: 100%; overflow: visible; cursor: crosshair; }
+.tc-axis { position: absolute; left: 4px; padding: 0 4px; border-radius: 4px; background: rgba(13, 20, 36, 0.8); font: 500 10px var(--mono); color: var(--muted); pointer-events: none; }
+.tc-ticks { display: flex; justify-content: space-between; font: 500 10px var(--mono); color: var(--faint); margin-top: 4px; }
+.tc-ticks.abs { position: relative; height: 14px; }
+.tc-ticks.abs span { position: absolute; top: 0; }
+.tc-tip { position: absolute; top: 4px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 2px; padding: 6px 9px; border-radius: 8px; background: rgba(6, 10, 20, 0.96); border: 1px solid var(--border-strong); font-size: 11px; color: var(--muted); white-space: nowrap; pointer-events: none; z-index: 2; }
+.tc-tip b { color: var(--ink); font-weight: 600; }
+.tc-legend { position: absolute; right: 4px; top: 2px; display: flex; gap: 10px; font-size: 10.5px; color: var(--muted); }
+.tc-legend .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; vertical-align: -1px; margin-right: 3px; }
+.tc-legend .dot.win { background: var(--green); }
+.tc-legend .dot.loss { border: 2px solid var(--red); width: 6px; height: 6px; }
+.tc-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 900px) { .tc-row { grid-template-columns: 1fr; } }
+.strat-card .tc-wrap { margin: 2px 0 10px; }
 .hist-controls { display: flex; align-items: center; gap: 14px; }
 .pills { display: flex; gap: 8px; }
 .pill {

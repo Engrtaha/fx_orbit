@@ -56,5 +56,11 @@ test('strategy editor offers the breakout setup and the ADX filter', async ({ pa
   await adx.check();
   await page.getByRole('button', { name: /save/i }).first().click();
   await expect(page.locator('.main')).toContainText('Breakout (ADX ≥ 20)');
+  // SuperTrend + Chandelier trail: the summary names the trail instead of an R:R.
+  await page.getByRole('button', { name: 'Edit' }).first().click();
+  await setup.selectOption('supertrend');
+  await page.getByLabel(/Trail with a Chandelier exit/).check();
+  await page.getByRole('button', { name: /save/i }).first().click();
+  await expect(page.locator('.main')).toContainText('SuperTrend (ADX ≥ 20) · Chandelier trailing stop');
   expect(errors).toEqual([]);
 });

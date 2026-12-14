@@ -58,11 +58,13 @@ export async function fetchTvHistory(baseUrl, symbol, tf) {
 
 // Long history for a strategy backtest — not ingested into the engine, which
 // keeps only the recent window the live chart needs.
-export async function fetchBacktestBars(baseUrl, symbol, tf, count = 5000) {
-  const target = `${(baseUrl || '').replace(/\/$/, '')}/api/candles?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&count=${count}&backtest=1`;
-  const body = await fetchJson(target, { timeoutMs: 60_000 });
+// { candles, source: 'dukascopy' | 'tradingview', warning }. deep asks the
+// bridge for years of history; the first download of a pair can take minutes.
+export async function fetchBacktestBars(baseUrl, symbol, tf, { count = 5000, deep = true } = {}) {
+  const target = `${(baseUrl || '').replace(/\/$/, '')}/api/candles?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&count=${count}&backtest=1${deep ? '&deep=1' : ''}`;
+  const body = await fetchJson(target, { timeoutMs: deep ? 8 * 60_000 : 60_000 });
   if (!body.ok || !Array.isArray(body.candles)) throw new Error(body.error || 'The bridge returned no candles');
-  return body.candles;
+  return { candles: body.candles, source: body.source ?? 'tradingview', warning: body.warning ?? null };
 }
 
 // The engine asks for a timeframe's real bars the first time something needs

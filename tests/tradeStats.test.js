@@ -49,3 +49,9 @@ describe('journal numbers', () => {
     expect(j.avgMfeR).toBeNull(); // no excursions recorded
   });
 });
+
+describe('R after a trailing stop', () => {
+  it('measures against the first stop, not the trailed one', () => {
+    expect(tradeR(closed({ sl: 101.5, context: { initialSl: 99 } }))).toBe(2);
+  });
+});
