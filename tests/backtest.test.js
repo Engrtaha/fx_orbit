@@ -256,3 +256,19 @@ describe('forward test verdict', () => {
     expect(forwardVerdict({ avgR: 0.3 }, Array(25).fill(-1)).status).toBe('collecting'); // old backtest without sdR
   });
 });
+
+describe('backtest news pause', () => {
+  it('skips entries near a high-impact release on the pair\'s currencies and reports coverage', () => {
+    const bars = wave(800);
+    const plain = backtestStrategy(trend, bars, { maxBars: 20 });
+    // A release right at the second trade's entry (the next bar's open time).
+    const target = plain.trades[1];
+    const at = bars.find((b) => b.time > target.time).time;
+    const events = [{ time: at, currency: 'USD' }, { time: at, currency: 'JPY' }];
+    const paused = backtestStrategy(trend, bars, { maxBars: 20, news: { events, currencies: ['XAU', 'USD'], minutes: 15 } });
+    expect(paused.newsPause).toMatchObject({ from: at, skipped: 1 });
+    expect(paused.trades.some((t) => t.time === target.time)).toBe(false);
+    const otherCcy = backtestStrategy(trend, bars, { maxBars: 20, news: { events: [{ time: at, currency: 'JPY' }], currencies: ['XAU', 'USD'], minutes: 15 } });
+    expect(otherCcy.count).toBe(plain.count);
+  });
+});

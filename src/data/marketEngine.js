@@ -1630,8 +1630,12 @@ function atrAt(candles, i, n = 14) {
 // holding in price units (signed), or null when it is not modelled; a bar with
 // a `spread` (the feed's own ask − bid) is charged that when it is wider than
 // the configured `spread`, so rollover and news spikes cost what they did.
+// `news`: { events: [{ time, currency }], currencies, minutes } — high-impact
+// releases from the archive; no entry within `minutes` of one on the pair's
+// currencies, as live trading pauses. Only bars after the first archived event
+// are covered; the result says how many trades that was.
 export function backtestStrategy(book, candles, {
-  spread = 0, minRisk = 0, rr: rrIn = null, maxBars = Infinity, closesWeekend = false, criteria = {}, swap = null,
+  spread = 0, minRisk = 0, rr: rrIn = null, maxBars = Infinity, closesWeekend = false, criteria = {}, swap = null, news = null,
 } = {}) {
   const closed = (candles ?? []).slice(0, -1); // the last bar is still forming
   // The bar spacing, and what counts as the market shutting (a weekend): live
@@ -1647,6 +1651,19 @@ export function backtestStrategy(book, candles, {
   const wantLong = !dirs.length || dirs.includes('bull');
   const wantShort = !dirs.length || dirs.includes('bear');
   const series = reversal ? null : entrySeries(book, closed);
+  const pause = news?.minutes > 0 && news.events?.length
+    ? news.events.filter((e) => (news.currencies ?? []).includes(String(e.currency ?? '').toUpperCase())).map((e) => e.time).sort((a, b) => a - b)
+    : null;
+  const newsFrom = pause?.length ? Math.min(...news.events.map((e) => e.time)) : null;
+  let newsSkipped = 0;
+  const nearRelease = (t) => {
+    if (!pause?.length) return false;
+    const w = news.minutes * 60;
+    let lo = 0;
+    let hi = pause.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (pause[m] < t - w) lo = m + 1; else hi = m; }
+    return lo < pause.length && pause[lo] <= t + w;
+  };
   const trail = book?.chandelier ? chandelierSeries(closed) : null;
   const trades = [];
   let busyUntil = -1;
@@ -1673,6 +1690,8 @@ export function backtestStrategy(book, candles, {
       kind = e.kind;
     }
     if (!side || (side === 'BUY' && !wantLong) || (side === 'SELL' && !wantShort)) continue;
+    // Entry is at this bar's close, the next bar's open time.
+    if (nearRelease(closed[i + 1].time)) { newsSkipped += 1; continue; }
     const dir = side === 'BUY' ? 1 : -1;
     let sl = entry - dir * risk;
     // A trailing book has no fixed target: the Chandelier stop takes it out.
@@ -1730,6 +1749,7 @@ export function backtestStrategy(book, candles, {
     adxFilter: !reversal && !!book?.adxFilter,
     chandelier: !!book?.chandelier,
     swapModelled: trades.some((t) => t.swapR != null),
+    newsPause: newsFrom == null ? null : { from: newsFrom, skipped: newsSkipped, covered: trades.filter((t) => t.time >= newsFrom).length },
     avgSwapR: trades.length ? +(trades.reduce((a, t) => a + (t.swapR ?? 0), 0) / trades.length).toFixed(3) : 0,
     avgCostR: trades.length ? +(trades.reduce((a, t) => a + t.costR, 0) / trades.length).toFixed(3) : 0,
     rr,

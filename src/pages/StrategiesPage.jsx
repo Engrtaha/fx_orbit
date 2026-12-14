@@ -5,7 +5,7 @@ import {
   Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock,
 } from 'lucide-react';
 import { backtestCovers, backtestStrategy, engine, fmt, FORWARD_MIN_TRADES, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
-import { fetchBacktestBars } from '../data/tvClient';
+import { fetchBacktestBars, fetchHighImpactEvents } from '../data/tvClient';
 import { swapCost } from '../data/costs';
 import { UNIVERSE, loadSettings } from '../data/settings';
 import {
@@ -258,6 +258,7 @@ const backtestLine = (b) => [
   `max DD ${b.maxDrawdownR}R`,
   b.outOfSample ? `recent 30%: ${b.outOfSample.count} trades ${signedR(b.outOfSample.avgR)}` : null,
   b.swapModelled ? `costs ${signedR(-(b.avgCostR ?? 0))} spread, ${signedR(b.avgSwapR ?? 0)} swap per trade` : (b.avgCostR != null ? `costs ${signedR(-b.avgCostR)} spread per trade (no swap model)` : null),
+  b.newsPause ? `news pause skipped ${b.newsPause.skipped} entr${b.newsPause.skipped === 1 ? 'y' : 'ies'} (archive from ${day(b.newsPause.from)}, covers ${b.newsPause.covered} trades)` : null,
   b.windows?.length ? `profitable in ${b.windows.filter((w) => w.avgR > 0).length}/${b.windows.length} periods` : null,
   b.monteCarlo?.runs ? `bad-luck DD (95%) ${b.monteCarlo.p95DrawdownR}R${b.monteCarlo.reliable ? '' : ' — under 200 trades, rough'}` : null,
 ].filter(Boolean).join(' · ');
@@ -411,7 +412,10 @@ export default function StrategiesPage() {
       const tf = s.timeframes?.[0] ?? '15m';
       const cfg = loadSettings();
       if (cfg.backtestDeepHistory) flash(`Backtesting “${s.title}” — the first download of long ${s.pair} history can take a few minutes`);
-      const { candles: bars, source, warning } = await fetchBacktestBars(cfg.tvBackendUrl, s.pair, tf, { deep: !!cfg.backtestDeepHistory });
+      const [{ candles: bars, source, warning }, events] = await Promise.all([
+        fetchBacktestBars(cfg.tvBackendUrl, s.pair, tf, { deep: !!cfg.backtestDeepHistory }),
+        fetchHighImpactEvents(cfg.tvBackendUrl),
+      ]);
       const def = engine.defs.get(s.pair);
       const pip = engine.pipFor(s.pair);
       const { trades, ...stats } = backtestStrategy(s, bars, {
@@ -420,6 +424,7 @@ export default function StrategiesPage() {
         maxBars: strategyMaxHoldMs(s) ? Math.max(1, Math.round(strategyMaxHoldMs(s) / tfPeriodMs(tf))) : Infinity,
         criteria: { minTrades: cfg.backtestMinTrades, minProfitFactor: cfg.backtestMinProfitFactor, minPositiveWindows: cfg.backtestMinWindows ?? 3 },
         swap: (side, price, from, to) => swapCost(def, side, price, from, to, { rates: cfg.policyRates, markup: cfg.swapMarkupPct }),
+        news: { events, currencies: [def?.base, def?.quote].filter(Boolean), minutes: Number(cfg.newsBlackoutMin) || 0 },
       });
       const curve = sampleSeries(equitySeries(trades.map((t) => ({ t: t.time, r: t.R }))));
       const backtest = { ...stats, at: Date.now(), tf, source, warning, from: bars[0]?.time ?? null, to: bars.at(-1)?.time ?? null, recent: trades.slice(-5), curve };

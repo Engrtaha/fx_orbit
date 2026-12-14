@@ -67,6 +67,18 @@ export async function fetchBacktestBars(baseUrl, symbol, tf, { count = 5000, dee
   return { candles: body.candles, source: body.source ?? 'tradingview', warning: body.warning ?? null };
 }
 
+// High-impact calendar releases the bridge has archived (oldest first), for a
+// backtest's news pause. Empty when the bridge or its archive is unavailable.
+export async function fetchHighImpactEvents(baseUrl) {
+  try {
+    const body = await fetchJson(`${(baseUrl || '').replace(/\/$/, '')}/api/news/archive?feed=calendar&limit=1000`, { timeoutMs: 15_000 });
+    return (body.items ?? []).filter((i) => i.impact === 'high' && i.currency && Number.isFinite(i.time))
+      .map((i) => ({ time: i.time, currency: String(i.currency).toUpperCase(), title: i.title }));
+  } catch {
+    return [];
+  }
+}
+
 // The engine asks for a timeframe's real bars the first time something needs
 // them (signal levels, reversal detection, armed strategies); the feed itself
 // only streams 1-minute bars.

@@ -102,7 +102,9 @@ const TRADE_COLS = FIELDS.map((f) => f.col);
 const TRADE_UPSERT = upsertSql('trade_history', TRADE_COLS, 'updated_at', ', updated_at = excluded.updated_at', ['context']);
 // saved_at is the first time the desk saw the item, so an update never touches it.
 const NEWS_UPSERT = upsertSql('news_items', COLS, 'saved_at', '');
-const NEWS_PRUNE = `DELETE FROM news_items WHERE id NOT IN
+// High-impact calendar events are never pruned (~250 a year): backtests read
+// them to pause entries around releases the way live trading does.
+const NEWS_PRUNE = `DELETE FROM news_items WHERE NOT (COALESCE(kind, '') = 'event' AND COALESCE(impact, '') = 'high') AND id NOT IN
   (SELECT id FROM news_items ORDER BY time DESC LIMIT ${MAX_NEWS})`;
 
 // Columns added after a file may already be committed: SQLite has no
