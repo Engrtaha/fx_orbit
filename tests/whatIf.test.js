@@ -23,4 +23,13 @@ describe('what-if exits', () => {
     expect(g.trades).toBe(1);
     expect(g.cells).toEqual([{ stop: 1, target: 1.5, n: 1, avgR: -1 }, { stop: 2, target: 1.5, n: 1, avgR: 1.5 }]);
   });
+
+  it('replays 300 trades on 60,000 bars quickly', () => {
+    const bars = Array.from({ length: 60000 }, (_, k) => bar(k, 1.1, 1.1 + 0.0002 * Math.sin(k), 1.1 - 0.0002, 1.1));
+    const trades = Array.from({ length: 300 }, (_, k) => ({ ...trade, openedAt: (t0 + k * 180 * 900) * 1000 }));
+    const t = performance.now();
+    const g = whatIfGrid(trades, { 'EUR/USD': bars });
+    expect(g.trades).toBe(300);
+    expect(performance.now() - t).toBeLessThan(2000);
+  });
 });

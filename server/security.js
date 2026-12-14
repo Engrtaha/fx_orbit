@@ -92,11 +92,16 @@ export function brokerRefusal(req) {
 
 // Where the bridge may forward an alert: any https URL, or plain http only to
 // this machine (a local receiver). Returns the URL or null.
-export function alertTarget(raw) {
+// `bridgePort`: the bridge's own port, never a target (it would reach the
+// trade and broker routes from loopback).
+export function alertTarget(raw, bridgePort = null) {
   let u;
   try { u = new URL(String(raw ?? '')); } catch { return null; }
   if (u.username || u.password) return null;
+  const local = isLoopback(u.hostname.replace(/^\[|\]$/g, '')) || u.hostname === 'localhost';
+  const port = Number(u.port) || (u.protocol === 'https:' ? 443 : 80);
+  if (local && bridgePort != null && port === Number(bridgePort)) return null;
   if (u.protocol === 'https:') return u.toString();
-  if (u.protocol === 'http:' && (isLoopback(u.hostname.replace(/^\[|\]$/g, '')) || u.hostname === 'localhost')) return u.toString();
+  if (u.protocol === 'http:' && local) return u.toString();
   return null;
 }

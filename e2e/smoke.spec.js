@@ -177,3 +177,48 @@ test('bar replay: load history, buy, step until the target, see the result', asy
   await expect(page.locator('.panel', { hasText: 'Practice results' })).toContainText('1 trades');
   await expect(page.locator('table.watch')).toContainText('TP');
 });
+
+// Synthetic 1H history for features that read it through the bridge.
+const climbBars = () => {
+  const t0 = Date.parse('2026-06-01T00:00:00Z') / 1000;
+  return Array.from({ length: 900 }, (_, i) => {
+    const c = 1.1 + 0.01 * Math.sin(i / 25) + i * 0.00002;
+    return { time: t0 + i * 3600, open: c - 0.0003, high: c + 0.0009, low: c - 0.0009, close: c, volume: 1 };
+  });
+};
+
+test('strategy sweep runs in a worker and shows a heatmap without arming the book', async ({ page }) => {
+  const candles = climbBars();
+  await page.route('**/api/candles**', (route) => route.fulfill({ json: { ok: true, candles, source: 'dukascopy' } }));
+  await page.route('**/api/news/archive**', (route) => route.fulfill({ json: { ok: true, items: [] } }));
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    localStorage.setItem('fxorbit-strategies', JSON.stringify([{
+      id: 'st-sweep', title: 'EMA trend', pair: 'EUR/USD', setup: 'trend', rr: 2, timeframes: ['1H'],
+      entryRules: ['Trade the 9/21 EMA cross'], riskRules: [], analysis: [], origin: 'manual', parents: [], armed: false,
+    }]));
+  });
+  await page.goto('/#/strategies');
+  await page.getByRole('button', { name: 'Sweep' }).click();
+  await expect(page.locator('.sweep-grid td')).toHaveCount(30, { timeout: 30_000 });
+  await expect(page.locator('.sweep')).toContainText('Nothing was changed or armed');
+  await expect(page.locator('.strat-card').first()).not.toContainText('Armed');
+});
+
+test('what-if exits replays imported trades on the following bars', async ({ page }) => {
+  const candles = climbBars();
+  await page.route('**/api/candles**', (route) => route.fulfill({ json: { ok: true, candles, source: 'dukascopy' } }));
+  const rows = candles.slice(100, 700).filter((_, k) => k % 60 === 0).map((b, k) => {
+    const d = new Date(b.time * 1000).toISOString().replace('T', ' ').slice(0, 19).replace(/-/g, '.');
+    const e = new Date((b.time + 7200) * 1000).toISOString().replace('T', ' ').slice(0, 19).replace(/-/g, '.');
+    return `${d};${k + 1};EURUSD;buy;0.1;${b.close.toFixed(5)};${(b.close - 0.002).toFixed(5)};${(b.close + 0.004).toFixed(5)};${e};${(b.close + 0.001).toFixed(5)};0;0;10`;
+  });
+  const csv = ['Time;Position;Symbol;Type;Volume;Price;S/L;T/P;Time;Price;Commission;Swap;Profit', ...rows].join('\n');
+  await page.goto('/#/history');
+  await page.locator('.hist-import input[type=file]').setInputFiles({ name: 'history.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await expect(page.locator('.hist-import')).toContainText(`Imported ${rows.length}`);
+  await page.getByRole('button', { name: /Replay \d+ closed trade/ }).click();
+  await expect(page.locator('.panel', { hasText: 'What-if exits' }).locator('.sweep-grid td')).toHaveCount(25, { timeout: 30_000 });
+  await expect(page.locator('.panel', { hasText: 'What-if exits' })).toContainText(`over ${rows.length} trades`);
+});

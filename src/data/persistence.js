@@ -15,6 +15,7 @@ const LOAD_ROWS = 5000;
 // Rows re-sent every pass: the newest ones plus every open trade, however old,
 // so an open trade past the newest 500 is still saved when it closes.
 const SYNC_ROWS = 500;
+const SYNC_CHUNK = 1000;
 
 let archiveLoaded = false;
 // True once the archived book was read back this session. Pages say so while it
@@ -56,12 +57,17 @@ export async function syncTrades() {
     const trades = [...new Map([...book.slice(0, SYNC_ROWS), ...book.filter((t) => t.status === 'open'), ...dirty]
       .map((t) => [t.id, t])).values()];
     if (!trades.length) return;
-    await fetchJson(`${bridgeUrl()}/api/trades`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ trades: trades.map(({ syncDirty: _d, ...t }) => t) }),
-    });
-    for (const t of dirty) t.syncDirty = false;
+    // In chunks: a big MetaTrader import is more rows than one push may carry
+    // (the bridge caps at 5000), and a refused push stopped all syncing.
+    for (let i = 0; i < trades.length; i += SYNC_CHUNK) {
+      const chunk = trades.slice(i, i + SYNC_CHUNK);
+      await fetchJson(`${bridgeUrl()}/api/trades`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trades: chunk.map(({ syncDirty: _d, ...t }) => t) }),
+      });
+      for (const t of chunk) t.syncDirty = false;
+    }
   } catch {
     /* bridge offline — the book stays in memory and retries on the next tick */
   } finally {

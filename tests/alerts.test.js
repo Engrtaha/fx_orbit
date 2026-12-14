@@ -40,6 +40,10 @@ describe('webhook alerts', () => {
     expect(alertTarget('file:///etc/passwd')).toBeNull();
     expect(alertTarget('https://user:pw@example.com')).toBeNull();
     expect(alertTarget('not a url')).toBeNull();
+    // Never the bridge itself: that would reach its trade and broker routes as loopback.
+    expect(alertTarget('http://127.0.0.1:5178/api/broker/orders', 5178)).toBeNull();
+    expect(alertTarget('https://localhost:5178/api/trades', 5178)).toBeNull();
+    expect(alertTarget('http://127.0.0.1:9000/hook', 5178)).toBe('http://127.0.0.1:9000/hook');
   });
 
   it('a closed signal sends its result', () => {

@@ -63,6 +63,31 @@ order needs that click and a confirmation. The bridge only ever calls
 `api-fxpractice.oanda.com`, refuses a live (fxtrade) host, and keeps the token
 server-side.
 
+## Practice and review tools
+
+- **Bar Replay** (sidebar): load a pair's history from a date and step through it
+  bar by bar; Buy/Sell at the latest close with a stop in ATR and a target in R.
+  Practice trades stay in the browser and never touch the paper account. A
+  closed trade's window has *Practise this setup in Bar Replay*.
+- **Journal** (a closed trade's window): rules followed or broken, mistakes,
+  emotion, tags and notes; History → *What works* groups results by them.
+  Comments (for a mentor) and up to three chart screenshots per trade are kept
+  in the shared database, so both of you see them after a pull; screenshots are
+  downscaled JPEGs (≤200 KB, 150 in total, because the file is in git).
+- **What-if exits** (History): your closed trades replayed with other stops and
+  targets on the bars that followed.
+- **Sweep** (a strategy card): a heatmap of 30 reward:risk × stop-distance
+  variants. **Luck check**: the deflated Sharpe ratio after the number of
+  backtests and sweep cells tried on that strategy.
+- **Prop-firm check** (Portfolio): the account against FTMO-style rules.
+- **Webhook alerts** (Telegram page): signal and trade events to Discord, Slack
+  or any JSON receiver, delivered by the bridge.
+- **MetaTrader import** (History): an MT5 Trade History Report (HTML), MT4
+  statement or CSV. Imported trades feed the journal and statistics, never the
+  paper balance. Report times are the broker's server time, read as UTC.
+- **Slippage** (Settings): charged on entries and stops in backtests and paper
+  fills, as a share of the typical spread (default 0.5).
+
 ## Shared database (SQLite, in the repo)
 
 Trade history and the news archive live in **`data/fxorbit.db`**, a SQLite file

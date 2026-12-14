@@ -98,6 +98,10 @@ describe.skipIf(!vendorBuilt)('bridge process', () => {
       expect(ok.status).toBe(200);
       expect(got).toEqual([{ type: 'application/json', body: { text: 'FX Orbit · test', event: 'signal_opened' } }]);
       expect((await post({ url: 'http://10.0.0.5/hook', payload: {} })).status).toBe(400);
+      // Aimed at the bridge's own trade route: refused, and nothing is written.
+      const own = await post({ url: `http://127.0.0.1:${port}/api/trades`, payload: { trades: [{ id: 'T-EVIL', symbol: 'X', side: 'BUY', status: 'open' }] } });
+      expect(own.status).toBe(400);
+      expect((await req('/api/trades?limit=50')).body.trades.some((t) => t.id === 'T-EVIL')).toBe(false);
     } finally {
       receiver.close();
     }

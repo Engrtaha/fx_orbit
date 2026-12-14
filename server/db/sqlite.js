@@ -312,6 +312,9 @@ export async function saveShot(sh) {
     .run(sh.id, sh.tradeId, sh.data, sh.caption, sh.createdAt).changes);
 }
 
+// One trade's screenshots, or all of them when tradeId is null.
 export async function shotCount(tradeId) {
-  return withDb((d) => d.prepare('SELECT count(*) AS n FROM trade_shots WHERE trade_id = ?').get(String(tradeId)).n) ?? 0;
+  return withDb((d) => (tradeId == null
+    ? d.prepare('SELECT count(*) AS n FROM trade_shots').get().n
+    : d.prepare('SELECT count(*) AS n FROM trade_shots WHERE trade_id = ?').get(String(tradeId)).n)) ?? 0;
 }

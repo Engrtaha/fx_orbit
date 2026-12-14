@@ -156,7 +156,10 @@ export async function saveShot(sh) {
   return res ? 1 : null;
 }
 
+// One trade's screenshots, or all of them when tradeId is null.
 export async function shotCount(tradeId) {
-  const res = await query('SELECT count(*)::int AS n FROM trade_shots WHERE trade_id = $1', [String(tradeId)]);
+  const res = tradeId == null
+    ? await query('SELECT count(*)::int AS n FROM trade_shots')
+    : await query('SELECT count(*)::int AS n FROM trade_shots WHERE trade_id = $1', [String(tradeId)]);
   return res?.rows?.[0]?.n ?? 0;
 }

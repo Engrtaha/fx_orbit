@@ -5,7 +5,7 @@ import { GROUPINGS, breakdown, equitySeries, journalStats, rBuckets, tradeR } fr
 import { EquityChart, ExcursionScatter, RHistogram } from '../components/TradeCharts';
 import { engine, fmt } from '../data/marketEngine';
 import { ArchiveNotice, Badges } from '../components/shared';
-import { UNIVERSE, loadSettings } from '../data/settings';
+import { EXTERNAL_SOURCES, UNIVERSE, loadSettings } from '../data/settings';
 import { fetchBacktestBars } from '../data/tvClient';
 import { whatIfGrid } from '../utils/whatIf';
 import TradeDetail from '../components/TradeDetail';
@@ -238,9 +238,9 @@ export default function HistoryPage() {
       <section className="panel eq-panel rise">
         <div className="panel-head">
           <span className="panel-title"><TrendingUp size={14} /> Equity Curve</span>
-          <span className="panel-sub">cumulative P&amp;L across closed trades, drawdown from its peak below</span>
+          <span className="panel-sub">cumulative P&amp;L of the paper account's closed trades (imports and replay left out), drawdown below</span>
         </div>
-        <EquityChart points={accountCurve(trades)} unit="USD" label="Net P&L" />
+        <EquityChart points={accountCurve(trades.filter((t) => !EXTERNAL_SOURCES.has(t.source)))} unit="USD" label="Net P&L" />
       </section>
 
       <div className="tc-row">

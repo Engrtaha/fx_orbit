@@ -540,6 +540,8 @@ const MAX_SYNC_ROWS = 5000;
 // Screenshots live in the committed database: small and few.
 const MAX_SHOT_CHARS = 200 * 1024;
 const MAX_SHOTS_PER_TRADE = 3;
+// ~200 KB each at most: 150 keeps the committed file well under GitHub's 100 MB limit.
+const MAX_SHOTS_TOTAL = 150;
 
 async function handle(req, res) {
   const url = requestUrl(req.url, req.headers.host);
@@ -671,9 +673,12 @@ async function handle(req, res) {
   // Outgoing alert: the page names the webhook (Settings → Telegram page) and
   // the bridge POSTs the JSON, which a browser cannot do to most webhook hosts.
   if (url.pathname === '/api/alert' && req.method === 'POST') {
+    // This machine only, even with TV_ALLOW_LAN: otherwise a LAN client could
+    // aim the bridge at its own routes and arrive as loopback with a JSON body.
+    if (!isLoopback(req.socket.remoteAddress)) return json(res, 403, { ok: false, error: 'alerts are sent from this machine only' });
     const b = await readJson(req);
-    const target = alertTarget(b?.url);
-    if (!target) return json(res, 400, { ok: false, error: 'webhook URL must be https (or http on this machine)' });
+    const target = alertTarget(b?.url, PORT);
+    if (!target) return json(res, 400, { ok: false, error: 'webhook URL must be https (or http on this machine, not the bridge itself)' });
     const payload = JSON.stringify(b?.payload ?? {});
     if (payload.length > 8 * 1024) return json(res, 413, { ok: false, error: 'alert too large' });
     try {
@@ -707,6 +712,7 @@ async function handle(req, res) {
       if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(data)) return json(res, 400, { ok: false, error: 'expected a JPEG data URL' });
       if (data.length > MAX_SHOT_CHARS) return json(res, 413, { ok: false, error: `screenshot over ${Math.round(MAX_SHOT_CHARS / 1024)} KB` });
       if ((await shotCount(tradeId)) >= MAX_SHOTS_PER_TRADE) return json(res, 409, { ok: false, error: `at most ${MAX_SHOTS_PER_TRADE} screenshots per trade` });
+      if ((await shotCount(null)) >= MAX_SHOTS_TOTAL) return json(res, 409, { ok: false, error: `the archive holds its maximum of ${MAX_SHOTS_TOTAL} screenshots (it is committed to git)` });
       const sh = { id, tradeId, data, caption: String(b?.caption ?? '').slice(0, 200) || null, createdAt: Date.now() };
       return json(res, (await saveShot(sh)) == null ? 503 : 200, { ok: true, item: sh });
     }

@@ -77,6 +77,22 @@ describe('journal sync', () => {
   });
 });
 
+describe('chunked sync', () => {
+  it('sends a large import in pushes the bridge accepts', async () => {
+    engine.trades = [];
+    engine.importTrades(Array.from({ length: 2500 }, (_, i) => ({
+      id: `MT-${i}`, symbol: 'EUR/USD', side: 'BUY', status: 'closed', source: 'MT5 Import', lots: 0.1, entry: 1.1, sl: 1.099, exit: 1.101, pnl: 10, openedAt: 1000 + i, closedAt: 2000 + i,
+    })));
+    const sizes = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => { sizes.push(JSON.parse(opts.body).trades.length); return json({ ok: true }); }));
+    await syncTrades();
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(1000);
+    expect(sizes.reduce((a, n) => a + n, 0)).toBe(2500);
+    expect(engine.getTrades().some((t) => t.syncDirty)).toBe(false);
+    engine.trades = [];
+  });
+});
+
 describe('startTradeSync', () => {
   it('never mirrors the local book over an archive it has not read back', async () => {
     engine.loadTrades([

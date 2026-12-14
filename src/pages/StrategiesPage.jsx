@@ -277,7 +277,7 @@ function SweepPanel({ sweep, book, onClose }) {
       <p className="sweep-note">
         Average R per trade after costs; small number = trades. {good} of {trials} cells made money on 30+ trades.
         A broad green patch around the outlined cell (the book's own rule) is a robust edge; a lone bright cell is luck.
-        These {trials} variants now count as trials in this book's luck check. Nothing was changed or armed.
+        These {trials} variants are recorded as trials; the luck check counts them from this book's next backtest. Nothing was changed or armed.
       </p>
     </div>
   );
