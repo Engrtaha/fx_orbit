@@ -3,10 +3,9 @@
 // ~2.5 months), too few for a backtest to mean much. Dukascopy publishes years
 // of FX and metal bars for free; dukascopy-node reads them. Used only for
 // backtests, only for FX/metals (crypto, indices and stocks come from other
-// venues on the chart), and only for 1m–1H: Dukascopy's 4H bars open at
-// different hours than TradingView's, whose 4H history already reaches 2023.
-// The bars are bid prices; on 15m/1H they match TradingView's FX feed to a
-// median 0.1 pip (EUR/USD) and ~1 pip (XAU/USD).
+// venues on the chart), for 1m–4H (4H folded from 1H, see foldFourHours).
+// The bars are bid prices; on 15m/1H/4H they match TradingView's FX feed to a
+// median 0.1 pip (EUR/USD) and ~1–1.5 pips (XAU/USD).
 //
 // wafMode 'off': when Dukascopy's firewall refuses a request, fail and let the
 // caller fall back to TradingView. The library's 'auto' mode would launch a
@@ -17,11 +16,11 @@ import path from 'node:path';
 import { hasOwn } from './security.js';
 import { toTvSymbol } from './feed.js';
 
-const DEEP_TF = { '1m': 'm1', '5m': 'm5', '15m': 'm15', '1H': 'h1' };
+const DEEP_TF = { '1m': 'm1', '5m': 'm5', '15m': 'm15', '1H': 'h1', '4H': 'h1' };
 // How far back each timeframe goes (≈ 50k bars at most). The first fetch of
 // 2 years of 15m takes ~3 minutes (built from per-day minute files); later
 // fetches read the disk cache and only download the new days.
-export const DEEP_YEARS = { '1m': 0.1, '5m': 0.5, '15m': 2, '1H': 5 };
+export const DEEP_YEARS = { '1m': 0.1, '5m': 0.5, '15m': 2, '1H': 5, '4H': 8 };
 export const DEEP_MAX_CANDLES = 60_000;
 // Per-user cache outside the repo: tens of MB per pair, and the repo may sit in
 // a synced folder (OneDrive, iCloud) that would upload every file.
@@ -51,6 +50,42 @@ export function toCandles(rows) {
     out.push(c);
   }
   return out.length > DEEP_MAX_CANDLES ? out.slice(-DEEP_MAX_CANDLES) : out;
+}
+
+// Dukascopy's own 4H bars open at 00/04/08… UTC; TradingView's FX 4H bars
+// open every 4 hours from the New York session start (17:00 for FX, 18:00 for
+// metals), so 1H bars are folded onto those hours instead.
+export const sessionStartNy = (symbol) => (/^X(AU|AG|PT|PD)\//.test(symbol) ? 18 : 17);
+const NY_HOUR = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' });
+const offsets = new Map(); // UTC day -> hours NY is behind UTC at 12:00 that day
+function nyOffset(sec) {
+  const day = Math.floor(sec / 86400);
+  let o = offsets.get(day);
+  if (o == null) {
+    const noon = day * 86400 + 12 * 3600;
+    o = (12 - Number(NY_HOUR.format(new Date(noon * 1000))) + 24) % 24;
+    offsets.set(day, o);
+  }
+  return o;
+}
+
+export function foldFourHours(hourly, startHour) {
+  const out = [];
+  for (const c of hourly) {
+    const nyHour = (new Date(c.time * 1000).getUTCHours() - nyOffset(c.time) + 24) % 24;
+    const start = c.time - (((nyHour - startHour + 24) % 24) % 4) * 3600;
+    const last = out[out.length - 1];
+    if (last && last.time === start) {
+      last.high = Math.max(last.high, c.high);
+      last.low = Math.min(last.low, c.low);
+      last.close = c.close;
+      last.volume = +(last.volume + c.volume).toFixed(4);
+      if (c.spread != null) last.spread = c.spread; else delete last.spread; // the cost at the 4H close
+    } else {
+      out.push({ ...c, time: start });
+    }
+  }
+  return out;
 }
 
 // Each bid bar gets `spread`: ask − bid at its close, the cost of entering at
@@ -84,7 +119,8 @@ export function deepCandles(symbol, tf, instrument, { now = Date.now() } = {}) {
       wafMode: 'off',
     });
     const [bid, ask] = await Promise.all([fetchSide('bid'), fetchSide('ask').catch(() => null)]);
-    return withSpread(toCandles(bid), ask ? toCandles(ask) : null);
+    const bars = withSpread(toCandles(bid), ask ? toCandles(ask) : null);
+    return tf === '4H' ? foldFourHours(bars, sessionStartNy(symbol)) : bars;
   })().finally(() => inflight.delete(key));
   inflight.set(key, job);
   return job;

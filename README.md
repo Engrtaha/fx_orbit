@@ -26,7 +26,8 @@ npm run test:e2e                  # every page renders and responds in Chromium
 Strategy backtests on FX pairs and metals use years of bars from
 [Dukascopy](https://www.dukascopy.com/swiss/english/marketwatch/historical/) via
 [`dukascopy-node`](https://github.com/Leo4815162342/dukascopy-node): 2 years of 15m,
-5 years of 1H. 4H, crypto, indices and stocks use TradingView's ~5000 bars. The
+5 years of 1H, 8 years of 4H (built from 1H on TradingView's 4H hours). 1D, crypto,
+indices and stocks use TradingView's ~5000 bars. The
 first download of a pair's 15m history takes a few minutes; it is cached in
 `~/.cache/fxorbit/dukascopy` (override with `FXORBIT_HISTORY_CACHE`). Turn it off
 in Settings → Trading Preferences. If Dukascopy refuses a request, the backtest

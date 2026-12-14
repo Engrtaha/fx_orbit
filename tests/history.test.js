@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { deepInstrument, toCandles } from '../server/history.js';
 
 describe('deep backtest history (Dukascopy)', () => {
-  it('serves FX and metals on 1m–1H only, never crypto, indices or 4H', async () => {
+  it('serves FX and metals on 1m–4H only, never crypto or indices', async () => {
     expect(await deepInstrument('EUR/USD', '15m')).toBe('eurusd');
     expect(await deepInstrument('XAU/USD', '1H')).toBe('xauusd');
-    expect(await deepInstrument('EUR/USD', '4H')).toBeNull(); // Dukascopy 4H opens at other hours
+    expect(await deepInstrument('EUR/USD', '4H')).toBe('eurusd'); // folded from 1H onto TradingView's hours
+    expect(await deepInstrument('EUR/USD', '1D')).toBeNull();
     expect(await deepInstrument('BTC/USD', '15m')).toBeNull(); // the chart reads Coinbase
     expect(await deepInstrument('US100', '15m')).toBeNull();
     expect(await deepInstrument('__proto__', 'constructor')).toBeNull();
@@ -28,5 +29,21 @@ describe('real spreads from the ask side', () => {
     expect(out[0].spread).toBeCloseTo(0.00012, 8);
     expect(out[1].spread).toBeUndefined();
     expect(withSpread([bar(60, 1)], null)).toEqual([bar(60, 1)]);
+  });
+});
+
+describe('4H bars on TradingView\'s hours', () => {
+  it('folds 1H bars into 4-hour buckets from the New York session start, across DST', async () => {
+    const { foldFourHours, sessionStartNy } = await import('../server/history.js');
+    expect(sessionStartNy('XAU/USD')).toBe(18);
+    expect(sessionStartNy('EUR/USD')).toBe(17);
+    const h = (iso, close) => { const t = Date.parse(iso) / 1000; return { time: t, open: close, high: close + 1, low: close - 1, close, volume: 1 }; };
+    // Winter (EST, UTC-5): FX buckets start 22, 02, 06, 10, 14, 18 UTC.
+    const winter = foldFourHours([h('2026-12-08T09:00Z', 1), h('2026-12-08T10:00Z', 2), h('2026-12-08T11:00Z', 3), h('2026-12-08T13:00Z', 4), h('2026-12-08T14:00Z', 5)], 17);
+    expect(winter.map((b) => new Date(b.time * 1000).toISOString().slice(11, 16))).toEqual(['06:00', '10:00', '14:00']);
+    expect(winter[1]).toMatchObject({ open: 2, close: 4, high: 5, low: 1, volume: 3 });
+    // Summer (EDT, UTC-4): the same session starts an hour earlier in UTC.
+    const summer = foldFourHours([h('2026-07-07T09:00Z', 1), h('2026-07-07T10:00Z', 2)], 17);
+    expect(summer.map((b) => new Date(b.time * 1000).toISOString().slice(11, 16))).toEqual(['09:00']); // 09:00 and 10:00 UTC share the 05:00–09:00 NY bucket
   });
 });
