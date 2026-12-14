@@ -430,7 +430,10 @@ export default function StrategiesPage() {
         news: { events, currencies: [def?.base, def?.quote].filter(Boolean), minutes: Number(cfg.newsBlackoutMin) || 0 },
       });
       const curve = sampleSeries(equitySeries(trades.map((t) => ({ t: t.time, r: t.R }))));
-      const backtest = { ...stats, at: Date.now(), tf, source, warning, from: bars[0]?.time ?? null, to: bars.at(-1)?.time ?? null, recent: trades.slice(-5), curve };
+      // How many times this book (any revision) has been backtested: after the
+      // first, its recent-30% check has been seen and edited against.
+      const runs = (Number(s.backtestRuns) || 0) + 1;
+      const backtest = { ...stats, at: Date.now(), tf, pair: s.pair, runs, source, warning, from: bars[0]?.time ?? null, to: bars.at(-1)?.time ?? null, recent: trades.slice(-5), curve };
       // The library as it is now: the fetch took seconds and the page stayed usable.
       // Only onto the book that was tested: rules edited during the fetch make
       // this result describe another book, so it is dropped.
@@ -440,7 +443,7 @@ export default function StrategiesPage() {
         flash(`“${s.title}” changed while it was backtested — run Auto-trade again`);
         return;
       }
-      write(current.map((x) => (x.id === s.id ? { ...x, backtest, armed: backtest.passed, forward: null } : x)));
+      write(current.map((x) => (x.id === s.id ? { ...x, backtest, armed: backtest.passed, forward: null, backtestRuns: runs } : x)));
       flash(backtest.passed
         ? `“${s.title}” armed — backtest ${backtestLine(backtest)}`
         : `“${s.title}” not armed — the backtest ${backtest.reason}`);
@@ -806,6 +809,12 @@ export default function StrategiesPage() {
                     Backtest {s.backtest.tf}{backtestSpan(s.backtest)}: {backtestLine(s.backtest)}
                     {!s.backtest.passed && ` — ${s.backtest.reason}`}
                     {s.backtest.warning && ` (${s.backtest.warning}; used TradingView's bars)`}
+                    {s.backtest.runs > 1 && (
+                      <span className="bt-runs">
+                        {' '}Backtested {s.backtest.runs} times: the recent period is no longer unseen, so a pass
+                        after edits is weaker evidence. The forward test is the real check.
+                      </span>
+                    )}
                   </p>
                 )}
                 {s.forward && <p className={`strat-card-fwd ${s.forward.status}`}>{forwardLine(s.forward)}</p>}

@@ -275,3 +275,12 @@ describe('ADX filter field', () => {
     expect(normalizeStrategy({ setup: 'reversal', adxFilter: true }).adxFilter).toBe(false); // would never match its backtest
   });
 });
+
+describe('backtest run counter', () => {
+  it('keeps a positive whole count and drops anything else', async () => {
+    const { normalizeStrategy } = await import('../src/data/strategyBook.js');
+    expect(normalizeStrategy({ backtestRuns: 3 }).backtestRuns).toBe(3);
+    expect(normalizeStrategy({ backtestRuns: -1 }).backtestRuns).toBe(0);
+    expect(normalizeStrategy({}).backtestRuns).toBe(0);
+  });
+});
