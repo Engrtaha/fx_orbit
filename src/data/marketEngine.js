@@ -1228,7 +1228,7 @@ class MarketEngine {
       // The book's own R:R ("TP at 1:4.5") sizes the target; 2.5 is only the
       // default for a book that names none.
       const rr = strategyRewardRisk(st) ?? STRATEGY_DEFAULT_RR;
-      const t = this.openTrade({
+      this.openTrade({
         symbol: s.symbol, side, source: 'Strategy', strategyId: st.id,
         slPips, tpPips: st.chandelier ? null : slPips * rr,
         maxHoldMs: strategyMaxHoldMs(st),

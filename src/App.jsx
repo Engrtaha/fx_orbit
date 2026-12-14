@@ -64,28 +64,72 @@ class PageBoundary extends Component {
   }
 }
 
+// Everything that trades, books outcomes or writes the archive. Only one tab
+// per browser may run it: two tabs each opened the same signal's trade, sent
+// two Telegram alerts and re-saved each other's closed trades as open.
+function startTrading() {
+  engine.start();
+  syncSignalOutcomes();
+  engine.syncStrategies(loadLibrary()); // armed books trade even if the page is never opened
+  syncTvFeed();
+  const unsubSettings = subscribeSettings(() => syncTvFeed());
+  const sigTimer = setInterval(() => { void tickSignals(); }, 1000);
+  const stopTradeSync = startTradeSync();
+  const stopNewsWatch = startNewsWatch();
+  return () => {
+    unsubSettings();
+    clearInterval(sigTimer);
+    stopTradeSync();
+    stopNewsWatch();
+  };
+}
+
+const LOCK = 'fxorbit-engine';
+// How long a queued tab waits before it says so: the lock is normally granted at
+// once, and React's development double-mount holds it for a moment.
+const WAIT_NOTICE_MS = 400;
+
+const webLocks = () => (typeof navigator !== 'undefined' && navigator.locks?.request ? navigator.locks : null);
+
+// 'running' once this tab holds the engine lock; 'waiting' while another tab does.
+// A browser without Web Locks (or a test renderer) just runs.
+function useEngineLock() {
+  const [role, setRole] = useState(() => (webLocks() ? 'starting' : 'running'));
+  useEffect(() => {
+    let stop = null;
+    let cancelled = false;
+    const locks = webLocks();
+    if (!locks) {
+      stop = startTrading();
+      return () => stop?.();
+    }
+    const abort = new AbortController();
+    let release = null;
+    const notice = setTimeout(() => { if (!cancelled && !stop) setRole('waiting'); }, WAIT_NOTICE_MS);
+    locks.request(LOCK, { signal: abort.signal }, () => {
+      if (cancelled) return undefined;
+      clearTimeout(notice);
+      stop = startTrading();
+      setRole('running');
+      return new Promise((resolve) => { release = resolve; });
+    }).catch(() => { /* aborted while queued */ });
+    return () => {
+      cancelled = true;
+      clearTimeout(notice);
+      abort.abort();
+      stop?.();
+      release?.();
+    };
+  }, []);
+  return role;
+}
+
 function Layout() {
   const [pairs, setPairs] = useState(() => engine.getSnapshot());
   const location = useLocation();
+  const role = useEngineLock();
 
-  useEffect(() => {
-    const unsub = engine.subscribe(setPairs);
-    engine.start();
-    syncSignalOutcomes();
-    engine.syncStrategies(loadLibrary()); // armed books trade even if the page is never opened
-    syncTvFeed();
-    const unsubSettings = subscribeSettings(() => syncTvFeed());
-    const sigTimer = setInterval(() => { void tickSignals(); }, 1000);
-    const stopTradeSync = startTradeSync();
-    const stopNewsWatch = startNewsWatch();
-    return () => {
-      unsub();
-      unsubSettings();
-      clearInterval(sigTimer);
-      stopTradeSync();
-      stopNewsWatch();
-    };
-  }, []);
+  useEffect(() => engine.subscribe(setPairs), []);
 
   const { defaultPair } = loadSettings();
   const selected = pairs.find((p) => p.symbol === defaultPair) ?? pairs[0];
@@ -97,6 +141,17 @@ function Layout() {
       <div className="main">
         <TopBar pairs={pairs} selected={selected} eyebrow={t.eyebrow} title={t.title} />
         {/* keyed by route so navigating away from a failed page clears its error */}
+        {role === 'waiting' ? (
+          <div className="page">
+            <section className="panel page-crash" role="status">
+              <b>FX Orbit is already open in another tab</b>
+              <p>
+                Only one tab trades at a time, so trades and alerts are never doubled.
+                Close the other tab and this one takes over by itself.
+              </p>
+            </section>
+          </div>
+        ) : (
         <PageBoundary key={location.pathname}>
           <Suspense fallback={<div className="page"><p className="dim empty">Loading…</p></div>}>
           <Routes>
@@ -114,6 +169,7 @@ function Layout() {
           </Routes>
           </Suspense>
         </PageBoundary>
+        )}
       </div>
     </div>
   );

@@ -85,9 +85,15 @@ function upsertSql(rows) {
   const width = FIELDS.length;
   const cols = FIELDS.map((f) => f.col).join(', ');
   const tuples = rows.map((_, r) => `(${Array.from({ length: width }, (_, c) => `$${r * width + c + 1}`).join(', ')})`);
-  const updates = FIELDS.filter((f) => f.col !== 'id').map((f) => `${f.col} = EXCLUDED.${f.col}`).join(', ');
+  // context is never cleared by a row without it (a tab running older code), as in SQLite.
+  const updates = FIELDS.filter((f) => f.col !== 'id')
+    .map((f) => (f.col === 'context'
+      ? 'context = COALESCE(EXCLUDED.context, trade_history.context)'
+      : `${f.col} = EXCLUDED.${f.col}`)).join(', ');
+  // A closed trade never reopens (see server/db/sqlite.js).
   return `INSERT INTO trade_history (${cols}) VALUES ${tuples.join(', ')}
-    ON CONFLICT (id) DO UPDATE SET ${updates}, updated_at = now()`;
+    ON CONFLICT (id) DO UPDATE SET ${updates}, updated_at = now()
+    WHERE NOT (trade_history.status = 'closed' AND EXCLUDED.status = 'open')`;
 }
 
 // Returns the number of trades written, or null when the database is unreachable.

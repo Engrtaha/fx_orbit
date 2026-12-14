@@ -90,16 +90,19 @@ CREATE TABLE IF NOT EXISTS deleted_trades (
 // `keep` columns are never cleared by a row that has no value for them: a tab
 // still running code from before the context column sends none, and must not
 // wipe the context (and rewrite the file every 10 s fighting a newer tab).
-function upsertSql(table, cols, extraInsert, extraUpdate, keep = []) {
+function upsertSql(table, cols, extraInsert, extraUpdate, keep = [], guard = '') {
   const sets = cols.filter((c) => c !== 'id');
   const val = (c) => (keep.includes(c) ? `COALESCE(excluded.${c}, ${table}.${c})` : `excluded.${c}`);
   return `INSERT INTO ${table} (${[...cols, extraInsert].join(', ')})
     VALUES (${[...cols, extraInsert].map(() => '?').join(', ')})
     ON CONFLICT(id) DO UPDATE SET ${sets.map((c) => `${c} = ${val(c)}`).join(', ')}${extraUpdate}
-    WHERE ${sets.map((c) => `${table}.${c} IS NOT ${val(c)}`).join(' OR ')}`;
+    WHERE (${sets.map((c) => `${table}.${c} IS NOT ${val(c)}`).join(' OR ')})${guard}`;
 }
 const TRADE_COLS = FIELDS.map((f) => f.col);
-const TRADE_UPSERT = upsertSql('trade_history', TRADE_COLS, 'updated_at', ', updated_at = excluded.updated_at', ['context']);
+// A closed trade never reopens: the engine never does that, so an open copy is
+// a stale tab (or one left open across a git pull) re-sending its old book.
+const TRADE_UPSERT = upsertSql('trade_history', TRADE_COLS, 'updated_at', ', updated_at = excluded.updated_at', ['context'],
+  " AND NOT (trade_history.status = 'closed' AND excluded.status = 'open')");
 // saved_at is the first time the desk saw the item, so an update never touches it.
 const NEWS_UPSERT = upsertSql('news_items', COLS, 'saved_at', '');
 // High-impact calendar events are never pruned (~250 a year): backtests read

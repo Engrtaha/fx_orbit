@@ -93,3 +93,16 @@ for (const path of ['/charts', '/strategies', '/settings', '/', '/history']) {
     }
   });
 }
+
+test('a second tab waits while the first trades, then takes over when it closes', async ({ context }) => {
+  const first = await context.newPage();
+  await first.goto('/#/');
+  await expect(first.locator('.main')).not.toContainText('Loading…', { timeout: 15_000 });
+  const second = await context.newPage();
+  await second.goto('/#/');
+  await expect(second.getByText('FX Orbit is already open in another tab')).toBeVisible();
+  await expect(first.getByText('FX Orbit is already open in another tab')).toHaveCount(0);
+  await first.close();
+  await expect(second.getByText('FX Orbit is already open in another tab')).toHaveCount(0, { timeout: 10_000 });
+  await expect(second.locator('.main')).not.toContainText('Loading…', { timeout: 15_000 });
+});

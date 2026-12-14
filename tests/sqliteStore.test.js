@@ -42,6 +42,14 @@ describe('SQLite archive', () => {
     expect(await db.loadTrades({ status: 'open' })).toEqual([]);
   });
 
+  it('never turns a closed trade back into an open one (a stale tab re-sending its book)', async () => {
+    await db.saveTrades([trade({ id: 'T-STALE' })]);
+    await db.saveTrades([trade({ id: 'T-STALE', status: 'closed', exit: 3010, pnl: 10, exitReason: 'TP Hit', closedAt: 1760000200000 })]);
+    await db.saveTrades([trade({ id: 'T-STALE' })]); // the other tab still holds it open
+    const t = (await db.loadTrades()).find((x) => x.id === 'T-STALE');
+    expect(t).toMatchObject({ status: 'closed', exit: 3010, pnl: 10 });
+  });
+
   it('keeps the entry context and upgrades a file made before the column existed', async () => {
     await db.saveTrades([trade({ id: 'T-CTX', context: { setup: 'trend', sessions: ['London'] } })]);
     expect((await db.loadTrades()).find((t) => t.id === 'T-CTX').context).toEqual({ setup: 'trend', sessions: ['London'] });
@@ -90,7 +98,7 @@ describe('SQLite archive', () => {
     fs.rmSync(file);
     fs.renameSync(copy, file);
     await db.saveTrades([trade({ id: 'T-B2' })]);
-    expect((await db.loadTrades()).map((t) => t.id).sort()).toEqual(['T-A1', 'T-B2', 'T-CTX']);
+    expect((await db.loadTrades()).map((t) => t.id).sort()).toEqual(['T-A1', 'T-B2', 'T-CTX', 'T-STALE']);
   });
 });
 
