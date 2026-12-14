@@ -4,6 +4,60 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-15 (later) — Audit fixes and journal tools
+
+Re-run the backtest of every armed strategy: BACKTEST_VERSION is now 4
+(slippage, entries after a market gap, weekend-only closes, swap to the exit
+bar's close), so older passes show "Needs backtest" until re-run.
+
+### Fixed
+
+- An armed strategy traded once and then never again until the page reloaded.
+- Two open tabs doubled every trade, signal and Telegram alert; a second tab
+  now waits and takes over when the first closes. A closed trade can no longer
+  be reopened in the archive by a stale tab.
+- Live prices now come back after a sleep or network change (the bridge
+  re-subscribes); a stop passed while the app was not watching fills at its
+  level, not many R past it.
+- AI stops inside the spread (instant stop-outs) are widened to two spreads,
+  live and in the backtest.
+- An AI reply can no longer arm a strategy that never passed a backtest. The
+  AI plan's invented "backtest win rate" and drawdown are gone.
+- Reversal backtests on long history no longer freeze the page (~23 s → <1 s).
+- LAN mode no longer lets other websites reach the bridge; OANDA routes need
+  this machine, a loopback Host and a JSON body.
+- The balance reads the whole archived book, not the newest 500 trades.
+- The forward test counts only the strategy's own trades and uses the
+  two-sample error, so sound books are not disarmed by chance as often.
+- Live and backtest now agree on market gaps, weekends, swap in R, the first
+  trailing-stop bar and the 17:00 New York week (daylight time included).
+- Strategy checks keep up in a background tab; prices re-render only the top
+  bar; open signals count toward the daily loss limit.
+- The news desk keeps every upcoming event; rescheduled events, malformed
+  feeds, Finnhub times and Alpha Vantage throttling no longer lose data.
+- Destructive buttons ask first; an emptied number field no longer saves 0.
+- Accessibility: toggles reachable by keyboard, 4.5:1 text contrast, labels,
+  a focus-managed trade window. Sessions and kill zones come from one table.
+- `npm audit`: 0 vulnerabilities. `push.sh` keeps the token off the command line.
+
+### Added
+
+- **Bar replay** (new page): step through past bars and practise entries.
+- **Trade journal**: tags, mistakes, emotion, rule check and notes per trade;
+  History's "What works" groups by them.
+- **Comments and screenshots** on each trade, for a mentor's review; kept
+  through git merges.
+- **What-if exits**: real trades replayed with other stops and targets.
+- **Parameter sweep** heatmap per strategy (in a background worker).
+- **Luck check**: each strategy card shows the deflated Sharpe ratio after the
+  number of backtests and sweep cells tried.
+- **Slippage** on market fills (Settings, default half a spread).
+- **Prop-firm challenge check** on Portfolio (FTMO-style rules).
+- **Webhook alerts** (Discord, Slack, any JSON receiver) for signals and trades.
+- **MetaTrader import**: MT5/MT4 statements or CSV into the journal, never the
+  paper balance.
+- A test that runs the real bridge process; CI builds the vendored library for it.
+
 ## 2026-12-15 — Honest costs, forward tests, safe collaboration
 
 ### Added
