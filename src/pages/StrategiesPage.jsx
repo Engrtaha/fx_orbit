@@ -4,7 +4,7 @@ import {
   Brain, RefreshCw, ShieldCheck, FileText, Upload, Sparkles, X, AlertTriangle,
   Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock,
 } from 'lucide-react';
-import { backtestStrategy, engine, fmt, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
+import { backtestCovers, backtestStrategy, engine, fmt, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
 import { fetchBacktestBars } from '../data/tvClient';
 import { UNIVERSE, loadSettings } from '../data/settings';
 import {
@@ -750,7 +750,7 @@ export default function StrategiesPage() {
                   <span className={`origin-chip ${s.origin}`}>{ORIGINS[s.origin]}</span>
                   {s.id === activeId && <span className="active-chip"><Star size={9} /> Active</span>}
                   {s.armed && <span className="armed-chip"><ShieldCheck size={9} /> Armed</span>}
-                  {s.armed && !s.backtest?.passed && <span className="armed-chip warn">Needs backtest</span>}
+                  {s.armed && !backtestCovers(s) && <span className="armed-chip warn">Needs backtest</span>}
                 </div>
                 <h3 className="strat-card-title">{s.title}</h3>
                 <div className="strat-card-meta">

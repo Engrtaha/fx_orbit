@@ -229,6 +229,13 @@ export function monteCarloDrawdown(trades, { runs = 1000, seed = 7 } = {}) {
   return { p95DrawdownR: +dds[Math.floor(0.95 * (dds.length - 1))].toFixed(2), runs, reliable: rs.length >= 200 };
 }
 
+// The book's stored backtest passed for the rule it trades now. Not so for a
+// legacy book whose setup was re-read from its text, or a filter toggled
+// without a rerun: such a book stays armed but must not trade.
+export const backtestCovers = (book) => !!book?.backtest?.passed
+  && (!book.backtest.setup || book.backtest.setup === bookSetup(book))
+  && !!book.backtest.adxFilter === !!book.adxFilter;
+
 // Per-bar indicator series a trend or breakout book's entry reads. ADX and
 // Donchian come from trading-signals (checked against Tulip Indicators); EMA and
 // ATR stay the engine's own so existing stops and crosses are unchanged.
@@ -1286,10 +1293,7 @@ class MarketEngine {
     for (const st of this.strategies) {
       // A book trades only after its own rule made money on past bars
       // (backtestStrategy, run when it is armed on the Strategies page).
-      if (!st.armed || !st.backtest?.passed) continue;
-      // The pass must be for the rule the book trades now: a legacy book whose
-      // setup was re-read from its text, or a filter toggled without a rerun.
-      if ((st.backtest.setup && st.backtest.setup !== bookSetup(st)) || !!st.backtest.adxFilter !== !!st.adxFilter) continue;
+      if (!st.armed || !backtestCovers(st)) continue;
       if (st.pair !== s.symbol) continue;
       if (this.strategyOpen.has(`${st.id}:${s.symbol}`)) continue;
 

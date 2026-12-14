@@ -74,13 +74,15 @@ export function allowedTimeframes(s) {
 function tradeFields(s) {
   const fromText = fieldsFromText(s);
   const holdKey = Object.hasOwn(s, 'holdHours') ? 'holdHours' : Object.hasOwn(s, 'maxHoldHours') ? 'maxHoldHours' : null;
+  const setup = SETUPS.includes(s.setup) ? s.setup : fromText.setup;
   return {
     rr: Object.hasOwn(s, 'rr') ? validRr(s.rr) : fromText.rr,
     holdHours: holdKey ? validHoldHours(s[holdKey]) : fromText.holdHours,
-    setup: SETUPS.includes(s.setup) ? s.setup : fromText.setup,
+    setup,
     // Opt-in only (never read from rule text): ADX(14) ≥ 20 before a trend or
     // breakout entry. Toggling it changes the trades, so the page re-tests it.
-    adxFilter: s.adxFilter === true,
+    // A reversal book has no such filter (its backtest records none).
+    adxFilter: s.adxFilter === true && setup !== 'reversal',
   };
 }
 

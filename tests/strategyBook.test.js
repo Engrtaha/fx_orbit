@@ -272,5 +272,6 @@ describe('ADX filter field', () => {
     expect(normalizeStrategy({ adxFilter: true }).adxFilter).toBe(true);
     expect(normalizeStrategy({ adxFilter: 'yes', entryRules: ['ADX above 25'] }).adxFilter).toBe(false);
     expect(normalizeStrategy({ setup: 'breakout' }).setup).toBe('breakout');
+    expect(normalizeStrategy({ setup: 'reversal', adxFilter: true }).adxFilter).toBe(false); // would never match its backtest
   });
 });

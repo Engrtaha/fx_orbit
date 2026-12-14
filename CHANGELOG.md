@@ -30,10 +30,14 @@ date and commit while it stays pre-1.0.
 ### Notes
 
 - The new rules were replayed on 5000 real bars of XAU/USD, EUR/USD, GBP/USD and
-  USD/JPY (15m, 1H, 4H). That is 60 combinations, and 11 passed the gate. Neither
-  the filter nor the breakout helps across the board. Their parameters are the
-  textbook values, fixed before testing. Treat a single pass as a candidate to
-  paper-trade, not proof: with 60 tries, a few passes are expected by luck.
+  USD/JPY (15m, 1H, 4H), with a fixed 48-bar time stop, the weekend close and the
+  pair's spread. That is 60 combinations, and 11 passed the gate. Neither the
+  filter nor the breakout helps across the board. Their parameters are the
+  textbook values, fixed before testing.
+- Treat a single pass as a candidate to paper-trade, not proof. With 60 tries, a
+  few passes are expected by luck. The 15m history covers only about 2.5 months,
+  and some passes rest on 15–22 held-out trades. Arming on the Strategies page
+  uses the book's own time stop, so its numbers differ from these.
 
 ## 2026-12-15 — Honest numbers and account risk limits
 
