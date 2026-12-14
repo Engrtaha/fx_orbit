@@ -5,7 +5,7 @@
 
 import { query } from './index.js';
 
-const FIELDS = [
+export const FIELDS = [
   { col: 'id', key: 'id' },
   { col: 'symbol', key: 'symbol' },
   { col: 'side', key: 'side' },
@@ -77,7 +77,10 @@ function upsertSql(rows) {
 
 // Returns the number of trades written, or null when the database is unreachable.
 export async function saveTrades(trades) {
-  const valid = (trades ?? []).filter((t) => t?.id && t.symbol && t.side && t.status);
+  // One id twice in a chunk makes PostgreSQL refuse the whole upsert (21000).
+  const valid = [...new Map((trades ?? [])
+    .filter((t) => t?.id && t.symbol && t.side && t.status)
+    .map((t) => [t.id, t])).values()];
   if (!valid.length) return 0;
   let stored = 0;
   for (let i = 0; i < valid.length; i += 200) {

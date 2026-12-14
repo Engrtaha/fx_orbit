@@ -30,6 +30,16 @@ export const allowedOrigin = (origin) => {
   return o && LOCAL_ORIGIN.test(o) ? o : null;
 };
 
+// CORS only stops a foreign page from READING a response. It still lets that
+// page send a text/plain POST with no preflight (readJson parses it anyway) and
+// open a websocket, and both pass the peer and Host checks because the browser
+// itself is local. A request that carries a foreign Origin is refused outright;
+// no Origin at all is a non-browser client (curl, scripts) and stays allowed.
+// TV_ALLOW_LAN=1 already shares the bridge on purpose, so it skips this too.
+export const foreignOrigin = (origin, allowLan = false) => (
+  !allowLan && origin != null && allowedOrigin(origin) == null
+);
+
 // A malformed or missing Host must not throw inside the request handler: an
 // async handler rejection with no listener kills the process, and `concurrently
 // -k` then takes the Vite dev server down with it.

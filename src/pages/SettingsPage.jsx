@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useToast } from '../utils/useToast';
 import {
   User, SlidersHorizontal, CandlestickChart, Sparkles, Search, Eye, EyeOff,
   Save, RotateCcw, Check, Activity, Download,
@@ -54,16 +55,7 @@ export default function SettingsPage() {
   }, [settings.aiProvider, settings.aiBaseUrl]);
   const [selected, setSelected] = useState(() => new Set(settings.pairs));
   const [resetArmed, setResetArmed] = useState(false);
-  const [toast, setToast] = useState(null);
-  const toastTimer = useRef(null);
-
-  const notify = (msg) => {
-    clearTimeout(toastTimer.current);
-    setToast(msg);
-    toastTimer.current = setTimeout(() => setToast(null), 2200);
-  };
-
-  useEffect(() => () => clearTimeout(toastTimer.current), []);
+  const [toast, notify] = useToast(2200);
 
   const grouped = useMemo(() => {
     const q = query.trim().toUpperCase();
@@ -250,7 +242,7 @@ export default function SettingsPage() {
         <div className="profile-avatar"><User size={24} /></div>
         <div>
           <div className="profile-name">{settings.profileName}</div>
-          <div className="profile-email">{settings.profileEmail}</div>
+          {settings.profileEmail && <div className="profile-email">{settings.profileEmail}</div>}
         </div>
       </section>
 
@@ -405,7 +397,7 @@ export default function SettingsPage() {
                 value={settings.aiApiKey}
                 onChange={setField('aiApiKey')}
               />
-              <button className="inp-eye" onClick={() => setShowAiKey(!showAiKey)} type="button">
+              <button className="inp-eye" aria-label={showAiKey ? 'Hide key' : 'Show key'} onClick={() => setShowAiKey(!showAiKey)} type="button">
                 {showAiKey ? <EyeOff size={14} /> : <Eye size={14} />}
               </button>
             </div>

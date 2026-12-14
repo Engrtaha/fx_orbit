@@ -5,7 +5,8 @@ import { Badges } from '../components/shared';
 import TradeDetail from '../components/TradeDetail';
 
 const FILTERS = ['All', 'Open', 'Wins', 'Losses'];
-const SOURCES = ['All Sources', 'Manual', 'AI Signal', 'Strategy'];
+// Every source the engines book under (marketEngine.js, newsEngine.js).
+const SOURCES = ['All Sources', 'Manual', 'AI Signal', 'Trade Signal', 'News AI', 'Strategy'];
 
 function timeAgo(ts) {
   const m = Math.max(1, Math.round((Date.now() - ts) / 60000));
@@ -52,12 +53,19 @@ function EquityCurve({ trades }) {
 }
 
 export default function HistoryPage() {
-  const [, setTick] = useState(0);
+  // Re-render when the book changes (same value = no render), not on every
+  // price tick; the 30 s clock keeps the "x min ago" column current.
+  const [, setVersion] = useState(engine.tradesVersion);
+  const [, setNow] = useState(0);
   const [filter, setFilter] = useState('All');
   const [source, setSource] = useState('All Sources');
   const [detail, setDetail] = useState(null);
 
-  useEffect(() => engine.subscribe((_, tick) => setTick(tick)), []);
+  useEffect(() => engine.subscribe(() => setVersion(engine.tradesVersion)), []);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   const trades = engine.getTrades();
   const stats = engine.tradeStats();
@@ -128,7 +136,15 @@ export default function HistoryPage() {
               const s = engine.getState(t.symbol);
               const dec = s ? s.decimals : 5;
               return (
-                <tr key={t.id} className="tr-click" onClick={() => setDetail(t)} title="View trade detail">
+                <tr
+                  key={t.id}
+                  className="tr-click"
+                  tabIndex={0}
+                  onClick={() => setDetail(t)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDetail(t); } }}
+                  title="View trade detail"
+                  aria-label={`View detail of trade ${t.id}`}
+                >
                   <td className="dim">{t.id}</td>
                   <td>
                     <span className="wl-pair">

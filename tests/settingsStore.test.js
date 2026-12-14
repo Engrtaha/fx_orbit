@@ -12,7 +12,7 @@ describe('settings read back from localStorage', () => {
   it('falls back to the defaults when the record is not an object', () => {
     for (const raw of ['null', '"a string"', '[1,2]', '42', '{ not json']) {
       store(raw);
-      expect(loadSettings().profileName).toBe('coder nice');
+      expect(loadSettings().profileName).toBe('Trader');
       expect(loadSettings().pairs.length).toBeGreaterThan(0);
     }
   });

@@ -41,14 +41,19 @@ export default function TradeDetail({ trade, onClose }) {
     const endSec = closed
       ? Math.floor(trade.closedAt / 1000)
       : (m1.length ? m1[m1.length - 1].time : Math.floor(trade.openedAt / 1000));
-    const tf = pickTf(endSec * 1000 - trade.openedAt);
+    // The timeframe must hold 300 bars reaching back to the OPEN from the newest
+    // bar: a 30-minute trade closed three days ago is out of the 1m window (~5h).
+    const newestSec = m1.length ? m1[m1.length - 1].time : endSec;
+    const tf = pickTf(Math.max(newestSec, endSec) * 1000 - trade.openedAt);
     const bars = sliceWindow(
       engine.getCandles(trade.symbol, tf),
       Math.floor(trade.openedAt / 1000),
       endSec,
     );
     return { s, dec: s ? s.decimals : 5, closed, dir, endMs: endSec * 1000, tf, bars };
-  }, [trade]);
+    // engine.closeTrade mutates the trade in place, so the object alone never
+    // changes when an open trade closes while this window is up.
+  }, [trade.symbol, trade.side, trade.status, trade.openedAt, trade.closedAt]);
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };

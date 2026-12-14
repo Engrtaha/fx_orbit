@@ -269,8 +269,14 @@ body::after {
   cursor: pointer;
   font-size: 13px;
   transition: background 0.15s ease;
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
 }
-.search-item:hover { background: rgba(34, 211, 238, 0.08); }
+.search-item:hover, .search-item:focus-visible { background: rgba(34, 211, 238, 0.08); outline: none; }
 
 .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 14px; }
 

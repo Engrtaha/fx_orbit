@@ -98,6 +98,10 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
   const volRef = useRef(null);
   const emaRef = useRef(null);
   const emaLastRef = useRef(null);
+  // EMA as of the last CLOSED bar. The forming bar's value is recomputed from it
+  // on every tick; smoothing from the previous tick instead compounded k ~900
+  // times per 15m bar and glued the line to price.
+  const emaPrevRef = useRef(null);
   const markersRef = useRef(null);
   const [reversals, setReversals] = useState(0);
   const [backtest, setBacktest] = useState(null);
@@ -225,6 +229,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
       );
       const ema = emaSeries(data, 20);
       emaLastRef.current = ema.length ? ema[ema.length - 1].value : null;
+      emaPrevRef.current = ema.length > 1 ? ema[ema.length - 2].value : null;
       emaRef.current.setData(ema);
       const marks = reversalMarkers(data);
       markersRef.current?.setMarkers(marks);
@@ -250,7 +255,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
       if (!last || last.time < lastBarTimeRef.current) return;
       // A new bar means the previous one just closed — the only moment a new
       // reversal can print, so markers are rescanned then and not every tick.
-      if (last.time > lastBarTimeRef.current) {
+      const rolled = last.time > lastBarTimeRef.current;
+      if (rolled) {
         const marks = reversalMarkers(bars);
         markersRef.current?.setMarkers(marks);
         setReversals(marks.length);
@@ -263,9 +269,10 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
       volRef.current?.update({
         time: last.time, value: last.volume, color: last.close >= last.open ? UP : DOWN,
       });
-      if (emaLastRef.current != null) {
+      if (rolled && emaLastRef.current != null) emaPrevRef.current = emaLastRef.current;
+      if (emaPrevRef.current != null) {
         const k = 2 / 21;
-        emaLastRef.current = last.close * k + emaLastRef.current * (1 - k);
+        emaLastRef.current = last.close * k + emaPrevRef.current * (1 - k);
         emaRef.current?.update({ time: last.time, value: emaLastRef.current });
       }
     });

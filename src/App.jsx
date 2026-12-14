@@ -1,5 +1,5 @@
 import { Component, Suspense, lazy, useEffect, useState } from 'react';
-import { HashRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
 
@@ -107,6 +107,7 @@ function Layout() {
             <Route path="/sessions" element={<SessionsPage />} />
             <Route path="/telegram" element={<TelegramPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
           </Suspense>
         </PageBoundary>

@@ -257,3 +257,11 @@ describe('explicit trade fields', () => {
     expect(m.analysis.join(' ')).toContain('enter differently');
   });
 });
+
+describe('bookDirections ignores direction words that name no trade', () => {
+  it('reads "short-term", "sell-side" and "long wick" as context, not a side', () => {
+    expect(book.bookDirections({ entryRules: ['Sell when the long wick rejects, short-term'], riskRules: [] })).toEqual(['bear']);
+    expect(book.bookDirections({ entryRules: ['Buy after a sell-side sweep'], riskRules: [] })).toEqual(['bull']);
+    expect(book.bookDirections({ entryRules: ['Go long above the long-term EMA'], riskRules: [] })).toEqual(['bull']);
+  });
+});

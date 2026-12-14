@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useToast } from '../utils/useToast';
 import { Pencil, Save, X, Check, RotateCcw } from 'lucide-react';
 import { engine, fmt } from '../data/marketEngine';
 import { loadSettings, saveSettings, subscribeSettings, accountBalance, inAccount } from '../data/settings';
@@ -23,9 +24,10 @@ function computeStats(settings = loadSettings()) {
 
   let unrealized = 0;
   for (const t of open) {
-    const s = engine.getState(t.symbol);
-    if (!s?.tv) continue; // a simulated mark is not a price the trade could close at
-    unrealized += engine.pnlAt(t, s.mid).pnl;
+    // A simulated mark is not a price the trade could close at.
+    const price = engine.lastLivePrice(engine.getState(t.symbol));
+    if (price == null) continue;
+    unrealized += engine.pnlAt(t, price).pnl;
   }
 
   const weekStart = new Date();
@@ -81,9 +83,18 @@ export default function PortfolioPage() {
   const [stats, setStats] = useState(computeStats);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ initialBalance: 100, riskPerTrade: 2, defaultPair: 'XAU/USD' });
-  const [toast, setToast] = useState(null);
+  const [toast, notify] = useToast(2600);
 
-  useEffect(() => engine.subscribe(() => setStats(computeStats())), []);
+  // Closed-trade numbers move only with the book; unrealized P&L moves with
+  // price, so ticks recompute only while a trade is open.
+  useEffect(() => {
+    let seen = engine.tradesVersion;
+    return engine.subscribe(() => {
+      const changed = engine.tradesVersion !== seen;
+      seen = engine.tradesVersion;
+      if (changed || engine.getTrades().some((t) => t.status === 'open')) setStats(computeStats());
+    });
+  }, []);
   useEffect(() => subscribeSettings((next) => { setSettings(next); setStats(computeStats(next)); }), []);
 
   const baseInitial = +settings.initialBalance;
@@ -107,8 +118,7 @@ export default function PortfolioPage() {
   // closed before now stop counting toward the balance and stats.
   const startFresh = () => {
     saveSettings({ accountSince: Date.now() });
-    setToast('Account restarted — only trades closed from now count toward the balance');
-    setTimeout(() => setToast(null), 2600);
+    notify('Account restarted — only trades closed from now count toward the balance');
   };
 
   const saveAccount = () => {
@@ -116,8 +126,7 @@ export default function PortfolioPage() {
     const risk = Math.min(100, Math.max(0.1, +draft.riskPerTrade || 1));
     saveSettings({ initialBalance: initial, riskPerTrade: risk, defaultPair: draft.defaultPair });
     setEditing(false);
-    setToast('Portfolio updated');
-    setTimeout(() => setToast(null), 2200);
+    notify('Portfolio updated');
   };
 
   return (

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useToast } from '../utils/useToast';
 import {
   Brain, RefreshCw, ShieldCheck, FileText, Upload, Sparkles, X, AlertTriangle,
   Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock,
@@ -246,7 +247,7 @@ export default function StrategiesPage() {
   const [draft, setDraft] = useState(null); // analysed on request, not saved until asked
   const [mergeSel, setMergeSel] = useState([]);
   const [edit, setEdit] = useState(null); // {id,title,pair,analysis,entryRules,riskRules} as text
-  const [toast, setToast] = useState(null);
+  const [toast, flash] = useToast(2600);
   const [pairs, setPairs] = useState(() => engine.getSnapshot());
   const [tf, setTf] = useState('15m');
   const [aiSymbol, setAiSymbol] = useState(() => engine.getSnapshot()[0]?.symbol ?? 'EUR/USD');
@@ -271,10 +272,6 @@ export default function StrategiesPage() {
   const active = findStrategy(library, activeId);
   const chartPair = pairs.find((p) => p.symbol === (edit?.pair ?? active?.pair)) ?? pairs[0];
 
-  const flash = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2600);
-  };
 
   // Every library mutation goes through here so localStorage and the engine's
   // execution list can never drift apart.
@@ -409,7 +406,9 @@ export default function StrategiesPage() {
           note = ' — model unreachable, so the rules were unioned instead';
         }
       }
-      write(addStrategy(library, merged));
+      // The model call takes up to a minute while Delete/Disarm stay clickable;
+      // writing the list captured before it would bring those changes back.
+      write(addStrategy(loadLibrary(), merged));
       setMergeSel([]);
       flash(`“${merged.title}” saved${note} — set it active when you are ready`);
     } catch (err) {
@@ -638,11 +637,11 @@ export default function StrategiesPage() {
           <div className="strat-cols">
             <div className="ai-block">
               <div className="k">Entry rules</div>
-              <ul className="rule-list">{draft.entryRules.map((r) => <li key={r}>{r}</li>)}</ul>
+              <ul className="rule-list">{draft.entryRules.map((r, i) => <li key={`${i}-${r}`}>{r}</li>)}</ul>
             </div>
             <div className="ai-block">
               <div className="k">Risk rules</div>
-              <ul className="rule-list">{draft.riskRules.map((r) => <li key={r}>{r}</li>)}</ul>
+              <ul className="rule-list">{draft.riskRules.map((r, i) => <li key={`${i}-${r}`}>{r}</li>)}</ul>
             </div>
           </div>
           <div className="draft-actions">
@@ -835,11 +834,11 @@ export default function StrategiesPage() {
                 <div className="strat-cols">
                   <div className="ai-block">
                     <div className="k">Entry rules</div>
-                    <ul className="rule-list">{active.entryRules.map((r) => <li key={r}>{r}</li>)}</ul>
+                    <ul className="rule-list">{active.entryRules.map((r, i) => <li key={`${i}-${r}`}>{r}</li>)}</ul>
                   </div>
                   <div className="ai-block">
                     <div className="k">Risk rules</div>
-                    <ul className="rule-list">{active.riskRules.map((r) => <li key={r}>{r}</li>)}</ul>
+                    <ul className="rule-list">{active.riskRules.map((r, i) => <li key={`${i}-${r}`}>{r}</li>)}</ul>
                   </div>
                 </div>
                 {active.parents.length > 0 && (

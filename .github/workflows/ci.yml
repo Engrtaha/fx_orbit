@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22 is the oldest Node with node:sqlite unflagged (package.json engines);
+        # 24 is what the app is developed on.
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+      # data/fxorbit.db is shared through git; a damaged copy should fail here,
+      # not on the next collaborator's machine.
+      - name: Check the shared database
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const { DatabaseSync } = require('node:sqlite');
+            const file = 'data/fxorbit.db';
+            if (!fs.existsSync(file)) { console.log('no shared database committed'); process.exit(0); }
+            const db = new DatabaseSync(file, { readOnly: true });
+            const ok = db.prepare('PRAGMA integrity_check').get().integrity_check;
+            const trades = db.prepare('SELECT count(*) AS n FROM trade_history').get().n;
+            const news = db.prepare('SELECT count(*) AS n FROM news_items').get().n;
+            console.log('integrity:', ok, '| trades:', trades, '| news:', news);
+            if (ok !== 'ok') process.exit(1);
+          "

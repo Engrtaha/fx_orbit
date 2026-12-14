@@ -1,19 +1,3 @@
-# React + Vite
-
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
-
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
 # fx_orbit
 
 ## Running it
@@ -29,18 +13,37 @@ its compiled `dist/`, which is not committed — build it once:
 (cd server/vendor/Tradingview-API && npm ci && npm run build)
 ```
 
-Postgres needs credentials in `DATABASE_URL` (e.g. `postgres://user:pass@localhost:5432/fxorbit`)
-when the local server requires a password; without it the bridge runs memory-only.
+## Shared database (SQLite, in the repo)
 
-The database this project runs against locally (Homebrew `postgresql@17`, Unix-socket auth, no
-password) resolves to:
+Trade history and the news archive live in **`data/fxorbit.db`**, a SQLite file
+committed with the repo, so everyone who clones it works from the same history.
+It uses Node's built-in `node:sqlite` (Node 22.13 or newer); there is no database
+server to install.
+
+Git cannot merge a binary file, and the app writes to the database whenever it
+runs: every news poll archives headlines, and every 10 s the browser saves the
+trade book. So if two people run the app between pulls, the second pull stops on a
+conflict in `data/fxorbit.db`. Keeping either side loses the other side's new
+rows. **Take turns:**
+
+1. `git pull` before you start the app.
+2. Use the app, then stop it (`Ctrl+C`).
+3. Commit `data/fxorbit.db` and `git push` straight away.
+
+If you pull while the app is running, reload the browser page afterwards. The page
+keeps its own copy of the trade book and would save that copy back over what you
+pulled. Trade ids are `T-` + time + random, so two machines never mint the same id.
+The news archive keeps the newest 5000 items.
+
+Bring in data from a PostgreSQL database (re-running is safe; rows merge by id):
 
 ```bash
-DATABASE_URL=postgres://tahabangash@%2Ftmp/fxorbit   # db fxorbit over /tmp/.s.PGSQL.5432
+npm run db:import                                                   # from docker/init/01-fxorbit.sql
+DATABASE_URL=postgres://user@%2Ftmp/fxorbit npm run db:import       # from a live database
 ```
 
-`%2Ftmp` is `/tmp` URL-encoded — the socket directory [server/db/index.js](server/db/index.js)
-probes before falling back to TCP `localhost:5432`. Export `DATABASE_URL` to override that.
+To keep using PostgreSQL instead of the file, start the app with `DATABASE_URL`
+set: `DATABASE_URL=postgres://user:pass@localhost:5432/fxorbit npm run dev`.
 
 Run one dev stack at a time — both ports are fixed:
 
@@ -48,7 +51,6 @@ Run one dev stack at a time — both ports are fixed:
 - `TV_PORT=5179 npm run dev` moves the bridge, but the app keeps looking at `:5178` until you change the backend URL in Settings.
 - The badge at the top right reports where the prices actually come from: `LIVE` = the bridge is streaming, `SIM` = simulated prices (hover it for the reason).
 - Vite binds `127.0.0.1:5173` with `strictPort`, so `http://localhost:5173` and `http://127.0.0.1:5173` both work and a second `npm run dev` fails loudly instead of quietly hopping to 5174 and shadowing the first.
-- Postgres on `:5432` (db `fxorbit`) is optional; the bridge keeps serving without it and just skips persistence. A Dockerized copy of the same database runs on `:5433` — see [docker/README.md](docker/README.md).
 
 To see what holds a port: `lsof -nP -iTCP:5178 -sTCP:LISTEN`.
 
@@ -61,7 +63,7 @@ watches are free, and logs instead of crashing if it still hits the limit.
 permanent fix is a higher limit: `sudo sysctl fs.inotify.max_user_watches=524288`
 (add `fs.inotify.max_user_watches=524288` to `/etc/sysctl.d/99-inotify.conf` to keep it).
 
-## Database in Docker
+## PostgreSQL in Docker (optional)
 
 `docker compose up -d` runs the project's PostgreSQL as a container (seeded
 from a snapshot of the live database, loopback-only on `:5433`), so it runs

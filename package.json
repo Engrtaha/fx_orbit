@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "dev": "concurrently -k -n web,tv,ai -c blue,magenta,green \"npm:dev:web\" \"npm:dev:tv\" \"npm:dev:ai\"",
     "dev:web": "vite",
@@ -12,7 +15,8 @@
     "lint": "oxlint",
     "test": "vitest run",
     "test:watch": "vitest",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "db:import": "node scripts/import-to-sqlite.mjs"
   },
   "dependencies": {
     "lightweight-charts": "^5.2.1",

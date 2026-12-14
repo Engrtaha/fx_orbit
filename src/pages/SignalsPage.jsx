@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useToast } from '../utils/useToast';
 import {
   Zap, ChevronDown, ArrowDownRight, ArrowUpRight, Loader2, Minus, Radio, History, Moon, Clock, Bitcoin, RotateCcw,
   X, RefreshCw, Pause, Play, Check,
@@ -66,7 +67,7 @@ export default function SignalsPage() {
   const [switchOpen, setSwitchOpen] = useState(null);
   const [switchChoice, setSwitchChoice] = useState('ai');
   const [closingId, setClosingId] = useState(null);
-  const [toast, setToast] = useState(null);
+  const [toast, showToast] = useToast(3200);
 
   useEffect(() => engine.subscribe(setPairs), []);
   useEffect(() => subscribeSettings(setSettings), []);
@@ -108,10 +109,6 @@ export default function SignalsPage() {
   const selectedActiveSignal = liveSigs.find((s) => s.symbol === pair);
   const pairLocked = !!selectedOpenTrade || !!selectedActiveSignal;
 
-  const showToast = (message) => {
-    setToast(message);
-    setTimeout(() => setToast(null), 3200);
-  };
 
   const generate = async (override = null) => {
     const target = override ?? {
@@ -573,7 +570,7 @@ export default function SignalsPage() {
               </div>
             )}
             <div className="reason-chips">
-              {result.reasons.slice(0, 3).map((r) => <span key={r} className="chip">{r}</span>)}
+              {result.reasons.slice(0, 3).map((r, i) => <span key={`${i}-${r}`} className="chip">{r}</span>)}
             </div>
           </div>
           {result.side === 'WAIT' && (

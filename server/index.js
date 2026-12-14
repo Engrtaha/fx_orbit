@@ -12,14 +12,15 @@ import {
   watchQuotes,
 } from './vendor/Tradingview-API/dist/data/index.js';
 import {
-  isLoopback, hostAllowed, allowedOrigin, requestUrl, sanitizeSubscribe, hasOwn,
+  isLoopback, hostAllowed, allowedOrigin, foreignOrigin, requestUrl, sanitizeSubscribe, hasOwn,
 } from './security.js';
 import {
   TF_TO_TV, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES,
 } from './feed.js';
-import { initDb, closeDb, dbStatus } from './db/index.js';
-import { saveNewsItems, recentNews, newsCount } from './db/news.js';
-import { saveTrades, loadTrades, tradeCount } from './db/tradeHistory.js';
+import {
+  backend, initDb, closeDb, dbStatus,
+  saveNewsItems, recentNews, newsCount, saveTrades, loadTrades, tradeCount,
+} from './db/store.js';
 
 const PORT = Number(process.env.TV_PORT || 5178);
 // '::' = dual-stack, so ws://localhost and ws://127.0.0.1 both resolve
@@ -532,6 +533,9 @@ async function handle(req, res) {
   if (!hostAllowed(req.headers.host, ALLOW_LAN)) {
     return REFUSED(res, 'Host header must be a loopback name');
   }
+  if (foreignOrigin(req.headers.origin, ALLOW_LAN)) {
+    return REFUSED(res, 'requests from other sites are refused');
+  }
   applyCors(req, res);
 
   // The browser sends JSON bodies with a preflight; without this the POST
@@ -552,6 +556,7 @@ async function handle(req, res) {
       uptimeSec: Math.round(process.uptime()),
       sockets: wss.clients.size,
       db: dbStatus(),
+      dbBackend: backend,
     });
   }
 
@@ -694,6 +699,7 @@ wss.on('connection', (socket, request) => {
   if (
     (!ALLOW_LAN && !isLoopback(request.socket?.remoteAddress))
     || !hostAllowed(request.headers.host, ALLOW_LAN)
+    || foreignOrigin(request.headers.origin, ALLOW_LAN)
   ) {
     socket.close(4003, 'bridge accepts local clients only');
     return;
@@ -722,6 +728,10 @@ wss.on('connection', (socket, request) => {
   // would otherwise both call stopAll() and both build watchers, so the first
   // set would be lost in the map and stream into a closed session forever.
   let queue = Promise.resolve();
+  // A socket that closes while applySubscribe is still awaiting TradingView
+  // would otherwise keep adding watchers after the close handler's stopAll()
+  // ran, and those stream into a dead socket for the life of the process.
+  let closed = false;
 
   const applySubscribe = async (symbols, tfs) => {
     await stopAll();
@@ -743,6 +753,7 @@ wss.on('connection', (socket, request) => {
             },
           );
           session.candleWatchers.set(`${symbol}:${tf}`, watcher);
+          if (closed) return stopAll();
           send({ type: 'history', symbol, tf, candles: normHistory(watcher.latest) });
         } catch (err) {
           send({ type: 'error', symbol, tf, message: String(err?.message ?? err) });
@@ -763,6 +774,7 @@ wss.on('connection', (socket, request) => {
             onError: (err) => send({ type: 'error', message: String(err?.message ?? err) }),
           },
         );
+        if (closed) return stopAll();
       } catch (err) {
         send({ type: 'error', message: String(err?.message ?? err) });
       }
@@ -786,7 +798,10 @@ wss.on('connection', (socket, request) => {
   });
 
   socket.on('error', () => { /* a broken socket is closed, not fatal */ });
-  socket.on('close', () => { void stopAll(); });
+  socket.on('close', () => {
+    closed = true;
+    void stopAll();
+  });
 });
 
 // A second `npm run dev` — or a stale terminal still holding the port — must not

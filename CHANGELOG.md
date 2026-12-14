@@ -4,6 +4,72 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-14 — Shared SQLite archive, bridge hardening
+
+### Changed
+
+- **Trade history and the news archive live in `data/fxorbit.db`** (SQLite, built-in
+  `node:sqlite`, Node >= 22.13), committed with the repo so collaborators share one
+  history through git. `DATABASE_URL` still selects PostgreSQL. `npm run db:import`
+  copies the Docker snapshot or a live PostgreSQL database in. News keeps the newest
+  5000 items.
+- **Trade ids are `T-` + time + random** instead of `T-001…`, so two machines
+  sharing the archive never mint the same id.
+
+### Fixed
+
+- The bridge refuses requests and websockets that carry a foreign `Origin`. CORS
+  alone still let any site POST into `/api/trades` and open TradingView sessions.
+  `TV_ALLOW_LAN=1` lifts the check along with the others.
+- A websocket closing mid-subscribe no longer leaves TradingView watchers running.
+- A higher-timeframe backfill no longer lets trades exit or fill on the seeded
+  catalog price before the first live 1m price.
+- Signal closes are not booked twice when a manual close races the tick loop.
+  A model reply of `null` for stop or confidence now falls back to the defaults
+  instead of 0.
+- Live EMA-20 recomputes the forming bar from the last closed bar, instead of
+  compounding on every tick.
+- Strategy merge writes into the current library. A disarm or delete made while
+  the model ran is no longer reverted.
+- A malformed screenshot-analysis reply no longer crashes the News page.
+- The History source filter lists Trade Signal and News AI, and unknown routes go to
+  the dashboard.
+- Signals are saved only on a live price, with their levels moved onto it. Before
+  the feed connected, a signal priced off the simulated walk could be booked into
+  the balance as a phantom TP or SL.
+- A restored open trade whose stop or target is NULL no longer closes at price 0.
+- When the feed drops, loaded timeframes are refetched on reconnect instead of
+  keeping the walk's invented highs and lows in the 15m ATR and reversal scan.
+- On a live symbol, stops and reversal reads use real bars only, never the seeded
+  walk that stands in until a timeframe loads.
+- Stops fill at the gapped price, not exactly at the level, for trades and
+  signals. A 1m wick through a level counts for trades opened before that bar.
+- A sell-only book no longer also buys because its rules say "short-term",
+  "sell-side" or "long wick"; "close 1/2 at the target" is no longer read as 2R.
+- The news desk closes and marks trades at the last live price.
+- News feed: a slower, older refresh no longer overwrites a newer one.
+- Trade detail updates when the trade closes, and picks a timeframe whose bars
+  reach back to the open.
+- Toasts no longer cut each other short (one shared `useToast` hook). Search
+  results, History rows and show/hide-key buttons work from the keyboard and
+  have accessible names.
+- Dashboard, Portfolio and History recompute only when the trade book changes,
+  not on every price tick. Portfolio's unrealized P&L uses the live price.
+- PostgreSQL mode backs off only on an outage, not after one bad statement, and
+  de-duplicates ids within an upsert.
+- Default profile is a generic "Trader" with no email.
+- Higher-timeframe bars roll from the feed's own last bar, so 4H/1D bars anchored
+  at 22:00 UTC keep updating. A quote tick past a 1m boundary no longer lands in
+  the closed bar.
+- One position per symbol both ways: a manual, strategy, auto or news trade is
+  refused while that symbol has an active signal.
+- Signals use the same exits as trades: real 1m wicks count, the stop is assumed
+  first, and a target fills at its level.
+- List keys built from AI-written text include the index, so duplicate rules no
+  longer drop items.
+- CI (GitHub Actions, Node 22 and 24): lint, tests, build and an integrity check
+  of `data/fxorbit.db` on every push and pull request.
+
 ## 2026-10-20 — Known limits closed
 
 ### Changed

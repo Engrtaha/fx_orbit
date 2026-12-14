@@ -14,7 +14,12 @@ import {
 } from '../utils/riskReward';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+// On a live symbol, only real bars: getCandles() hands back the seeded walk
+// until a timeframe's history loads, and a reversal or ATR read off that walk
+// would be invented. Simulated symbols have nothing else to read.
+const realBars = (s, tf) => (s.tv ? engine.liveCandles(s.symbol, tf) ?? [] : engine.getCandles(s.symbol, tf));
+// Number(null) and Number('') are 0, which would skip every `?? default`.
+const num = (v) => { const n = v == null || v === '' ? NaN : Number(v); return Number.isFinite(n) ? n : null; };
 
 // The engine's default target when neither the strategy nor the model names one.
 export const DEFAULT_RR = 2.5;
@@ -65,7 +70,7 @@ function signalContext(s, tf, reversal) {
       level: +reversal.level.toFixed(s.decimals),
       extreme: +reversal.extreme.toFixed(s.decimals),
     } : null,
-    recentBars: engine.getCandles(s.symbol, tf).slice(-10).map((c) => ({
+    recentBars: realBars(s, tf).slice(-10).map((c) => ({
       o: c.open, h: c.high, l: c.low, c: c.close,
     })),
   };
@@ -167,7 +172,7 @@ export async function generateAiSignal(symbol, tf, strategy, { fast = false } = 
       .map((t) => Promise.resolve(engine.historyLoader(symbol, t)).catch(() => null)));
   }
   const rr = strategyRewardRisk(strategy); // the book's rr field, else its rule text
-  const printed = latestReversal(engine.getCandles(symbol, tf), s.mid);
+  const printed = latestReversal(realBars(s, tf), s.mid);
   const reversal = printed && actsOnReversal(strategy) ? printed : null;
   const eng = engineSignal(s, tf, { rr, reversal });
   const tag = printed ? { side: printed.side, kind: printed.kind, label: reversalLabel(printed) } : null;
@@ -264,6 +269,12 @@ export function activeSignalFor(symbol) {
   return state().active.find((s) => s.symbol === symbol) ?? null;
 }
 
+// One position per symbol, both ways: saveSignal already refuses while a trade
+// is open, and this lets openTrade refuse while a signal is active, so a
+// manual, strategy or news trade never doubles a signal's risk. The engine
+// cannot import this module (it imports the engine), so the check is handed in.
+engine.hasActiveSignal = (symbol) => !!activeSignalFor(symbol);
+
 export function discardSignal(id) {
   const st = state();
   const sig = st.active.find((s) => s.id === id);
@@ -288,6 +299,15 @@ export function syncSignalOutcomes() {
 export function saveSignal(result, mode = 'ai') {
   if (!result || result.side === 'WAIT' || result.sl == null || result.tp == null) return null;
   if (symbolMarketClosed(result.symbol).closed || isTradingPaused() || activeSignalFor(result.symbol) || engine.hasOpenTrade(result.symbol)) return null;
+  // A signal priced off the simulated walk would be scored against the first
+  // live price and booked into the balance as a phantom TP or SL. Its levels
+  // are moved onto the live price, keeping their distances.
+  const st = engine.getState(result.symbol);
+  // With the feed down, lastLivePrice is the last price before it dropped.
+  const live = st?.tv ? engine.lastLivePrice(st) : null;
+  if (live == null) return null;
+  const shift = live - Number(result.entry);
+  if (!Number.isFinite(shift)) return null;
   const pip = engine.pipFor(result.symbol);
   const slPips = Number(result.slPips) || Math.abs(result.sl - result.entry) / pip;
   const tpPips = Number(result.tpPips) || Math.abs(result.tp - result.entry) / pip;
@@ -296,9 +316,9 @@ export function saveSignal(result, mode = 'ai') {
     symbol: result.symbol,
     tf: result.tf,
     side: result.side,
-    entry: result.entry,
-    sl: result.sl,
-    tp: result.tp,
+    entry: live,
+    sl: result.sl + shift,
+    tp: result.tp + shift,
     slPips,
     tpPips,
     lots: engine.riskLots(slPips, result.symbol),
@@ -309,7 +329,7 @@ export function saveSignal(result, mode = 'ai') {
     reversal: result.reversal ?? null,
     mode,
     decimals: result.decimals,
-    lastPrice: engine.lastLivePrice(engine.getState(result.symbol)),
+    lastPrice: live,
     createdAt: Date.now(),
   };
   state().active = [...state().active, sig];
@@ -330,7 +350,11 @@ async function regenerate(prev) {
 
 function outcomePips(sig, outcome, price) {
   if (outcome === 'tp') return sig.tpPips;
-  if (outcome === 'sl') return -sig.slPips;
+  // A stop fills at the market, so a gap past it costs more than the planned stop.
+  if (outcome === 'sl') {
+    const at = (((price - sig.entry) * (sig.side === 'LONG' ? 1 : -1)) / engine.pipFor(sig.symbol));
+    return +Math.min(-sig.slPips, Number.isFinite(at) ? at : -sig.slPips).toFixed(1);
+  }
   const pip = engine.pipFor(sig.symbol);
   const dir = sig.side === 'LONG' ? 1 : -1;
   return +(((price - sig.entry) * dir) / pip).toFixed(1);
@@ -338,6 +362,9 @@ function outcomePips(sig, outcome, price) {
 
 async function closeSignal(sig, outcome, price, { regenerate: regenerateNext = true } = {}) {
   const st = state();
+  // tickSignals walks a copy of the list across awaits; a signal closed by hand
+  // meanwhile must not be closed and booked a second time.
+  if (!st.active.some((s) => s.id === sig.id)) return null;
   const closed = { ...sig, status: outcome, exitPrice: price, pips: outcomePips(sig, outcome, price), closedAt: Date.now() };
   st.active = st.active.filter((s) => s.id !== sig.id);
   st.closed = [closed, ...st.closed].slice(0, MAX_CLOSED);
@@ -378,10 +405,21 @@ export async function tickSignals() {
         marksChanged = true;
       }
       const shut = symbolMarketClosed(sig.symbol).closed;
-      const hitSl = sig.side === 'LONG' ? price <= sig.sl : price >= sig.sl;
-      const hitTp = sig.side === 'LONG' ? price >= sig.tp : price <= sig.tp;
-      if (hitSl) await closeSignal(sig, 'sl', price, { regenerate: !shut });
-      else if (hitTp) await closeSignal(sig, 'tp', price, { regenerate: !shut });
+      // Same exit rules as trades (engine.checkTradeExits): a real 1m wick counts
+      // once the bar started after the signal was booked, the stop is assumed
+      // first when one bar reaches both, a stop fills at the gapped price and a
+      // target at its level.
+      const m1 = livePrice != null && s?.liveTfs?.has('1m') ? s.candlesByTf.get('1m') : null;
+      const bar = m1?.[m1.length - 1];
+      const wick = bar && bar.time * 1000 >= (Number(sig.createdAt) || 0);
+      const hi = wick ? Math.max(bar.high, price) : price;
+      const lo = wick ? Math.min(bar.low, price) : price;
+      const long = sig.side === 'LONG';
+      const hitSl = long ? lo <= sig.sl : hi >= sig.sl;
+      const hitTp = long ? hi >= sig.tp : lo <= sig.tp;
+      const slFill = long ? Math.min(price, sig.sl) : Math.max(price, sig.sl);
+      if (hitSl) await closeSignal(sig, 'sl', slFill, { regenerate: !shut });
+      else if (hitTp) await closeSignal(sig, 'tp', sig.tp, { regenerate: !shut });
       else if (shut) await closeSignal(sig, 'weekend', price, { regenerate: false });
     }
     if (marksChanged && Date.now() - lastMarkSavedAt >= 30_000) {

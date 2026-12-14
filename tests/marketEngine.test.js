@@ -85,7 +85,7 @@ describe('trade lifecycle', () => {
     const s = engine.getState('XAU/USD');
     const t = engine.openTrade({ symbol: 'XAU/USD', side: 'SELL', slPips: 15, tpPips: 25 });
     expect(t.sl).toBeCloseTo(t.entry + 15 * s.pip, 12);
-    s.mid = t.sl + s.pip;
+    s.mid = t.sl;
     engine.checkTradeExits(s);
     expect(t.exitReason).toBe('SL Hit');
     expect(t.pips).toBe(-15);
@@ -280,12 +280,12 @@ describe('PostgreSQL hydration', () => {
 
     const restored = engine.getTrades().find((t) => t.id === 'T-120');
     expect(restored.openTick).toBe(engine.tickCount);
-    expect(engine.tradeSeq).toBe(121);
     expect(engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20 })).toBeNull();
 
     engine.closeTrade(restored, restored.entry, 'cleanup');
     const fresh = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20 });
-    expect(fresh.id).toBe('T-122');
+    expect(fresh.id).toMatch(/^T-[0-9A-Z]{11}$/);
+    expect(['T-120', 'T-121']).not.toContain(fresh.id);
     engine.closeTrade(fresh, engine.getState('XAU/USD').mid, 'cleanup');
     expect(engine.loadTrades([])).toBe(0); // nothing to restore leaves the book alone
   });
@@ -790,5 +790,125 @@ describe('reversal backtest', () => {
     expect(t.R).toBeLessThan(4.5);
     const short = [...range(25), sweepHigh(25 * 60), ...range(3, 26 * 60)];
     expect(backtestReversals(short, { maxBars: 16 }).count).toBe(0);
+  });
+});
+
+describe('higher-timeframe backfill before any live price', () => {
+  it('never exits or fills on the seeded catalog price', () => {
+    seedStorage({ pairs: ['XAU/USD', 'US100'], defaultPair: 'XAU/USD', initialBalance: 100000 });
+    engine.trades = [];
+    const s = engine.getState('XAU/USD');
+    const idx = engine.getState('US100');
+    for (const st of [s, idx]) { st.tv = false; st.lastLiveMid = null; st.liveTfs = new Set(); }
+    const seed = s.mid;
+    // Restored from the archive: the real market is 50% above the seed.
+    engine.loadTrades([{ id: 'T-R1', symbol: 'XAU/USD', side: 'BUY', status: 'open', lots: 0.01, entry: seed * 1.5, sl: seed * 1.4, tp: seed * 1.6, openedAt: Date.now() }]);
+    const step = 900;
+    const t0 = Math.floor(Date.now() / 1000 / step) * step;
+    const bar = { time: t0, open: seed * 1.5, high: seed * 1.51, low: seed * 1.49, close: seed * 1.5 };
+    engine.applyTvHistory('XAU/USD', '15m', [bar]);
+    engine.applyTvHistory('US100', '15m', [bar]);
+    expect(s.tv).toBe(true);
+
+    engine.tick();
+    expect(engine.getTrades().find((t) => t.id === 'T-R1').status).toBe('open');
+    expect(engine.openTrade({ symbol: 'US100', side: 'BUY', slPips: 10, tpPips: 20 })).toBeNull();
+    // Feed dropped after a live price: the stale price is no fill either.
+    idx.lastLiveMid = seed * 1.5;
+    idx.tv = false;
+    expect(engine.openTrade({ symbol: 'US100', side: 'BUY', slPips: 10, tpPips: 20 })).toBeNull();
+    engine.trades = [];
+  });
+});
+
+describe('exits: wicks, gaps and missing levels', () => {
+  const setup = () => {
+    seedStorage({ pairs: ['XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
+    engine.trades = [];
+    const s = engine.getState('XAU/USD');
+    s.tv = true;
+    s.lastLiveMid = s.mid;
+    return s;
+  };
+  const bar = (time, o, h, l, c) => ({ time, open: o, high: h, low: l, close: c, volume: 1 });
+
+  it('hits a target on a 1m wick, but not on a wick from before the fill', () => {
+    const s = setup();
+    const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 50, tpPips: 20 });
+    const opened = Math.floor(t.openedAt / 1000);
+    // The bar the trade opened in: its earlier wick predates the fill.
+    engine.checkTradeExits(s, t.entry, bar(opened - 30, t.entry, t.tp + s.pip, t.entry, t.entry));
+    expect(t.status).toBe('open');
+    engine.checkTradeExits(s, t.entry, bar(opened + 60, t.entry, t.tp + s.pip, t.entry, t.entry));
+    expect(t).toMatchObject({ status: 'closed', exitReason: 'TP Hit', exit: t.tp });
+  });
+
+  it('fills a stop at the gapped price, not at the level', () => {
+    const s = setup();
+    const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 30 });
+    engine.checkTradeExits(s, t.sl - 5 * s.pip);
+    expect(t.exitReason).toBe('SL Hit');
+    expect(t.pips).toBe(-15);
+  });
+
+  it('never fires a missing (0) stop or target on a restored trade', () => {
+    const s = setup();
+    engine.loadTrades([{ id: 'T-NULL', symbol: 'XAU/USD', side: 'SELL', status: 'open', lots: 0.01, entry: s.mid, sl: null, tp: null, openedAt: Date.now() }]);
+    engine.checkTradeExits(s, s.mid * 1.2);
+    engine.checkTradeExits(s, s.mid * 0.8);
+    expect(engine.getTrades().find((t) => t.id === 'T-NULL').status).toBe('open');
+    engine.trades = [];
+  });
+});
+
+describe('feed outage', () => {
+  it('forgets loaded timeframes so they are refetched instead of keeping walk bars', () => {
+    const s = engine.getState('XAU/USD');
+    s.tv = true;
+    s.liveTfs.add('15m');
+    engine.historyAsked = new Map([['XAU/USD:15m', Date.now()]]);
+    engine.markAllTv(false);
+    expect(s.liveTfs.size).toBe(0);
+    expect(engine.historyAsked.has('XAU/USD:15m')).toBe(false);
+  });
+});
+
+describe('higher timeframes anchored off the epoch grid', () => {
+  it("rolls 4H bars from the feed's own 22:00 UTC anchor", () => {
+    const s = engine.getState('XAU/USD');
+    s.tv = true;
+    const h4 = 4 * 3600;
+    // 22:00 UTC: not a multiple of 4h since the epoch (that grid is 20:00, 00:00…).
+    const anchor = Math.floor(Date.now() / 1000 / 86400) * 86400 - 2 * 3600;
+    engine.applyTvHistory('XAU/USD', '4H', [
+      { time: anchor - h4, open: 4000, high: 4010, low: 3990, close: 4005 },
+      { time: anchor, open: 4005, high: 4008, low: 4001, close: 4006 },
+    ]);
+    engine.foldLive(s, 4020, anchor + 3600, 4021, 4004);
+    let bars = engine.getCandles('XAU/USD', '4H');
+    expect(bars).toHaveLength(2);
+    expect(bars[1]).toMatchObject({ time: anchor, high: 4021, close: 4020 });
+    engine.foldLive(s, 4030, anchor + h4 + 60);
+    bars = engine.getCandles('XAU/USD', '4H');
+    expect(bars).toHaveLength(3);
+    expect(bars[2].time).toBe(anchor + h4); // 02:00, not the epoch-grid 00:00
+    s.liveTfs.delete('4H');
+  });
+});
+
+describe('quote ticks carry their own time', () => {
+  it('leaves a closed 1m bar alone when the tick belongs to the next minute', () => {
+    const s = engine.getState('XAU/USD');
+    const t0 = Math.floor(Date.now() / 1000 / 60) * 60;
+    engine.applyTvHistory('XAU/USD', '1m', [{ time: t0 - 60, open: 4000, high: 4001, low: 3999, close: 4000 }]);
+    engine.applyTvTick('XAU/USD', { price: 4050, time: t0 + 5 }); // past last.time + 60
+    const m1 = engine.getCandles('XAU/USD', '1m');
+    expect(m1[m1.length - 1]).toMatchObject({ time: t0 - 60, high: 4001, close: 4000 });
+    expect(s.lastLiveMid).toBe(4050);
+    engine.applyTvTick('XAU/USD', { price: 4002, time: t0 - 30 }); // inside the bar: folded in
+    expect(m1[m1.length - 1]).toMatchObject({ high: 4002, close: 4002 });
+    // a stamp far from the clock (ms-scaled) is ignored, not trusted
+    engine.applyTvTick('XAU/USD', { price: 4003, time: Date.now() });
+    expect(m1[m1.length - 1].close).toBe(4003);
   });
 });

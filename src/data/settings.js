@@ -90,8 +90,10 @@ const SETTINGS_KEY = 'fxorbit-settings';
 const STRATEGIES_KEY = 'fxorbit-strategies';
 
 const defaults = {
-  profileName: 'coder nice',
-  profileEmail: 'codernice07@gmail.com',
+  // Generic on purpose: the repo is shared, so a default must not be anyone's
+  // real name or address.
+  profileName: 'Trader',
+  profileEmail: '',
   riskPerTrade: 2,
   defaultPair: 'XAU/USD',
   initialBalance: 100,

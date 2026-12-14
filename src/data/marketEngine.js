@@ -162,6 +162,14 @@ function emaSeries(closes, period) {
   return out;
 }
 
+
+// Collaborators share one archive (data/fxorbit.db through git), so two machines
+// counting T-001, T-002… would mint the same id and one trade would overwrite
+// the other. Time + randomness is unique without coordination and still sorts
+// by open time.
+export const newTradeId = () =>
+  `T-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5).padEnd(3, '0')}`.toUpperCase();
+
 class MarketEngine {
   constructor() {
     this.listeners = new Set();
@@ -170,7 +178,10 @@ class MarketEngine {
     this.states = new Map();
     this.defs = new Map(UNIVERSE.map((d) => [d.symbol, d]));
     this.trades = [];
-    this.tradeSeq = 0;
+    // Bumped whenever the trade book changes (open, close, restore, booked
+    // signal). The engine emits on every price tick; pages whose numbers come
+    // only from the book compare this and skip the recompute.
+    this.tradesVersion = 0;
     this.strategyOpen = new Map(); // `${strategyId}:${symbol}` -> tradeId
     this.autoOpen = new Map();     // symbol -> tradeId
     this.strategies = loadStrategies();
@@ -286,8 +297,12 @@ class MarketEngine {
         // trade/strategy bookkeeping on top of the realtime candles.
         this.refreshIndicators(s);
         this.closeWeekendPositions(s);
-        if (this.bookOpenFor(s)) {
-          this.checkTradeExits(s);
+        // s.tv is also set by a higher-timeframe backfill, before any live 1m
+        // price exists; s.mid is then still the catalog seed, and exits or fills
+        // against it book phantom SL/TP hits on restored trades.
+        const live = this.lastLivePrice(s);
+        if (live != null && this.bookOpenFor(s)) {
+          this.checkTradeExits(s, live);
           this.maybeAutoTrade(s);
           if (cadence) this.checkStrategies(s);
         }
@@ -376,11 +391,25 @@ class MarketEngine {
 
   setTvLive(symbol, live) {
     const s = this.states.get(symbol);
-    if (s) s.tv = live;
+    if (s) this.setLive(s, live);
   }
 
   markAllTv(live) {
-    for (const s of this.states.values()) s.tv = live;
+    for (const s of this.states.values()) this.setLive(s, live);
+  }
+
+  // While the feed is down the random walk runs on every timeframe array,
+  // real bars included. Forgetting which timeframes were loaded makes the next
+  // use refetch them, so a 5-minute outage cannot leave invented highs and lows
+  // in the 15m ATR and reversal scan until the page is reloaded.
+  setLive(s, live) {
+    if (!live && s.tv) {
+      s.liveTfs.clear();
+      for (const key of this.historyAsked?.keys() ?? []) {
+        if (key.startsWith(`${s.symbol}:`)) this.historyAsked.delete(key);
+      }
+    }
+    s.tv = live;
   }
 
   // There is deliberately no sim → live "rebase" of open trades. Every position
@@ -419,19 +448,22 @@ class MarketEngine {
   }
 
   // Roll a live price into every loaded higher timeframe's running bar, opening
-  // a new epoch-aligned bar when the period turns over.
+  // the next bar when the period turns over. Periods are counted from the feed's
+  // own last bar, not from the epoch: TradingView can anchor FX 4H/1D bars to the
+  // New York session (22:00 UTC), and an epoch grid then dropped every update
+  // or inserted bars between the real ones.
   foldLive(s, price, timeSec, high = price, low = price) {
     for (const tf of s.liveTfs) {
       if (tf === '1m') continue;
       const arr = s.candlesByTf.get(tf);
       const last = arr?.[arr.length - 1];
-      if (!last) continue;
+      if (!last || timeSec < last.time) continue;
       const step = (TF_MINUTES[tf] ?? 1) * 60;
-      const bucket = timeSec - (timeSec % step);
-      if (bucket > last.time) {
-        arr.push({ time: bucket, open: last.close, high, low, close: price, volume: 0 });
+      if (timeSec >= last.time + step) {
+        const time = last.time + Math.floor((timeSec - last.time) / step) * step;
+        arr.push({ time, open: last.close, high, low, close: price, volume: 0 });
         if (arr.length > 320) arr.shift();
-      } else if (bucket === last.time) {
+      } else {
         last.close = price;
         if (high > last.high) last.high = high;
         if (low < last.low) last.low = low;
@@ -524,7 +556,7 @@ class MarketEngine {
     this.derive(s);
     this.closeWeekendPositions(s);
     if (this.bookOpenFor(s)) {
-      this.checkTradeExits(s);
+      this.checkTradeExits(s, c.close, c);
       this.maybeAutoTrade(s);
     }
     this.scheduleEmit();
@@ -543,14 +575,21 @@ class MarketEngine {
     if (s.spark.length > 90) s.spark.shift();
     const m1 = s.candlesByTf.get('1m');
     const last = m1?.[m1.length - 1];
-    if (last) {
+    // The quote's own time, when it has one: a tick just past a boundary belongs
+    // to the next bar, which the feed's next 1m candle opens. Writing it into the
+    // closed 1m bar (and through it the closed 15m/1H bar) skewed both.
+    // Trusted only near the wall clock (unix seconds), so a stale or ms-scaled
+    // stamp can never open bars in the future.
+    const stamp = Math.floor(Number(tick.time));
+    const at = Number.isFinite(stamp) && Math.abs(stamp - Date.now() / 1000) < 86400 ? stamp : null;
+    if (last && (at == null || at < last.time + 60)) {
       last.close = tick.price;
       if (tick.price > last.high) last.high = tick.price;
       if (tick.price < last.low) last.low = tick.price;
       if (tick.volume != null) last.volume = Math.round(tick.volume);
       s.liveCandle = last;
-      this.foldLive(s, tick.price, last.time);
     }
+    if (last) this.foldLive(s, tick.price, Math.max(last.time, at ?? 0));
     if (tick.bid != null) s.bid = tick.bid;
     if (tick.ask != null) s.ask = tick.ask;
     if (tick.change != null) s.change = tick.change;
@@ -601,7 +640,9 @@ class MarketEngine {
     if (s.detailTick === this.tickCount && s.detail) return s.detail;
     s.detailTick = this.tickCount;
 
-    const c15 = this.getCandles(s.symbol, '15m');
+    // A live symbol sizes stops from real 15m bars only; until they load, the
+    // volatility fallback below beats an ATR of the seeded walk.
+    const c15 = s.tv ? (this.liveCandles(s.symbol, '15m') ?? []) : this.getCandles(s.symbol, '15m');
     const atr = (() => {
       if (c15.length < 15) return s.mid * s.vol * 4;
       let sum = 0;
@@ -671,10 +712,7 @@ class MarketEngine {
     for (const t of this.trades) if (!byId.has(t.id)) byId.set(t.id, t);
     this.trades = [...byId.values()]
       .sort((a, b) => (b.closedAt ?? b.openedAt ?? 0) - (a.closedAt ?? a.openedAt ?? 0));
-    for (const t of this.trades) {
-      const m = /^T-(\d+)$/.exec(String(t.id));
-      if (m && Number(m[1]) > this.tradeSeq) this.tradeSeq = Number(m[1]);
-    }
+    this.tradesVersion += 1;
     this.emit();
     return incoming.length;
   }
@@ -685,22 +723,25 @@ class MarketEngine {
 
   openTrade({ symbol, side, source = 'Manual', strategyId = null, slPips, tpPips, note = null, maxHoldMs = null }) {
     const s = this.states.get(symbol);
-    if (!s || this.hasOpenTrade(symbol) || symbolMarketClosed(symbol).closed || isTradingPaused()) return null;
+    if (!s || this.hasOpenTrade(symbol) || this.hasActiveSignal?.(symbol)
+      || symbolMarketClosed(symbol).closed || isTradingPaused()) return null;
     // Without the bridge the engine is a random walk, and those fills would sit
     // in the archived book forever and drag the balance with them.
     if (!s.tv) return null;
+    const entry = this.lastLivePrice(s);
+    if (entry == null) return null;
     const dir = side === 'BUY' ? 1 : -1;
-    const entry = s.mid;
     const sl = entry - dir * slPips * s.pip;
     const tp = entry + dir * tpPips * s.pip;
     const trade = {
-      id: `T-${String(++this.tradeSeq).padStart(3, '0')}`,
+      id: newTradeId(),
       symbol, side, lots: this.riskLots(slPips, symbol), entry, sl, tp,
       openedAt: Date.now(), openTick: this.tickCount,
       source, strategyId, status: 'open', note,
       maxHoldMs: Number(maxHoldMs) > 0 ? Number(maxHoldMs) : null,
     };
     this.trades.unshift(trade);
+    this.tradesVersion += 1;
     return trade;
   }
 
@@ -799,6 +840,7 @@ class MarketEngine {
     t.pips = +pips.toFixed(1);
     t.pnl = +pnl.toFixed(2);
     t.exitReason = reason;
+    this.tradesVersion += 1;
   }
 
   closeTradeManually(t) {
@@ -843,18 +885,30 @@ class MarketEngine {
         : null,
     };
     this.trades.unshift(trade);
+    this.tradesVersion += 1;
     this.emit();
     return trade;
   }
 
-  checkTradeExits(s, price = s.mid) {
+  // `bar` is the 1m candle the price belongs to: its wick counts for trades
+  // opened before the bar started (an earlier wick in the opening bar is from
+  // before the fill). When one bar reaches both levels the stop is assumed
+  // first. A stop is a market order, so a gap past it fills at the price, not
+  // at the level; a target is a limit and fills at the level. A level of 0 is
+  // a missing one (restored rows with NULL), never a price to hit.
+  checkTradeExits(s, price = s.mid, bar = null) {
     for (const t of this.trades) {
       if (t.status !== 'open' || t.symbol !== s.symbol) continue;
-      const dir = t.side === 'BUY' ? 1 : -1;
-      if (dir > 0 && price >= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
-      else if (dir > 0 && price <= t.sl) this.closeTrade(t, t.sl, 'SL Hit');
-      else if (dir < 0 && price <= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
-      else if (dir < 0 && price >= t.sl) this.closeTrade(t, t.sl, 'SL Hit');
+      const wick = bar && bar.time * 1000 >= (Number(t.openedAt) || 0);
+      const hi = wick ? Math.max(bar.high, price) : price;
+      const lo = wick ? Math.min(bar.low, price) : price;
+      const hasSl = t.sl > 0;
+      const hasTp = t.tp > 0;
+      if (t.side === 'BUY') {
+        if (hasSl && lo <= t.sl) this.closeTrade(t, Math.min(price, t.sl), 'SL Hit');
+        else if (hasTp && hi >= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
+      } else if (hasSl && hi >= t.sl) this.closeTrade(t, Math.max(price, t.sl), 'SL Hit');
+      else if (hasTp && lo <= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
     }
   }
 
