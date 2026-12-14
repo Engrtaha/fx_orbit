@@ -163,7 +163,6 @@ class MarketEngine {
     // signal). The engine emits on every price tick; pages whose numbers come
     // only from the book compare this and skip the recompute.
     this.tradesVersion = 0;
-    this.strategyOpen = new Map(); // `${strategyId}:${symbol}` -> tradeId
     this.autoOpen = new Map();     // symbol -> tradeId
     this.strategies = loadStrategies();
     this.started = false;
@@ -1158,14 +1157,6 @@ class MarketEngine {
   // ── Custom strategy execution ──────────────────────────────────────────────
   syncStrategies(list) {
     this.strategies = list;
-    const ids = new Set(list.filter((x) => x.armed).map((x) => x.id));
-    for (const [key, tradeId] of [...this.strategyOpen]) {
-      if (!ids.has(key.split(':')[0])) this.strategyOpen.delete(key);
-      else {
-        const t = this.trades.find((x) => x.id === tradeId);
-        if (!t || t.status !== 'open') this.strategyOpen.delete(key);
-      }
-    }
   }
 
   // An armed book trades the EMA cross on the instrument it names, in the
@@ -1180,7 +1171,9 @@ class MarketEngine {
       // (backtestStrategy, run when it is armed on the Strategies page).
       if (!st.armed || !backtestCovers(st)) continue;
       if (st.pair !== s.symbol) continue;
-      if (this.strategyOpen.has(`${st.id}:${s.symbol}`)) continue;
+      // One trade per book and symbol at a time, read from the book itself so it
+      // also holds for a trade restored after a reload, and lifts once it closes.
+      if (this.trades.some((x) => x.status === 'open' && x.strategyId === st.id && x.symbol === s.symbol)) continue;
 
       const dirs = st.directions ?? [];
       const wantLong = !dirs.length || dirs.includes('bull');
@@ -1248,7 +1241,6 @@ class MarketEngine {
           backtestAvgR: st.backtest?.avgR ?? null,
         },
       });
-      if (t) this.strategyOpen.set(`${st.id}:${s.symbol}`, t.id);
     }
   }
 

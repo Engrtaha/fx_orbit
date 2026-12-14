@@ -689,7 +689,6 @@ describe('armed reversal strategies', () => {
   it('trades a live reversal at the book\'s R:R and hold time, once per print', () => {
     seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
     engine.trades = [];
-    engine.strategyOpen = new Map();
     engine.reversalSeen = new Map();
     engine.markAllTv(true);
     const s = engine.getState('XAU/USD');
@@ -984,7 +983,6 @@ describe('armed trend strategies', () => {
   it('trade a closed-bar EMA cross on their own timeframe, once, with a 1.4×ATR stop', () => {
     seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
     engine.trades = [];
-    engine.strategyOpen = new Map();
     engine.crossSeen = new Map();
     const s = engine.getState('XAU/USD');
     Object.assign(s, { tv: true, lastLiveMid: s.mid });
@@ -1023,9 +1021,19 @@ describe('armed trend strategies', () => {
     expect(t.entry - t.sl).toBeCloseTo(1.4 * (tr / 14), 6);
 
     engine.closeTrade(t, t.entry, 'cleanup');
-    engine.syncStrategies([book]);
     engine.checkStrategies(s);
     expect(engine.getTrades().filter((x) => x.strategyId === 'st-trend')).toHaveLength(1); // same cross, no re-entry
+
+    // A later cross after the first trade closed trades again, with no page
+    // reload or Strategies-page save in between (no syncStrategies call).
+    engine.crossSeen = new Map();
+    engine.checkStrategies(s);
+    const again = engine.getTrades().filter((x) => x.strategyId === 'st-trend');
+    expect(again).toHaveLength(2);
+    // ...and while that one is open, a further cross does not stack a third.
+    engine.crossSeen = new Map();
+    engine.checkStrategies(s);
+    expect(engine.getTrades().filter((x) => x.strategyId === 'st-trend')).toHaveLength(2);
     engine.syncStrategies([]);
     engine.trades = [];
     s.liveTfs.delete('1H');
@@ -1036,7 +1044,6 @@ describe('armed breakout strategies', () => {
   const setup = () => {
     seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
     engine.trades = [];
-    engine.strategyOpen = new Map();
     engine.crossSeen = new Map();
     const s = engine.getState('XAU/USD');
     Object.assign(s, { tv: true, lastLiveMid: s.mid });
