@@ -15,7 +15,7 @@ import {
   isLoopback, hostAllowed, allowedOrigin, foreignOrigin, requestUrl, sanitizeSubscribe, hasOwn,
 } from './security.js';
 import {
-  TF_TO_TV, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES, BACKTEST_MAX_CANDLES,
+  TF_TO_TV, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES, BACKTEST_MAX_CANDLES, createResubscriber,
 } from './feed.js';
 import { deepCandles, deepInstrument } from './history.js';
 import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
@@ -779,15 +779,31 @@ wss.on('connection', (socket, request) => {
   // ran, and those stream into a dead socket for the life of the process.
   let closed = false;
 
+  // When TradingView drops a running watcher, rebuild the same subscription
+  // after a backoff, so prices come back by themselves after a sleep.
+  let current = { symbols: [], tfs: [] };
+  const resub = createResubscriber(() => {
+    if (closed) return;
+    queue = queue.then(() => applySubscribe(current.symbols, current.tfs))
+      .catch((err) => send({ type: 'error', message: String(err?.message ?? err) }));
+  });
+  // onError comes either as a warning from a watcher still running (one bad
+  // symbol among the quotes) or once from a watcher that stopped itself.
+  const watcherDied = (w) => { if (w && !w.isActive && !closed) resub.lost(); };
+
   const applySubscribe = async (symbols, tfs) => {
+    current = { symbols, tfs };
+    resub.cancel();
     await stopAll();
+    let opened = 0;
 
     // Candle watchers: one per symbol × timeframe
     for (const symbol of symbols) {
       const tvSymbol = toTvSymbol(symbol);
       for (const tf of tfs) {
         try {
-          const watcher = await watchCandles(
+          let watcher = null;
+          watcher = await watchCandles(
             { symbol: tvSymbol, timeframe: TF_TO_TV[tf], count: HISTORY_COUNT },
             {
               onData: (candles) => {
@@ -795,9 +811,13 @@ wss.on('connection', (socket, request) => {
                 if (!last) return;
                 send({ type: 'candle', symbol, tf, candle: normCandle(last) });
               },
-              onError: (err) => send({ type: 'error', symbol, tf, message: String(err?.message ?? err) }),
+              onError: (err) => {
+                send({ type: 'error', symbol, tf, message: String(err?.message ?? err) });
+                watcherDied(watcher);
+              },
             },
           );
+          opened += 1;
           session.candleWatchers.set(`${symbol}:${tf}`, watcher);
           if (closed) return stopAll();
           send({ type: 'history', symbol, tf, candles: normHistory(watcher.latest) });
@@ -817,15 +837,23 @@ wss.on('connection', (socket, request) => {
               const symbol = symbols.find((s) => toTvSymbol(s) === tvSymbol) ?? tvSymbol;
               send({ type: 'tick', symbol, ...normQuote(quote) });
             },
-            onError: (err) => send({ type: 'error', message: String(err?.message ?? err) }),
+            onError: (err) => {
+              send({ type: 'error', message: String(err?.message ?? err) });
+              watcherDied(session.quoteWatcher);
+            },
           },
         );
+        opened += 1;
         if (closed) return stopAll();
       } catch (err) {
         send({ type: 'error', message: String(err?.message ?? err) });
       }
     }
 
+    // Nothing opened (TradingView unreachable right after a wake): try again
+    // later rather than sitting on a dead feed. A partial success is kept.
+    if (symbols.length && !opened) resub.lost();
+    else resub.ok();
     send({ type: 'ready', symbols, tfs, tvSymbols: Object.fromEntries(symbols.map((s) => [s, toTvSymbol(s)])) });
   };
 
@@ -846,6 +874,7 @@ wss.on('connection', (socket, request) => {
   socket.on('error', () => { /* a broken socket is closed, not fatal */ });
   socket.on('close', () => {
     closed = true;
+    resub.cancel();
     void stopAll();
   });
 });

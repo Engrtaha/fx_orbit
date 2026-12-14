@@ -3,7 +3,7 @@ import {
   isLoopback, hostAllowed, allowedOrigin, foreignOrigin, requestUrl, sanitizeSubscribe, hasOwn,
   MAX_SUBSCRIBE_SYMBOLS, MAX_SUBSCRIBE_TFS,
 } from '../server/security.js';
-import { TF_TO_TV, toTvSymbol, normHistory } from '../server/feed.js';
+import { TF_TO_TV, toTvSymbol, normHistory, createResubscriber } from '../server/feed.js';
 
 describe('bridge access control', () => {
   it('accepts every loopback spelling and nothing else', () => {
@@ -115,5 +115,39 @@ describe('symbol mapping is prototype-safe', () => {
       { time: 90, open: 1, high: 1, low: 1, close: 1, volume: 1 },
     ]);
     expect(dup.map((c) => [c.time, c.close])).toEqual([[90, 1], [100, 2]]);
+  });
+});
+
+describe('feed re-subscribe after TradingView drops', () => {
+  const fakeTimers = () => {
+    const pending = [];
+    return {
+      pending,
+      setTimer: (fn, ms) => { const t = { fn, ms }; pending.push(t); return t; },
+      clearTimer: (t) => { const i = pending.indexOf(t); if (i >= 0) pending.splice(i, 1); },
+      fire: () => pending.shift().fn(),
+    };
+  };
+
+  it('retries once per loss, backing off to the cap, and resets after a good subscribe', () => {
+    const clock = fakeTimers();
+    let runs = 0;
+    const r = createResubscriber(() => { runs += 1; }, { min: 1000, max: 4000, ...clock });
+    r.lost();
+    r.lost(); // a second report while one retry is queued adds nothing
+    expect(clock.pending.map((t) => t.ms)).toEqual([1000]);
+    clock.fire();
+    expect(runs).toBe(1);
+    r.lost(); clock.fire();
+    r.lost(); clock.fire();
+    r.lost();
+    expect(clock.pending[0].ms).toBe(4000); // 1000, 2000, 4000, capped
+    clock.fire();
+    r.ok();
+    r.lost();
+    expect(clock.pending[0].ms).toBe(1000);
+    r.cancel();
+    expect(clock.pending).toEqual([]);
+    expect(r.pending).toBe(false);
   });
 });

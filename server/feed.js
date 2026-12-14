@@ -74,3 +74,23 @@ export function normQuote(q) {
     time: q.lp_time ?? null,
   };
 }
+
+// Re-subscribes a socket's feed after TradingView drops it (laptop sleep, Wi-Fi
+// change). The watcher library stops itself on an upstream close and reports it
+// once; without this the socket stayed open on a dead feed until a page reload.
+// Backs off from `min` to `max` while TradingView stays unreachable; `ok()`
+// resets the delay once a subscribe works again.
+export function createResubscriber(run, { min = 2000, max = 60000, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  let timer = null;
+  let delay = min;
+  return {
+    lost() {
+      if (timer) return;
+      timer = setTimer(() => { timer = null; run(); }, delay);
+      delay = Math.min(delay * 2, max);
+    },
+    ok() { delay = min; },
+    cancel() { if (timer) clearTimer(timer); timer = null; },
+    get pending() { return timer != null; },
+  };
+}
