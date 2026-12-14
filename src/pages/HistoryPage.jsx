@@ -6,6 +6,8 @@ import { EquityChart, ExcursionScatter, RHistogram } from '../components/TradeCh
 import { engine, fmt } from '../data/marketEngine';
 import { ArchiveNotice, Badges } from '../components/shared';
 import { loadSettings } from '../data/settings';
+import { fetchBacktestBars } from '../data/tvClient';
+import { whatIfGrid } from '../utils/whatIf';
 import TradeDetail from '../components/TradeDetail';
 
 const FILTERS = ['All', 'Open', 'Wins', 'Losses'];
@@ -82,6 +84,77 @@ function WhatWorks({ trades, grouping, onGrouping }) {
             </tbody>
           </table>
         )}
+    </section>
+  );
+}
+
+// Real closed trades replayed with other stops and targets (utils/whatIf.js),
+// on the 15m bars that followed each entry. Runs on request: it downloads
+// history for every pair traded.
+const WHATIF_MAX_TRADES = 300;
+function WhatIfExits({ trades }) {
+  const [state, setState] = useState(null); // { running } | { grid } | { error }
+  const pool = trades
+    .filter((t) => t.status === 'closed' && Math.abs(Number(t.entry) - Number(t.context?.initialSl ?? t.sl)) > 0)
+    .slice(0, WHATIF_MAX_TRADES);
+  const run = async () => {
+    setState({ running: true });
+    try {
+      const base = loadSettings().tvBackendUrl;
+      const symbols = [...new Set(pool.map((t) => t.symbol))];
+      const bars = {};
+      for (const sym of symbols) {
+        try { bars[sym] = (await fetchBacktestBars(base, sym, '15m', { deep: true })).candles; } catch { /* that pair is skipped */ }
+      }
+      setState({ grid: whatIfGrid(pool, bars) });
+    } catch (err) {
+      setState({ error: String(err?.message ?? err) });
+    }
+  };
+  const g = state?.grid;
+  const at = (stop, target) => g.cells.find((c) => c.stop === stop && c.target === target);
+  const max = g ? Math.max(0.05, ...g.cells.map((c) => Math.abs(c.avgR ?? 0))) : 1;
+  return (
+    <section className="panel rise">
+      <div className="panel-head">
+        <span className="panel-title"><Crosshair size={14} /> What-if exits</span>
+        <button className="btn ghost sm" onClick={run} disabled={state?.running || !pool.length}>
+          {state?.running ? 'Replaying…' : `Replay ${pool.length} closed trade${pool.length === 1 ? '' : 's'}`}
+        </button>
+      </div>
+      {!g && !state?.error && (
+        <p className="dim sweep-note">Same entries, other stops and targets: would a wider stop or a bigger target have paid more? Needs the bridge for price history.</p>
+      )}
+      {state?.error && <p className="sweep-note warn">{state.error}</p>}
+      {g && (
+        <>
+          <table className="sweep-grid">
+            <thead><tr><th scope="col">stop × / target</th>{g.targets.map((t) => <th key={t} scope="col">{t}R</th>)}</tr></thead>
+            <tbody>
+              {g.stops.map((stop) => (
+                <tr key={stop}>
+                  <th scope="row">{stop}×</th>
+                  {g.targets.map((target) => {
+                    const c = at(stop, target);
+                    const v = c.avgR ?? 0;
+                    const a = Math.min(1, Math.abs(v) / max);
+                    return (
+                      <td key={target} style={{ background: v >= 0 ? `rgba(45, 212, 167, ${0.08 + a * 0.45})` : `rgba(251, 75, 106, ${0.08 + a * 0.45})` }}
+                        title={`stop ${stop}× the original, target ${target}R — ${c.n} trades`}>
+                        {c.avgR == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}`}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="sweep-note">
+            Average R per trade over {g.trades} trades with price history, risk per trade held constant. The 1× row
+            is your actual stop. A choice that only one cell favours is noise; look for a whole row or column.
+          </p>
+        </>
+      )}
     </section>
   );
 }
@@ -176,6 +249,8 @@ export default function HistoryPage() {
       </div>
 
       <WhatWorks trades={trades} grouping={grouping} onGrouping={setGrouping} />
+
+      <WhatIfExits trades={trades} />
 
       <div className="hist-controls">
         <div className="pills">

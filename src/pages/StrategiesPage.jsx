@@ -251,7 +251,7 @@ function SweepPanel({ sweep, book, onClose }) {
       </div>
       <table className="sweep-grid">
         <thead>
-          <tr><th scope="col">stop × \ R:R</th>{rrs.map((r) => <th key={r} scope="col">{r}</th>)}</tr>
+          <tr><th scope="col">stop × / R:R</th>{rrs.map((r) => <th key={r} scope="col">{r}</th>)}</tr>
         </thead>
         <tbody>
           {stops.map((stop) => (
