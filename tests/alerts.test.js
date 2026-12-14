@@ -1,0 +1,44 @@
+import { describe, expect, it, vi } from 'vitest';
+import { seedStorage } from './setup.js';
+import { alertTarget } from '../server/security.js';
+
+seedStorage({ pairs: ['XAU/USD'], defaultPair: 'XAU/USD' });
+const { alertPayload, sendAlert } = await import('../src/data/alerts.js');
+
+describe('webhook alerts', () => {
+  it('reads as one line for people and carries fields for scripts', () => {
+    const p = alertPayload('trade_closed', { symbol: 'XAU/USD', side: 'SELL', entry: 2400, sl: 2410, tp: 2355, pnl: -12.5, exitReason: 'SL Hit' });
+    expect(p.text).toBe('FX Orbit · Trade closed: SELL XAU/USD · entry 2400 · SL 2410 · TP 2355 · P&L -12.50');
+    expect(p.content).toBe(p.text);
+    expect(p).toMatchObject({ event: 'trade_closed', side: 'SELL', pnl: -12.5, reason: 'SL Hit' });
+    expect(alertPayload('signal_opened', { symbol: 'EUR/USD', side: 'LONG', entry: 1.1 }).side).toBe('BUY');
+  });
+
+  it('sends only events the user picked, through the bridge, and never throws', async () => {
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => { calls.push({ url: String(url), body: JSON.parse(init.body) }); return new Response('{"ok":true}', { status: 200 }); }));
+    try {
+      const settings = { tvBackendUrl: 'http://localhost:5178', webhookUrl: 'https://hooks.example/x', webhookEvents: ['trade_opened'] };
+      expect(await sendAlert('trade_closed', { symbol: 'X', side: 'BUY' }, settings)).toBeNull();
+      await sendAlert('trade_opened', { symbol: 'XAU/USD', side: 'BUY', entry: 1 }, settings);
+      expect(calls).toHaveLength(1);
+      expect(calls[0].url).toBe('http://localhost:5178/api/alert');
+      expect(calls[0].body.url).toBe('https://hooks.example/x');
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+      expect(await sendAlert('trade_opened', { symbol: 'X', side: 'BUY' }, settings)).toBeNull();
+      expect(await sendAlert('trade_opened', { symbol: 'X', side: 'BUY' }, { ...settings, webhookUrl: '' })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('the bridge forwards only to https, or to plain http on this machine', () => {
+    expect(alertTarget('https://discord.com/api/webhooks/1/abc')).toBe('https://discord.com/api/webhooks/1/abc');
+    expect(alertTarget('http://127.0.0.1:9000/hook')).toBe('http://127.0.0.1:9000/hook');
+    expect(alertTarget('http://localhost/hook')).toBe('http://localhost/hook');
+    expect(alertTarget('http://192.168.1.4/hook')).toBeNull();
+    expect(alertTarget('file:///etc/passwd')).toBeNull();
+    expect(alertTarget('https://user:pw@example.com')).toBeNull();
+    expect(alertTarget('not a url')).toBeNull();
+  });
+});

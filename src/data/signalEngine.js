@@ -9,6 +9,7 @@ import {
 import { loadSettings, isTradingPaused } from './settings';
 import { parseJsonLoose, aiReady, aiErrorText, aiChat } from '../utils/ai';
 import { notifyNewSignal } from './telegram';
+import { sendAlert } from './alerts';
 import { clamp, num } from '../utils/fields';
 import { STRATEGY_DEFAULT_RR } from './rules';
 import {
@@ -370,6 +371,7 @@ export function saveSignal(result, mode = 'ai') {
   // Every new signal passes through here — the generate button and every
   // regenerated one — so the Telegram alert hangs off this single point.
   void notifyNewSignal(sig);
+  void sendAlert('signal_opened', sig);
   return sig;
 }
 

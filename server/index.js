@@ -11,7 +11,7 @@ import {
   watchQuotes,
 } from './vendor/Tradingview-API/dist/data/index.js';
 import {
-  isLoopback, hostAllowed, allowedOrigin, foreignRequest, brokerRefusal, requestUrl, sanitizeSubscribe, hasOwn,
+  isLoopback, hostAllowed, allowedOrigin, foreignRequest, brokerRefusal, requestUrl, sanitizeSubscribe, hasOwn, alertTarget,
   MAX_SUBSCRIBE_SYMBOLS,
 } from './security.js';
 import {
@@ -666,6 +666,22 @@ async function handle(req, res) {
     const status = url.searchParams.get('status');
     const trades = await loadTrades({ limit, status: status || null });
     return json(res, 200, { ok: dbStatus() !== 'down', db: dbStatus(), trades });
+  }
+
+  // Outgoing alert: the page names the webhook (Settings → Telegram page) and
+  // the bridge POSTs the JSON, which a browser cannot do to most webhook hosts.
+  if (url.pathname === '/api/alert' && req.method === 'POST') {
+    const b = await readJson(req);
+    const target = alertTarget(b?.url);
+    if (!target) return json(res, 400, { ok: false, error: 'webhook URL must be https (or http on this machine)' });
+    const payload = JSON.stringify(b?.payload ?? {});
+    if (payload.length > 8 * 1024) return json(res, 413, { ok: false, error: 'alert too large' });
+    try {
+      const r = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+      return json(res, r.ok ? 200 : 502, { ok: r.ok, status: r.status });
+    } catch (err) {
+      return json(res, 502, { ok: false, error: String(err?.message ?? err).slice(0, 200) });
+    }
   }
 
   // Comments and screenshots on one trade: /api/trades/<id>/comments|shots.

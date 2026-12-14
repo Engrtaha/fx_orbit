@@ -23,6 +23,7 @@ import { syncTvFeed } from './data/tvClient';
 import { tickSignals, syncSignalOutcomes } from './data/signalEngine';
 import { startTradeSync } from './data/persistence';
 import { startNewsWatch } from './data/newsWatch';
+import { sendAlert } from './data/alerts';
 
 const TITLES = {
   '/': { eyebrow: 'Overview', title: 'Dashboard' },
@@ -79,10 +80,12 @@ function startTrading() {
   const sigTimer = setInterval(() => { void tickSignals(); }, 1000);
   // A hidden tab runs that timer about once a minute; feed messages keep coming.
   engine.afterCandle = () => { void tickSignals(); };
+  engine.onTradeEvent = (event, t) => { void sendAlert(event, t); };
   const stopTradeSync = startTradeSync();
   const stopNewsWatch = startNewsWatch();
   return () => {
     engine.afterCandle = null;
+    engine.onTradeEvent = null;
     unsubSettings();
     clearInterval(sigTimer);
     stopTradeSync();

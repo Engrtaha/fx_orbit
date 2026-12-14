@@ -914,6 +914,7 @@ class MarketEngine {
     };
     this.trades.unshift(trade);
     this.tradesVersion += 1;
+    this.onTradeEvent?.('trade_opened', trade);
     return trade;
   }
 
@@ -1086,6 +1087,7 @@ class MarketEngine {
     t.pnl = +(pnl + swapUsd).toFixed(2);
     t.exitReason = reason;
     this.tradesVersion += 1;
+    this.onTradeEvent?.('trade_closed', t);
     if (t.source === 'Strategy' && t.strategyId) this.forwardCheck(t.strategyId);
   }
 

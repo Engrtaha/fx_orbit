@@ -10,6 +10,7 @@ import {
   alertLog, clearAlertLog, subscribeTelegram,
 } from '../data/telegram';
 import { activeSignals, subscribeSignals } from '../data/signalEngine';
+import { ALERT_EVENTS, sendAlert } from '../data/alerts';
 
 // The alert preview needs a signal even before the desk has one live, so the
 // page shows exactly what would be delivered instead of an empty box.
@@ -19,6 +20,54 @@ const sampleSignal = () => ({
   strategyRules: { name: 'My strategy' },
 });
 
+
+// Outgoing webhook (data/alerts.js): Discord, Slack or any URL that takes a
+// JSON POST. Saved on its own, independent of the Telegram bot.
+function WebhookSection({ notify }) {
+  const [url, setUrl] = useState(() => loadSettings().webhookUrl ?? '');
+  const [events, setEvents] = useState(() => loadSettings().webhookEvents ?? []);
+  const [busy, setBusy] = useState(false);
+  const valid = !url.trim() || /^https:\/\//i.test(url.trim()) || /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(url.trim());
+  const save = () => {
+    if (!valid) { notify('The webhook URL must start with https://'); return; }
+    saveSettings({ webhookUrl: url.trim(), webhookEvents: events });
+    notify(url.trim() ? 'Webhook saved' : 'Webhook off');
+  };
+  const test = async () => {
+    setBusy(true);
+    const r = await sendAlert('signal_opened', { symbol: 'XAU/USD', side: 'SHORT', entry: 2400, sl: 2410, tp: 2355 },
+      { ...loadSettings(), webhookUrl: url.trim(), webhookEvents: ['signal_opened'] });
+    setBusy(false);
+    notify(r?.ok ? 'Test alert delivered' : `Test alert failed${r?.status ? ` (HTTP ${r.status})` : r?.error ? `: ${r.error}` : ' — is the bridge running?'}`);
+  };
+  return (
+    <section className="panel settings-section rise" style={{ animationDelay: '240ms' }}>
+      <div className="panel-head"><span className="panel-title"><Send size={14} /> Webhook alerts</span></div>
+      <p className="section-desc">
+        Send signal and trade events to Discord, Slack or any URL that takes a JSON POST. The bridge delivers them;
+        each message has a readable line (<code>text</code> / <code>content</code>) and the fields a script needs.
+      </p>
+      <div className="field">
+        <label htmlFor="webhook-url">Webhook URL</label>
+        <input id="webhook-url" className="inp" placeholder="https://discord.com/api/webhooks/…" value={url} onChange={(e) => setUrl(e.target.value)} />
+        {!valid && <span className="field-hint">Use an https:// address (plain http only to this machine).</span>}
+      </div>
+      <div className="td-review-row">
+        {Object.entries(ALERT_EVENTS).map(([k, label]) => (
+          <label key={k} className={`pair-check${events.includes(k) ? ' on' : ''}`}>
+            <input type="checkbox" checked={events.includes(k)}
+              onChange={(e) => setEvents((cur) => (e.target.checked ? [...cur, k] : cur.filter((x) => x !== k)))} />
+            {label}
+          </label>
+        ))}
+      </div>
+      <div className="btn-row">
+        <button className="btn primary" onClick={save}><Save size={14} /> Save webhook</button>
+        <button className="btn ghost" onClick={test} disabled={busy || !url.trim() || !valid}><Send size={14} /> {busy ? 'Sending…' : 'Send a test alert'}</button>
+      </div>
+    </section>
+  );
+}
 
 export default function TelegramPage() {
   const [settings, setSettings] = useState(() => loadSettings());
@@ -230,6 +279,8 @@ export default function TelegramPage() {
           </div>
         )}
       </section>
+
+      <WebhookSection notify={notify} />
 
       {toast && <div className="toast" role="status"><Check size={14} /> {toast}</div>}
     </div>

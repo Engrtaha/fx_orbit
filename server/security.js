@@ -89,3 +89,14 @@ export function brokerRefusal(req) {
   if (req.method === 'POST' && !/^application\/json\b/i.test(String(h['content-type'] ?? ''))) return 'broker orders must be JSON';
   return null;
 }
+
+// Where the bridge may forward an alert: any https URL, or plain http only to
+// this machine (a local receiver). Returns the URL or null.
+export function alertTarget(raw) {
+  let u;
+  try { u = new URL(String(raw ?? '')); } catch { return null; }
+  if (u.username || u.password) return null;
+  if (u.protocol === 'https:') return u.toString();
+  if (u.protocol === 'http:' && (isLoopback(u.hostname.replace(/^\[|\]$/g, '')) || u.hostname === 'localhost')) return u.toString();
+  return null;
+}

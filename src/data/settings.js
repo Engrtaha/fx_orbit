@@ -119,6 +119,9 @@ const defaults = {
   telegramToken: '',
   telegramChatId: '',
   telegramNotifySignals: true,
+  // Outgoing webhook (alerts.js): URL and which events it gets.
+  webhookUrl: '',
+  webhookEvents: ['signal_opened', 'trade_opened', 'trade_closed'],
   pairs: [...DEFAULT_ENABLED],
   autoTrade: [],
   tradingPausedUntil: 0,
@@ -276,7 +279,7 @@ export function resumeTrading() {
 
 // Kept by a reset: credentials and the account itself are not preferences.
 const KEEP_ON_RESET = [
-  'aiApiKey', 'newsApiKey', 'telegramToken', 'telegramChatId', 'initialBalance', 'accountSince',
+  'aiApiKey', 'newsApiKey', 'telegramToken', 'telegramChatId', 'webhookUrl', 'webhookEvents', 'initialBalance', 'accountSince',
   'activeStrategy', 'activeStrategyData', 'activeStrategyId', 'profileName',
 ];
 

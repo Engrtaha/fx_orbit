@@ -82,4 +82,24 @@ describe.skipIf(!vendorBuilt)('bridge process', () => {
     for (let k = 0; k < 3; k++) expect((await post('shots', { data: 'data:image/jpeg;base64,AAAA' })).status).toBe(200);
     expect((await post('shots', { data: 'data:image/jpeg;base64,AAAA' })).status).toBe(409); // three per trade
   });
+
+  it('forwards an alert to a local webhook receiver and refuses other targets', async () => {
+    const got = [];
+    const receiver = http.createServer((rq, rs) => {
+      let body = '';
+      rq.on('data', (c) => { body += c; });
+      rq.on('end', () => { got.push({ type: rq.headers['content-type'], body: JSON.parse(body) }); rs.end('ok'); });
+    });
+    await new Promise((r) => receiver.listen(0, '127.0.0.1', r));
+    const hook = `http://127.0.0.1:${receiver.address().port}/hook`;
+    try {
+      const post = (body) => req('/api/alert', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const ok = await post({ url: hook, payload: { text: 'FX Orbit · test', event: 'signal_opened' } });
+      expect(ok.status).toBe(200);
+      expect(got).toEqual([{ type: 'application/json', body: { text: 'FX Orbit · test', event: 'signal_opened' } }]);
+      expect((await post({ url: 'http://10.0.0.5/hook', payload: {} })).status).toBe(400);
+    } finally {
+      receiver.close();
+    }
+  });
 });
