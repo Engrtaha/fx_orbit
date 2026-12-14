@@ -14,3 +14,4 @@ export const backend = usePg ? 'postgres' : 'sqlite';
 export const { initDb, closeDb, dbStatus } = usePg ? pg : sqlite;
 export const { saveNewsItems, recentNews, newsCount, pruneCalendar } = usePg ? pgNews : sqlite;
 export const { saveTrades, loadTrades, tradeCount } = usePg ? pgTrades : sqlite;
+export const { loadComments, saveComment, loadShots, saveShot, shotCount } = usePg ? pgTrades : sqlite;

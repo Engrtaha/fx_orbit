@@ -71,6 +71,15 @@ CREATE INDEX IF NOT EXISTS trade_history_status_idx ON trade_history (status);
 ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS max_hold_ms BIGINT;
 -- Why each trade was taken (JSON text): market state, setup, AI vs engine, news.
 ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS context TEXT;
+ALTER TABLE trade_history ADD COLUMN IF NOT EXISTS journal TEXT;
+CREATE TABLE IF NOT EXISTS trade_comments (
+  id TEXT PRIMARY KEY, trade_id TEXT NOT NULL, author TEXT, body TEXT NOT NULL, created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS trade_comments_trade_idx ON trade_comments (trade_id);
+CREATE TABLE IF NOT EXISTS trade_shots (
+  id TEXT PRIMARY KEY, trade_id TEXT NOT NULL, data TEXT NOT NULL, caption TEXT, created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS trade_shots_trade_idx ON trade_shots (trade_id);
 
 CREATE TABLE IF NOT EXISTS news_items (
   id         TEXT PRIMARY KEY,

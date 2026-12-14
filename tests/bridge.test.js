@@ -70,4 +70,16 @@ describe.skipIf(!vendorBuilt)('bridge process', () => {
     const got = await req('/api/trades?limit=10');
     expect(got.body.trades.find((x) => x.id === 'T-BRIDGE')).toMatchObject({ status: 'closed', exit: 3020 });
   });
+
+  it('takes comments and small JPEG screenshots on a trade, and refuses anything else', async () => {
+    const post = (kind, body) => req(`/api/trades/T-BRIDGE/${kind}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    expect((await post('comments', { author: 'Mentor', body: 'Good patience' })).status).toBe(200);
+    expect((await post('comments', { body: '   ' })).status).toBe(400);
+    const list = await req('/api/trades/T-BRIDGE/comments');
+    expect(list.body.items.map((c) => c.body)).toEqual(['Good patience']);
+    expect((await post('shots', { data: 'data:image/png;base64,AAAA' })).status).toBe(400); // JPEG only
+    expect((await post('shots', { data: `data:image/jpeg;base64,${'A'.repeat(210 * 1024)}` })).status).toBe(413);
+    for (let k = 0; k < 3; k++) expect((await post('shots', { data: 'data:image/jpeg;base64,AAAA' })).status).toBe(200);
+    expect((await post('shots', { data: 'data:image/jpeg;base64,AAAA' })).status).toBe(409); // three per trade
+  });
 });

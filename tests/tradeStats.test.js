@@ -55,3 +55,23 @@ describe('R after a trailing stop', () => {
     expect(tradeR(closed({ sl: 101.5, context: { initialSl: 99 } }))).toBe(2);
   });
 });
+
+describe('journal groupings', () => {
+  it('reports P&L by tag (a trade in each of its tags), mistake and rule-following', async () => {
+    const { breakdown } = await import('../src/utils/tradeStats.js');
+    const t = (pnl, journal) => ({ status: 'closed', pnl, side: 'BUY', entry: 1, sl: 0.9, exit: 1 + pnl / 100, journal });
+    const trades = [
+      t(10, { tags: ['A+', 'London'], mistakes: [], rulesFollowed: true }),
+      t(-10, { tags: ['London'], mistakes: ['Moved stop'], rulesFollowed: false }),
+      t(5, null),
+    ];
+    const byTag = Object.fromEntries(breakdown(trades, 'tag').map((g) => [g.key, g]));
+    expect(byTag.London.count).toBe(2);
+    expect(byTag['A+'].pnl).toBe(10);
+    expect(byTag['Not journaled'].count).toBe(1);
+    const byRule = Object.fromEntries(breakdown(trades, 'rules').map((g) => [g.key, g.pnl]));
+    expect(byRule).toEqual({ 'Followed the plan': 10, 'Broke a rule': -10, 'Not journaled': 5 });
+    const byMistake = Object.fromEntries(breakdown(trades, 'mistake').map((g) => [g.key, g.count]));
+    expect(byMistake).toEqual({ 'No mistake': 1, 'Moved stop': 1, 'Not journaled': 1 });
+  });
+});

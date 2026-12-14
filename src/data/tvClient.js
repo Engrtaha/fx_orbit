@@ -82,6 +82,20 @@ export async function fetchHighImpactEvents(baseUrl) {
 // OANDA practice account through the bridge (server/broker.js).
 const bridge = (baseUrl, path) => `${(baseUrl || '').replace(/\/$/, '')}${path}`;
 export const fetchBrokerStatus = (baseUrl) => fetchJson(bridge(baseUrl, '/api/broker/status'), { timeoutMs: 15_000 }).catch(() => ({ enabled: false }));
+// Comments and screenshots on a trade (server/index.js /api/trades/<id>/…).
+export async function fetchReview(baseUrl, tradeId, kind) {
+  const body = await fetchJson(bridge(baseUrl, `/api/trades/${encodeURIComponent(tradeId)}/${kind}`));
+  return Array.isArray(body.items) ? body.items : [];
+}
+
+export async function postReview(baseUrl, tradeId, kind, payload) {
+  const body = await fetchJson(bridge(baseUrl, `/api/trades/${encodeURIComponent(tradeId)}/${kind}`), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  if (!body.ok) throw new Error(body.error || 'not saved');
+  return body.item;
+}
+
 export async function sendBrokerOrder(baseUrl, order) {
   const body = await fetchJson(bridge(baseUrl, '/api/broker/orders'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(order), timeoutMs: 20_000,

@@ -308,3 +308,18 @@ export function imageRefusal(file) {
   if (file.size > MAX_SHOT_MB * 1024 * 1024) return `That image is over ${MAX_SHOT_MB} MB — crop it or save it smaller.`;
   return null;
 }
+
+// A JPEG small enough for the committed database (the bridge refuses > 200 KB).
+const MAX_SIDE = 1000;
+export function toJpeg(canvas) {
+  const scale = Math.min(1, MAX_SIDE / Math.max(canvas.width, canvas.height));
+  const out = document.createElement('canvas');
+  out.width = Math.round(canvas.width * scale);
+  out.height = Math.round(canvas.height * scale);
+  out.getContext('2d').drawImage(canvas, 0, 0, out.width, out.height);
+  for (const q of [0.72, 0.55, 0.4]) {
+    const url = out.toDataURL('image/jpeg', q);
+    if (url.length <= 200 * 1024) return url;
+  }
+  return null;
+}

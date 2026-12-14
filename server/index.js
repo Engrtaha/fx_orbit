@@ -24,6 +24,7 @@ import { brokerStatus, placeOrder } from './broker.js';
 import {
   backend, initDb, closeDb, dbStatus,
   saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades,
+  loadComments, saveComment, loadShots, saveShot, shotCount,
 } from './db/store.js';
 
 const PORT = Number(process.env.TV_PORT || 5178);
@@ -536,6 +537,9 @@ const REFUSED = (res, why) => json(res, 403, { ok: false, error: why });
 
 // One browser push is the whole visible book; anything bigger is not the app.
 const MAX_SYNC_ROWS = 5000;
+// Screenshots live in the committed database: small and few.
+const MAX_SHOT_CHARS = 200 * 1024;
+const MAX_SHOTS_PER_TRADE = 3;
 
 async function handle(req, res) {
   const url = requestUrl(req.url, req.headers.host);
@@ -662,6 +666,34 @@ async function handle(req, res) {
     const status = url.searchParams.get('status');
     const trades = await loadTrades({ limit, status: status || null });
     return json(res, 200, { ok: dbStatus() !== 'down', db: dbStatus(), trades });
+  }
+
+  // Comments and screenshots on one trade: /api/trades/<id>/comments|shots.
+  const review = /^\/api\/trades\/([A-Za-z0-9_-]{1,64})\/(comments|shots)$/.exec(url.pathname);
+  if (review) {
+    const [, tradeId, kind] = review;
+    if (req.method === 'GET') {
+      const items = kind === 'comments' ? await loadComments(tradeId) : await loadShots(tradeId);
+      return json(res, 200, { ok: dbStatus() !== 'down', items });
+    }
+    if (req.method === 'POST') {
+      const b = await readJson(req);
+      const id = `${kind === 'comments' ? 'C' : 'S'}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      if (kind === 'comments') {
+        const body = String(b?.body ?? '').trim().slice(0, 2000);
+        if (!body) return json(res, 400, { ok: false, error: 'empty comment' });
+        const c = { id, tradeId, author: String(b?.author ?? '').trim().slice(0, 60) || 'Trader', body, createdAt: Date.now() };
+        return json(res, (await saveComment(c)) == null ? 503 : 200, { ok: true, item: c });
+      }
+      const data = String(b?.data ?? '');
+      // A downscaled JPEG only: the database is committed to git, so every
+      // byte stays in the repo's history.
+      if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(data)) return json(res, 400, { ok: false, error: 'expected a JPEG data URL' });
+      if (data.length > MAX_SHOT_CHARS) return json(res, 413, { ok: false, error: `screenshot over ${Math.round(MAX_SHOT_CHARS / 1024)} KB` });
+      if ((await shotCount(tradeId)) >= MAX_SHOTS_PER_TRADE) return json(res, 409, { ok: false, error: `at most ${MAX_SHOTS_PER_TRADE} screenshots per trade` });
+      const sh = { id, tradeId, data, caption: String(b?.caption ?? '').slice(0, 200) || null, createdAt: Date.now() };
+      return json(res, (await saveShot(sh)) == null ? 503 : 200, { ok: true, item: sh });
+    }
   }
 
   if (url.pathname === '/api/trades' && req.method === 'POST') {

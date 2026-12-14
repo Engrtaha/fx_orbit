@@ -154,6 +154,22 @@ const freshClose = (bars) => bars.length > 1 && Date.now() / 1000 - bars[bars.le
 export const newTradeId = () =>
   `T-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5).padEnd(3, '0')}`.toUpperCase();
 
+// A trade's review, in one shape: short lists of short strings, a known emotion,
+// a yes/no/unknown rule check and capped notes (the archive keeps it as JSON).
+export const MISTAKES = ['Entered early', 'Entered late', 'Moved stop', 'Took profit early', 'Oversized', 'Revenge trade', 'Off-plan trade', 'Ignored news'];
+export const EMOTIONS = ['calm', 'confident', 'anxious', 'fearful', 'greedy', 'frustrated', 'bored'];
+const shortList = (v, max) => [...new Set((Array.isArray(v) ? v : [])
+  .map((x) => String(x ?? '').trim().slice(0, 40)).filter(Boolean))].slice(0, max);
+export function normalizeJournal(j = {}) {
+  return {
+    tags: shortList(j.tags, 12),
+    mistakes: shortList(j.mistakes, 12),
+    emotion: EMOTIONS.includes(j.emotion) ? j.emotion : null,
+    rulesFollowed: j.rulesFollowed === true ? true : j.rulesFollowed === false ? false : null,
+    notes: String(j.notes ?? '').slice(0, 1500),
+  };
+}
+
 // A trade whose last exit check is older than this was not watched in between
 // (sleep, feed outage, throttled tab): its stop fills at the level, not the gap.
 const UNWATCHED_MS = 3 * 60_000;
@@ -1096,6 +1112,18 @@ class MarketEngine {
     const stored = loadStrategies();
     saveStrategies((Array.isArray(stored) ? stored : []).map((x) => (x.id === strategyId ? { ...x, armed: next.armed, forward: next.forward } : x)));
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('fxorbit-strategies'));
+  }
+
+  // The trader's own review of a trade (tags, mistakes, emotion, rule check,
+  // notes). Marked dirty so the next sync sends it even for an old trade
+  // outside the newest rows (persistence.syncTrades).
+  setJournal(t, journal) {
+    if (!t) return null;
+    t.journal = normalizeJournal(journal);
+    t.journalDirty = true;
+    this.tradesVersion += 1;
+    this.emit();
+    return t;
   }
 
   closeTradeManually(t) {

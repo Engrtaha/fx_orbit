@@ -9,6 +9,7 @@ import { engine, fmt } from '../data/marketEngine';
 import { contractSize, loadSettings } from '../data/settings';
 import { fetchBrokerStatus, sendBrokerOrder } from '../data/tvClient';
 import { Badges } from './shared';
+import TradeReview from './TradeReview';
 import { pickTf, sliceWindow, nearestTime } from '../utils/tradeWindow';
 
 const utc = (ms) => new Date(ms).toLocaleString('en-GB', {
@@ -70,6 +71,7 @@ function BrokerMirror({ trade }) {
 
 export default function TradeDetail({ trade, onClose }) {
   const wrapRef = useRef(null);
+  const chartApi = useRef(null); // for 'Attach this chart' (TradeReview)
   // Bumped when the trade's timeframe turns from simulated walk into real bars
   // (getCandles asks the bridge for them), so the chart redraws with them.
   const [liveV, setLiveV] = useState(0);
@@ -168,6 +170,7 @@ export default function TradeDetail({ trade, onClose }) {
       },
     });
 
+    chartApi.current = chart;
     const cs = chart.addSeries(CandlestickSeries, {
       upColor: '#2dd4a7',
       downColor: '#fb4b6a',
@@ -221,6 +224,7 @@ export default function TradeDetail({ trade, onClose }) {
     return () => {
       releaseWheel();
       ro.disconnect();
+      chartApi.current = null;
       chart.remove();
     };
   }, [trade, view]);
@@ -280,6 +284,10 @@ export default function TradeDetail({ trade, onClose }) {
         </div>
 
         <BrokerMirror trade={trade} />
+
+        {trade.status === 'closed' && (
+          <TradeReview trade={trade} captureChart={() => chartApi.current?.takeScreenshot() ?? null} />
+        )}
 
         {trade.note && (
           <div className="td-note">

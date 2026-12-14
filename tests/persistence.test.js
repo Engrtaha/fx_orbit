@@ -55,6 +55,28 @@ describe('loading the whole book', () => {
   });
 });
 
+describe('journal sync', () => {
+  it('cleans the review and sends an edited old trade on the next sync, once', async () => {
+    engine.trades = [];
+    engine.loadTrades(Array.from({ length: 600 }, (_, i) => ({
+      id: `T-J${i}`, symbol: 'XAU/USD', side: 'BUY', status: 'closed', lots: 0.01, entry: 3000, exit: 3001, pips: 10, pnl: 1, openedAt: 1000 + i, closedAt: 2000 + i,
+    })));
+    const old = engine.getTrades().find((t) => t.id === 'T-J0'); // the oldest: outside the newest 500
+    engine.setJournal(old, { tags: ['late', 'late', ''], emotion: 'furious', rulesFollowed: false, notes: 'x'.repeat(2000) });
+    expect(old.journal).toMatchObject({ tags: ['late'], emotion: null, rulesFollowed: false });
+    expect(old.journal.notes).toHaveLength(1500);
+    const posts = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => { posts.push(JSON.parse(opts.body)); return json({ ok: true }); }));
+    await syncTrades();
+    const sent = posts[0].trades.find((t) => t.id === 'T-J0');
+    expect(sent.journal.tags).toEqual(['late']);
+    expect(sent).not.toHaveProperty('journalDirty');
+    await syncTrades();
+    expect(posts[1].trades.some((t) => t.id === 'T-J0')).toBe(false);
+    engine.trades = [];
+  });
+});
+
 describe('startTradeSync', () => {
   it('never mirrors the local book over an archive it has not read back', async () => {
     engine.loadTrades([

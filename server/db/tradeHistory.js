@@ -25,6 +25,8 @@ export const FIELDS = [
   { col: 'closed_at', key: 'closedAt' },
   { col: 'max_hold_ms', key: 'maxHoldMs' },
   { col: 'context', key: 'context' },
+  // JSON: the trader's own review (tags, mistakes, emotion, rules, notes).
+  { col: 'journal', key: 'journal' },
 ];
 
 // null/undefined/'' stay SQL NULL; a real 0 must never be swallowed into null.
@@ -36,7 +38,7 @@ export const str = (v) => (v == null || v === '' ? null : String(v));
 const json = (v) => {
   if (v == null || typeof v !== 'object') return null;
   // Over the cap it is dropped whole: a cut string would not parse back.
-  try { const text = JSON.stringify(v); return text.length <= 4000 ? text : null; } catch { return null; }
+  try { const text = JSON.stringify(v); return text.length <= 8000 ? text : null; } catch { return null; }
 };
 const parseJson = (v) => {
   if (v == null) return null;
@@ -51,7 +53,7 @@ export function tradeRow(trade) {
     if (key === 'id' || key === 'symbol' || key === 'side' || key === 'status') return str(v);
     if (key === 'openedAt' || key === 'closedAt' || key === 'maxHoldMs') return int(v);
     if (key === 'strategyId' || key === 'source' || key === 'exitReason' || key === 'note') return str(v);
-    if (key === 'context') return json(v);
+    if (key === 'context' || key === 'journal') return json(v);
     return num(v);
   });
 }
@@ -78,6 +80,7 @@ export function tradeShape(row) {
     closedAt: row.closed_at == null ? null : Number(row.closed_at),
     maxHoldMs: row.max_hold_ms == null ? null : Number(row.max_hold_ms),
     context: parseJson(row.context),
+    journal: parseJson(row.journal),
   };
 }
 
@@ -87,8 +90,8 @@ function upsertSql(rows) {
   const tuples = rows.map((_, r) => `(${Array.from({ length: width }, (_, c) => `$${r * width + c + 1}`).join(', ')})`);
   // context is never cleared by a row without it (a tab running older code), as in SQLite.
   const updates = FIELDS.filter((f) => f.col !== 'id')
-    .map((f) => (f.col === 'context'
-      ? 'context = COALESCE(EXCLUDED.context, trade_history.context)'
+    .map((f) => (f.col === 'context' || f.col === 'journal'
+      ? `${f.col} = COALESCE(EXCLUDED.${f.col}, trade_history.${f.col})`
       : `${f.col} = EXCLUDED.${f.col}`)).join(', ');
   // A closed trade never reopens (see server/db/sqlite.js).
   return `INSERT INTO trade_history (${cols}) VALUES ${tuples.join(', ')}
@@ -127,5 +130,33 @@ export async function loadTrades({ limit = 500, status = null } = {}) {
 
 export async function tradeCount() {
   const res = await query('SELECT count(*)::int AS n FROM trade_history');
+  return res?.rows?.[0]?.n ?? 0;
+}
+
+// ── Comments and screenshots on a trade (mentor review, F3/F4) ──────────────
+export async function loadComments(tradeId) {
+  const res = await query('SELECT * FROM trade_comments WHERE trade_id = $1 ORDER BY created_at', [String(tradeId)]);
+  return (res?.rows ?? []).map((r) => ({ id: r.id, tradeId: r.trade_id, author: r.author, body: r.body, createdAt: Number(r.created_at) }));
+}
+
+export async function saveComment(c) {
+  const res = await query('INSERT INTO trade_comments (id, trade_id, author, body, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING',
+    [c.id, c.tradeId, c.author, c.body, c.createdAt]);
+  return res ? 1 : null;
+}
+
+export async function loadShots(tradeId) {
+  const res = await query('SELECT * FROM trade_shots WHERE trade_id = $1 ORDER BY created_at', [String(tradeId)]);
+  return (res?.rows ?? []).map((r) => ({ id: r.id, tradeId: r.trade_id, data: r.data, caption: r.caption, createdAt: Number(r.created_at) }));
+}
+
+export async function saveShot(sh) {
+  const res = await query('INSERT INTO trade_shots (id, trade_id, data, caption, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING',
+    [sh.id, sh.tradeId, sh.data, sh.caption, sh.createdAt]);
+  return res ? 1 : null;
+}
+
+export async function shotCount(tradeId) {
+  const res = await query('SELECT count(*)::int AS n FROM trade_shots WHERE trade_id = $1', [String(tradeId)]);
   return res?.rows?.[0]?.n ?? 0;
 }

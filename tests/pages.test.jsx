@@ -82,6 +82,19 @@ describe('trade detail window', () => {
   });
 });
 
+describe('trade review', () => {
+  it('a closed trade offers the journal, screenshots and comments', async () => {
+    const { default: TradeDetail } = await import('../src/components/TradeDetail.jsx');
+    const t = engine.getTrades().find((x) => x.id === 'T-1100');
+    const out = text(renderToString(<TradeDetail trade={t} onClose={() => {}} />));
+    expect(out).toContain('Journal');
+    expect(out).toContain('Followed the plan');
+    expect(out).toContain('Moved stop');
+    expect(out).toContain('Screenshots (0/3)');
+    expect(out).toContain('Comments');
+  });
+});
+
 describe('prop-firm panel', () => {
   it('checks the current account against a challenge', async () => {
     const t = text(await render('/portfolio', 'PortfolioPage'));

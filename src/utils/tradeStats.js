@@ -15,6 +15,7 @@ export function tradeR(t) {
 }
 
 const NOT_RECORDED = 'Not recorded';
+const NOT_TAGGED = 'Not journaled';
 // A |bias| below this is too faint to call a direction.
 export const NEWS_BIAS_MIN = 0.15;
 
@@ -47,6 +48,15 @@ export const GROUPINGS = {
     },
   },
   symbol: { label: 'Instrument', key: (t) => t.symbol },
+  // The trader's own review (TradeDetail → Journal). A trade with two tags
+  // counts in both groups.
+  tag: { label: 'Tag', key: (t) => (t.journal?.tags?.length ? t.journal.tags : NOT_TAGGED) },
+  mistake: { label: 'Mistake', key: (t) => (t.journal ? (t.journal.mistakes?.length ? t.journal.mistakes : 'No mistake') : NOT_TAGGED) },
+  emotion: { label: 'Emotion', key: (t) => t.journal?.emotion ?? NOT_TAGGED },
+  rules: {
+    label: 'Rules followed',
+    key: (t) => (t.journal?.rulesFollowed === true ? 'Followed the plan' : t.journal?.rulesFollowed === false ? 'Broke a rule' : NOT_TAGGED),
+  },
   weekday: {
     label: 'Day opened (UTC)',
     key: (t) => (Number(t.openedAt) > 0 ? DAYS[new Date(Number(t.openedAt)).getUTCDay()] : NOT_RECORDED),
@@ -67,14 +77,15 @@ export function breakdown(trades, grouping = 'source') {
   const groups = new Map();
   for (const t of trades ?? []) {
     if (t?.status !== 'closed') continue;
-    const k = keyOf(t);
-    const g = groups.get(k) ?? { key: k, count: 0, wins: 0, pnl: 0, rSum: 0, rCount: 0 };
-    g.count += 1;
-    if (Number(t.pnl) > 0) g.wins += 1;
-    g.pnl += Number(t.pnl) || 0;
     const r = tradeR(t);
-    if (r != null) { g.rSum += r; g.rCount += 1; }
-    groups.set(k, g);
+    for (const k of [].concat(keyOf(t))) {
+      const g = groups.get(k) ?? { key: k, count: 0, wins: 0, pnl: 0, rSum: 0, rCount: 0 };
+      g.count += 1;
+      if (Number(t.pnl) > 0) g.wins += 1;
+      g.pnl += Number(t.pnl) || 0;
+      if (r != null) { g.rSum += r; g.rCount += 1; }
+      groups.set(k, g);
+    }
   }
   return [...groups.values()]
     .map((g) => ({

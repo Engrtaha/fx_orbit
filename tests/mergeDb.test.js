@@ -44,6 +44,27 @@ afterAll(() => {
 });
 
 describe('database merge driver', () => {
+  it('keeps every comment and screenshot from both sides, and theirs\' journal', async () => {
+    const ours = path.join(dir, 'review-ours.db');
+    const theirs = path.join(dir, 'review-theirs.db');
+    fs.copyFileSync(base, ours);
+    fs.copyFileSync(base, theirs);
+    // Make sure both files have the newer tables (the base store creates them).
+    sql(ours, `INSERT INTO trade_comments (id, trade_id, author, body, created_at) VALUES ('C-OURS', 'T-BASE', 'Trader', 'mine', 1);`);
+    sql(theirs, `INSERT INTO trade_comments (id, trade_id, author, body, created_at) VALUES ('C-THEIRS', 'T-BASE', 'Mentor', 'theirs', 2);
+      INSERT INTO trade_shots (id, trade_id, data, caption, created_at) VALUES ('S-1', 'T-BASE', 'data:image/jpeg;base64,AA', NULL, 3);
+      UPDATE trade_history SET journal = '{"tags":["late"]}', updated_at = updated_at + 10 WHERE id = 'T-BASE';`);
+    mergeDb(ours, theirs);
+    const d = new DatabaseSync(ours, { readOnly: true });
+    const comments = d.prepare('SELECT id FROM trade_comments ORDER BY id').all().map((r) => r.id);
+    const shots = d.prepare('SELECT count(*) AS n FROM trade_shots').get().n;
+    const journal = d.prepare("SELECT journal FROM trade_history WHERE id = 'T-BASE'").get().journal;
+    d.close();
+    expect(comments).toEqual(['C-OURS', 'C-THEIRS']);
+    expect(shots).toBe(1);
+    expect(journal).toBe('{"tags":["late"]}');
+  });
+
   it('upgrades an older copy before merging, keeping theirs\' context and tombstones', () => {
     const ours = path.join(dir, 'old-ours.db');
     const theirs = path.join(dir, 'new-theirs.db');

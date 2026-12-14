@@ -122,3 +122,25 @@ describe('a stale tab without the context column', () => {
     expect((await loadTrades()).find((t) => t.id === 'T-KEEP').context).toEqual({ setup: 'trend' });
   });
 });
+
+describe('trade journal, comments and screenshots', () => {
+  it('stores the journal and keeps it when a row without one arrives', async () => {
+    const journal = { tags: ['A+ setup'], mistakes: ['Moved stop'], emotion: 'calm', rulesFollowed: false, notes: 'Late entry' };
+    await db.saveTrades([trade({ id: 'T-J1', journal })]);
+    await db.saveTrades([trade({ id: 'T-J1', note: 'updated' })]); // an older tab, no journal
+    const t = (await db.loadTrades()).find((x) => x.id === 'T-J1');
+    expect(t.journal).toEqual(journal);
+    expect(t.note).toBe('updated');
+  });
+
+  it('keeps comments and screenshots per trade, in order', async () => {
+    await db.saveComment({ id: 'C-1', tradeId: 'T-J1', author: 'Mentor', body: 'Stop was too tight', createdAt: 2 });
+    await db.saveComment({ id: 'C-0', tradeId: 'T-J1', author: 'Trader', body: 'Entered late', createdAt: 1 });
+    await db.saveComment({ id: 'C-1', tradeId: 'T-J1', author: 'Mentor', body: 'dupe', createdAt: 3 }); // same id: ignored
+    expect((await db.loadComments('T-J1')).map((c) => c.body)).toEqual(['Entered late', 'Stop was too tight']);
+    await db.saveShot({ id: 'S-1', tradeId: 'T-J1', data: 'data:image/jpeg;base64,AAAA', caption: null, createdAt: 1 });
+    expect(await db.shotCount('T-J1')).toBe(1);
+    expect((await db.loadShots('T-J1'))[0].data).toBe('data:image/jpeg;base64,AAAA');
+    expect(await db.loadComments('T-NONE')).toEqual([]);
+  });
+});

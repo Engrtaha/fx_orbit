@@ -39,9 +39,9 @@ describe('trade row mapper', () => {
     openedAt: 1760000000000, closedAt: 1760000001000,
   };
 
-  it('maps the camelCase engine trade onto the 19 columns', () => {
+  it('maps the camelCase engine trade onto the 20 columns', () => {
     const row = tradeRow(trade);
-    expect(row).toHaveLength(19);
+    expect(row).toHaveLength(20);
     expect(row[0]).toBe('T-007');
     expect(row[4]).toBe('News AI');
     expect(row[15]).toBe(1760000000000); // opened_at as BIGINT

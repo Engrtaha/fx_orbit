@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS trade_history (
   closed_at   INTEGER,
   max_hold_ms INTEGER,
   context     TEXT,  -- JSON: why the trade was taken
-  updated_at  INTEGER NOT NULL
+  updated_at  INTEGER NOT NULL,
+  journal     TEXT   -- JSON: the trader's review (tags, mistakes, emotion, rules, notes)
 );
 CREATE INDEX IF NOT EXISTS trade_history_opened_idx ON trade_history (opened_at DESC);
 CREATE INDEX IF NOT EXISTS trade_history_status_idx ON trade_history (status);
@@ -74,6 +75,26 @@ CREATE TABLE IF NOT EXISTS news_items (
 CREATE INDEX IF NOT EXISTS news_items_time_idx ON news_items (time DESC);
 CREATE INDEX IF NOT EXISTS news_items_feed_idx ON news_items (feed);
 
+-- A mentor's or trader's comments on a trade, and chart screenshots (JPEG data
+-- URLs, downscaled and capped by the bridge). Rows are only ever added, so a
+-- git merge keeps both sides' (scripts/merge-db.mjs).
+CREATE TABLE IF NOT EXISTS trade_comments (
+  id         TEXT PRIMARY KEY,
+  trade_id   TEXT NOT NULL,
+  author     TEXT,
+  body       TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS trade_comments_trade_idx ON trade_comments (trade_id);
+CREATE TABLE IF NOT EXISTS trade_shots (
+  id         TEXT PRIMARY KEY,
+  trade_id   TEXT NOT NULL,
+  data       TEXT NOT NULL,
+  caption    TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS trade_shots_trade_idx ON trade_shots (trade_id);
+
 -- Trades removed on purpose. A browser tab opened before the delete still holds
 -- the row in memory and re-sends the whole book every 10 s, which brought a
 -- deleted trade straight back; saveTrades skips every id listed here.
@@ -101,7 +122,7 @@ function upsertSql(table, cols, extraInsert, extraUpdate, keep = [], guard = '')
 const TRADE_COLS = FIELDS.map((f) => f.col);
 // A closed trade never reopens: the engine never does that, so an open copy is
 // a stale tab (or one left open across a git pull) re-sending its old book.
-const TRADE_UPSERT = upsertSql('trade_history', TRADE_COLS, 'updated_at', ', updated_at = excluded.updated_at', ['context'],
+const TRADE_UPSERT = upsertSql('trade_history', TRADE_COLS, 'updated_at', ', updated_at = excluded.updated_at', ['context', 'journal'],
   " AND NOT (trade_history.status = 'closed' AND excluded.status = 'open')");
 // saved_at is the first time the desk saw the item, so an update never touches it.
 const NEWS_UPSERT = upsertSql('news_items', COLS, 'saved_at', '');
@@ -113,7 +134,7 @@ const NEWS_PRUNE = `DELETE FROM news_items WHERE NOT (COALESCE(kind, '') = 'even
 // Columns added after a file may already be committed: SQLite has no
 // ADD COLUMN IF NOT EXISTS, so read the table first. A pulled older file gets
 // upgraded on its first open.
-const ADDED_COLUMNS = [['trade_history', 'context', 'TEXT']];
+const ADDED_COLUMNS = [['trade_history', 'context', 'TEXT'], ['trade_history', 'journal', 'TEXT']];
 function migrate(db) {
   for (const [table, col, type] of ADDED_COLUMNS) {
     const has = db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
@@ -268,4 +289,29 @@ export async function pruneCalendar(prefix, keepIds, from, to) {
 
 export async function newsCount() {
   return withDb((d) => d.prepare('SELECT count(*) AS n FROM news_items').get().n) ?? 0;
+}
+
+// ── Comments and screenshots on a trade (mentor review) ─────────────────────
+export async function loadComments(tradeId) {
+  const rows = withDb((d) => d.prepare('SELECT * FROM trade_comments WHERE trade_id = ? ORDER BY created_at').all(String(tradeId)));
+  return (rows ?? []).map((r) => ({ id: r.id, tradeId: r.trade_id, author: r.author, body: r.body, createdAt: r.created_at }));
+}
+
+export async function saveComment(c) {
+  return withDb((d) => d.prepare('INSERT OR IGNORE INTO trade_comments (id, trade_id, author, body, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(c.id, c.tradeId, c.author, c.body, c.createdAt).changes);
+}
+
+export async function loadShots(tradeId) {
+  const rows = withDb((d) => d.prepare('SELECT * FROM trade_shots WHERE trade_id = ? ORDER BY created_at').all(String(tradeId)));
+  return (rows ?? []).map((r) => ({ id: r.id, tradeId: r.trade_id, data: r.data, caption: r.caption, createdAt: r.created_at }));
+}
+
+export async function saveShot(sh) {
+  return withDb((d) => d.prepare('INSERT OR IGNORE INTO trade_shots (id, trade_id, data, caption, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(sh.id, sh.tradeId, sh.data, sh.caption, sh.createdAt).changes);
+}
+
+export async function shotCount(tradeId) {
+  return withDb((d) => d.prepare('SELECT count(*) AS n FROM trade_shots WHERE trade_id = ?').get(String(tradeId)).n) ?? 0;
 }
