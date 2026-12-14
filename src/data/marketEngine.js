@@ -4,11 +4,12 @@
 // levels so the terminal feels alive without an API key.
 
 import {
-  accountBalance, contractSize, inAccount, isTradingPaused, loadSettings, saveSettings, stopTradingForToday, UNIVERSE, loadStrategies,
+  accountBalance, contractSize, inAccount, isTradingPaused, loadSettings, saveSettings, stopTradingForToday, UNIVERSE, loadStrategies, saveStrategies,
 } from './settings';
 import { ADX, ChandelierExit, DonchianChannels, KeltnerChannels, SuperTrend } from 'trading-signals';
 import { bookSetup, isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 import { swapCost } from './costs';
+import { tradeR } from '../utils/tradeStats';
 
 export const TIMEFRAMES = ['1m', '5m', '15m', '1H', '4H', '1D'];
 
@@ -207,6 +208,22 @@ export const MIN_POSITIVE_WINDOWS = 3;
 // longer arms a book, which then shows "Needs backtest" until it is re-run.
 // 2 = rolling windows (and long history where the bridge has it).
 export const BACKTEST_VERSION = 2;
+// Forward test: once an armed book has FORWARD_MIN_TRADES live paper trades,
+// their average R is compared with what its backtest promised. More than
+// FORWARD_Z standard errors below it, and the book is disarmed — the live
+// market is not paying what the history did.
+export const FORWARD_MIN_TRADES = 20;
+export const FORWARD_Z = -2;
+
+// rs: the book's live results in R since its backtest. Pure, for the page too.
+export function forwardVerdict(backtest, rs) {
+  const n = rs.length;
+  const avgR = n ? rs.reduce((a, r) => a + r, 0) / n : 0;
+  const base = { n, avgR: +avgR.toFixed(3), expectedR: backtest?.avgR ?? null };
+  if (n < FORWARD_MIN_TRADES || !(backtest?.sdR > 0) || backtest?.avgR == null) return { ...base, status: 'collecting', z: null };
+  const z = (avgR - backtest.avgR) / (backtest.sdR / Math.sqrt(n));
+  return { ...base, z: +z.toFixed(2), status: z < FORWARD_Z ? 'below' : 'in-line' };
+}
 
 // EMA fast/slow cross completed on closed bar i (from i-1 to i).
 export function emaCrossAt(fast, slow, i) {
@@ -1221,6 +1238,30 @@ class MarketEngine {
     t.pnl = +(pnl + swapUsd).toFixed(2);
     t.exitReason = reason;
     this.tradesVersion += 1;
+    if (t.source === 'Strategy' && t.strategyId) this.forwardCheck(t.strategyId);
+  }
+
+  // Records the book's forward test on it, and disarms it when live results
+  // fall well short of its backtest (forwardVerdict). Saved to the library;
+  // the Strategies page reloads on 'fxorbit-strategies'.
+  forwardCheck(strategyId) {
+    const st = this.strategies.find((x) => x.id === strategyId);
+    if (!st?.backtest) return;
+    const since = Number(st.backtest.at) || 0;
+    const rs = this.trades
+      .filter((t) => t.strategyId === strategyId && t.status === 'closed' && (Number(t.openedAt) || 0) >= since)
+      .map(tradeR).filter((r) => r != null);
+    const verdict = forwardVerdict(st.backtest, rs);
+    const disarm = st.armed && verdict.status === 'below';
+    const next = {
+      ...st,
+      armed: disarm ? false : st.armed,
+      forward: { ...verdict, at: Date.now(), ...(disarm ? { disarmedAt: Date.now() } : {}) },
+    };
+    this.strategies = this.strategies.map((x) => (x.id === strategyId ? next : x));
+    const stored = loadStrategies();
+    saveStrategies((Array.isArray(stored) ? stored : []).map((x) => (x.id === strategyId ? { ...x, armed: next.armed, forward: next.forward } : x)));
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('fxorbit-strategies'));
   }
 
   closeTradeManually(t) {
@@ -1755,6 +1796,8 @@ export function backtestStats(trades, {
     avgWinR: +avgWinR.toFixed(2),
     avgLossR: +avgLossR.toFixed(2),
     avgR: +avgR.toFixed(3),
+    // Spread of single-trade results: what a forward test compares against.
+    sdR: count > 1 ? +Math.sqrt(trades.reduce((a, t) => a + (t.R - avgR) ** 2, 0) / (count - 1)).toFixed(3) : null,
     totalR: +totalR.toFixed(2),
     profitFactor,
     maxDrawdownR: +maxDrawdownR.toFixed(2),

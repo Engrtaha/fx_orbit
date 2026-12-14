@@ -244,3 +244,15 @@ describe('backtest costs', () => {
     expect(wide.avgCostR).toBeGreaterThan(backtestStrategy(trend, bars, { maxBars: 20, spread: 0.1 }).avgCostR);
   });
 });
+
+describe('forward test verdict', () => {
+  it('waits for enough live trades, then flags results far below the backtest', async () => {
+    const { forwardVerdict, FORWARD_MIN_TRADES } = await import('../src/data/marketEngine.js');
+    const bt = { avgR: 0.3, sdR: 1.2 };
+    expect(forwardVerdict(bt, Array(FORWARD_MIN_TRADES - 1).fill(-1)).status).toBe('collecting');
+    const bad = forwardVerdict(bt, Array(25).fill(-0.6)); // z = (-0.6-0.3)/(1.2/5) = -3.75
+    expect(bad).toMatchObject({ status: 'below', n: 25, z: -3.75 });
+    expect(forwardVerdict(bt, Array(25).fill(0.1)).status).toBe('in-line'); // z = -0.83: noise
+    expect(forwardVerdict({ avgR: 0.3 }, Array(25).fill(-1)).status).toBe('collecting'); // old backtest without sdR
+  });
+});

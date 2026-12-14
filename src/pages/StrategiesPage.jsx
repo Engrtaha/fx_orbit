@@ -4,7 +4,7 @@ import {
   Brain, RefreshCw, ShieldCheck, FileText, Upload, Sparkles, X, AlertTriangle,
   Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock,
 } from 'lucide-react';
-import { backtestCovers, backtestStrategy, engine, fmt, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
+import { backtestCovers, backtestStrategy, engine, fmt, FORWARD_MIN_TRADES, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
 import { fetchBacktestBars } from '../data/tvClient';
 import { swapCost } from '../data/costs';
 import { UNIVERSE, loadSettings } from '../data/settings';
@@ -237,6 +237,14 @@ const pct = (x) => `${Math.round((x ?? 0) * 100)}%`;
 const signedR = (x) => `${x >= 0 ? '+' : ''}${(x ?? 0).toFixed(2)}R`;
 // Win rate always next to the rate needed to break even at the R the trades
 // made: 32% wins is a profit at 2.5R and a loss at 1R.
+// The live paper record against the backtest's promise (marketEngine.forwardVerdict).
+const forwardLine = (f) => {
+  const live = `Forward test: ${f.n} live trade${f.n === 1 ? '' : 's'}, ${signedR(f.avgR)}/trade vs backtest ${signedR(f.expectedR ?? 0)}`;
+  if (f.status === 'below') return `${live} — well below it (z ${f.z}), disarmed${f.disarmedAt ? ` ${new Date(f.disarmedAt).toISOString().slice(0, 10)}` : ''}`;
+  if (f.status === 'in-line') return `${live} — in line with it (z ${f.z})`;
+  return `${live} — judged after ${FORWARD_MIN_TRADES}`;
+};
+
 // " · Dukascopy 2024-12-14 → 2026-12-14": which data, over how long.
 const day = (t) => new Date(t * 1000).toISOString().slice(0, 10);
 const backtestSpan = (b) => (b.from && b.to
@@ -289,6 +297,12 @@ export default function StrategiesPage() {
   const visionOk = aiSupportsVision(aiS);
 
   useEffect(() => engine.subscribe((list) => setPairs(list)), []);
+  // The engine records forward tests (and may disarm a book) on its own.
+  useEffect(() => {
+    const reload = () => setLibrary(loadLibrary());
+    window.addEventListener('fxorbit-strategies', reload);
+    return () => window.removeEventListener('fxorbit-strategies', reload);
+  }, []);
 
   // The engine loads the universe after mount, so the raw selection can name a
   // pair the user has disabled — resolve it against the live snapshot instead.
@@ -418,7 +432,7 @@ export default function StrategiesPage() {
         flash(`“${s.title}” changed while it was backtested — run Auto-trade again`);
         return;
       }
-      write(current.map((x) => (x.id === s.id ? { ...x, backtest, armed: backtest.passed } : x)));
+      write(current.map((x) => (x.id === s.id ? { ...x, backtest, armed: backtest.passed, forward: null } : x)));
       flash(backtest.passed
         ? `“${s.title}” armed — backtest ${backtestLine(backtest)}`
         : `“${s.title}” not armed — the backtest ${backtest.reason}`);
@@ -786,6 +800,7 @@ export default function StrategiesPage() {
                     {s.backtest.warning && ` (${s.backtest.warning}; used TradingView's bars)`}
                   </p>
                 )}
+                {s.forward && <p className={`strat-card-fwd ${s.forward.status}`}>{forwardLine(s.forward)}</p>}
                 {s.backtest?.curve?.length > 1 && (
                   <EquityChart points={s.backtest.curve} unit="R" height={96} label="Backtest" />
                 )}

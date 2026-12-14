@@ -109,6 +109,8 @@ export function normalizeStrategy(s = {}) {
     // Last backtest summary (StrategiesPage); the engine trades an armed book
     // only while this says passed.
     backtest: s.backtest && typeof s.backtest === 'object' && !Array.isArray(s.backtest) ? s.backtest : null,
+    // Live paper results since that backtest (marketEngine.forwardCheck).
+    forward: s.forward && typeof s.forward === 'object' && !Array.isArray(s.forward) ? s.forward : null,
     ...tradeFields(s),
     createdAt: Number.isFinite(s.createdAt) ? s.createdAt : stamp,
     updatedAt: Number.isFinite(s.updatedAt) ? s.updatedAt : stamp,

@@ -1630,3 +1630,6 @@ select.inp { appearance: none; cursor: pointer; }
 .tg-log-at { margin-left: auto; color: var(--faint); font-family: var(--mono); font-size: 10.5px; white-space: nowrap; }
 .rate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
 .field label.rate-cell { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 500; }
+.strat-card-fwd { font-size: 11.5px; line-height: 1.5; margin: -2px 0 8px; color: var(--muted); }
+.strat-card-fwd.below { color: var(--red); }
+.strat-card-fwd.in-line { color: var(--green); }

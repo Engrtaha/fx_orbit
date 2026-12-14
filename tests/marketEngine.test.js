@@ -1125,6 +1125,27 @@ describe('Chandelier trailing stop', () => {
   });
 });
 
+describe('forward test', () => {
+  it('disarms an armed book whose live trades fall far short of its backtest', () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
+    const book = { id: 'st-fwd', pair: 'XAU/USD', armed: true, setup: 'trend', entryRules: [], riskRules: [],
+      backtest: { version: 2, passed: true, setup: 'trend', avgR: 0.4, sdR: 1, at: 1 } };
+    localStorage.setItem('fxorbit-strategies', JSON.stringify([book]));
+    engine.syncStrategies([book]);
+    engine.trades = Array.from({ length: 20 }, (_, k) => ({
+      id: `T-F${k}`, symbol: 'XAU/USD', side: 'BUY', entry: 100, sl: 99, exit: 99, status: 'closed',
+      source: 'Strategy', strategyId: 'st-fwd', openedAt: 1000 + k, pnl: -1,
+    }));
+    engine.forwardCheck('st-fwd');
+    const saved = JSON.parse(localStorage.getItem('fxorbit-strategies'))[0];
+    expect(saved.armed).toBe(false);
+    expect(saved.forward).toMatchObject({ status: 'below', n: 20, avgR: -1 });
+    expect(engine.strategies[0].armed).toBe(false);
+    engine.trades = [];
+    engine.syncStrategies([]);
+  });
+});
+
 describe('higher-timeframe bars across a market closure', () => {
   it('restart at the session open and refetch the feed\'s own closed bar', async () => {
     const s = engine.getState('US100');
