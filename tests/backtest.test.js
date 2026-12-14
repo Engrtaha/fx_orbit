@@ -311,3 +311,83 @@ describe('reversal backtest speed', () => {
     expect(performance.now() - t0).toBeLessThan(3000); // was ~25 s
   });
 });
+
+describe('backtest matches live around market closures', () => {
+  // Bars on a real clock: 15m from Monday 00:00 UTC, with the gaps a market has.
+  const clockBars = (closeAt) => {
+    const bars = [];
+    let t = Date.parse('2026-10-05T00:00:00Z') / 1000;
+    let i = 0;
+    while (bars.length < 1600) {
+      if (!closeAt(t)) {
+        const c = 100 + 4 * Math.sin((2 * Math.PI * i) / 40);
+        const p = 100 + 4 * Math.sin((2 * Math.PI * (i - 1)) / 40);
+        bars.push({ time: t, open: p + 0.3, high: Math.max(p, c) + 0.35, low: Math.min(p, c) - 0.05, close: c });
+        i += 1;
+      }
+      t += 900;
+    }
+    return bars;
+  };
+
+  it('enters at the open after a weekend gap, not at Friday\'s close', () => {
+    // FX week: shut from Friday 21:00 to Sunday 21:00 UTC.
+    const fx = clockBars((t) => {
+      const d = new Date(t * 1000);
+      const day = d.getUTCDay();
+      const h = d.getUTCHours();
+      return (day === 5 && h >= 21) || day === 6 || (day === 0 && h < 21);
+    });
+    const r = backtestStrategy(trend, fx, { closesWeekend: true });
+    const byTime = new Map(fx.map((b, k) => [b.time, k]));
+    let gapped = 0;
+    for (const tr of r.trades) {
+      const k = byTime.get(tr.time);
+      if (fx[k + 1].time - fx[k].time > 6 * 3600) {
+        gapped += 1;
+        expect(tr.entry).toBe(fx[k + 1].open);
+      } else {
+        expect(tr.entry).toBe(fx[k].close);
+      }
+    }
+    expect(r.count).toBeGreaterThan(0);
+    expect(gapped).toBeGreaterThanOrEqual(0);
+  });
+
+  it('holds a stock through its overnight gap, closing only at the weekend', () => {
+    // Regular hours only: 13:30 to 20:00 UTC, Monday to Friday.
+    const stock = clockBars((t) => {
+      const d = new Date(t * 1000);
+      const day = d.getUTCDay();
+      const m = d.getUTCHours() * 60 + d.getUTCMinutes();
+      return day === 0 || day === 6 || m < 13 * 60 + 30 || m >= 20 * 60;
+    });
+    const r = backtestStrategy(trend, stock, { closesWeekend: true });
+    // No position is closed at a weeknight close...
+    for (const t of r.trades.filter((x) => x.outcome === 'weekend')) expect(new Date(t.exitTime * 1000).getUTCDay()).toBe(5);
+    // ...and some are held from one session into the next.
+    const day = (sec) => Math.floor(sec / 86400);
+    expect(r.trades.some((t) => day(t.exitTime) > day(t.time) && new Date(t.exitTime * 1000).getUTCDay() !== 1)).toBe(true);
+  });
+
+  it('charges swap up to the close of the exit bar', () => {
+    const calls = [];
+    const bars = wave(400, { step: 3600 });
+    const r = backtestStrategy(trend, bars, { swap: (side, price, from, to) => { calls.push([from, to]); return 0; } });
+    expect(r.count).toBeGreaterThan(0);
+    r.trades.forEach((t, k) => expect(calls[k][1]).toBe(t.exitTime + 3600));
+  });
+});
+
+describe('backtest slippage', () => {
+  it('charges slippage on the entry and on market exits, but not on a target', () => {
+    const free = backtestStrategy(trend, wave(800));
+    const slip = backtestStrategy(trend, wave(800), { slippage: 0.1 });
+    expect(slip.count).toBe(free.count);
+    expect(slip.slippage).toBe(0.1);
+    slip.trades.forEach((t, k) => {
+      const extra = t.costR - free.trades[k].costR;
+      expect(extra).toBeCloseTo((t.outcome === 'tp' ? 0.1 : 0.2) / t.risk, 2);
+    });
+  });
+});

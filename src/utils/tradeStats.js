@@ -4,13 +4,14 @@
 // engine signals and trades with or against the news on the same footing: R,
 // the result measured in units of the trade's own risk.
 
-// Result in R: exit distance over stop distance. null when the stop is missing.
+// Result in R: exit distance over stop distance, plus the overnight swap in R
+// (engine.closeTrade), as the backtest counts it. null when the stop is missing.
 export function tradeR(t) {
   // Against the first stop: a trailing stop moves sl toward (or past) entry.
   const risk = Math.abs(Number(t.entry) - Number(t.context?.initialSl ?? t.sl));
   if (!(risk > 0) || !Number.isFinite(Number(t.exit))) return null;
   const dir = t.side === 'SELL' ? -1 : 1;
-  return ((Number(t.exit) - Number(t.entry)) * dir) / risk;
+  return ((Number(t.exit) - Number(t.entry)) * dir) / risk + (Number(t.context?.swapR) || 0);
 }
 
 const NOT_RECORDED = 'Not recorded';

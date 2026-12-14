@@ -451,7 +451,9 @@ export async function tickSignals() {
       const long = sig.side === 'LONG';
       const hitSl = long ? lo <= sig.sl : hi >= sig.sl;
       const hitTp = long ? hi >= sig.tp : lo <= sig.tp;
-      const slFill = unwatched ? sig.sl : long ? Math.min(price, sig.sl) : Math.max(price, sig.sl);
+      // A stop is a market order and slips (engine.slippagePrice), as for trades.
+      const slip = engine.slippagePrice(sig.symbol);
+      const slFill = (unwatched ? sig.sl : long ? Math.min(price, sig.sl) : Math.max(price, sig.sl)) - (long ? slip : -slip);
       if (hitSl) await closeSignal(sig, 'sl', slFill, { regenerate: !shut });
       else if (hitTp) await closeSignal(sig, 'tp', sig.tp, { regenerate: !shut });
       else if (shut) await closeSignal(sig, 'weekend', price, { regenerate: false });

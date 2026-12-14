@@ -14,6 +14,7 @@ globalThis.localStorage = {
 // Deterministic clock so trade ages and exit timestamps are stable.
 export function seedStorage(settings) {
   store.clear();
-  localStorage.setItem('fxorbit-settings', JSON.stringify(settings));
+  // Exact fills unless a test asks for slippage (Settings default 0.5 spreads).
+  localStorage.setItem('fxorbit-settings', JSON.stringify({ slippageSpreads: 0, ...settings }));
   localStorage.setItem('fxorbit-strategies', JSON.stringify([]));
 }

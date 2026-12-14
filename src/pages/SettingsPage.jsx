@@ -97,20 +97,21 @@ export default function SettingsPage() {
       dailyLoss: ['Daily loss limit', readNumber(settings.dailyLossLimitPct, 0, 50)],
       perCcy: ['Same-currency limit', readNumber(settings.maxSameCurrency, 1, 10, { int: true })],
       markup: ['Swap markup', readNumber(settings.swapMarkupPct, 0, 10)],
+      slip: ['Slippage', readNumber(settings.slippageSpreads, 0, 5)],
     };
     const bad = Object.values(fields).find(([, v]) => v == null);
     if (bad) {
       notify(`${bad[0]} needs a number — nothing was saved`);
       return;
     }
-    const [risk, blackout, minTrades, minPf, minWin, dailyLoss, perCcy, markup] = Object.values(fields).map(([, v]) => v);
+    const [risk, blackout, minTrades, minPf, minWin, dailyLoss, perCcy, markup, slip] = Object.values(fields).map(([, v]) => v);
     const patch = {
       riskPerTrade: risk, defaultPair: settings.defaultPair, newsBlackoutMin: blackout,
       backtestMinTrades: minTrades, backtestMinProfitFactor: minPf,
       backtestMinWindows: minWin, backtestDeepHistory: !!settings.backtestDeepHistory,
       // Blank = not modelled (null); otherwise a rate in % a year.
       policyRates: Object.fromEntries(Object.entries(settings.policyRates ?? {}).map(([c, v]) => [c, v === '' || v == null || !Number.isFinite(+v) ? null : +v])),
-      swapMarkupPct: markup,
+      swapMarkupPct: markup, slippageSpreads: slip,
       dailyLossLimitPct: dailyLoss, maxSameCurrency: perCcy,
     };
     saveSettings(patch);
@@ -337,6 +338,12 @@ export default function SettingsPage() {
             Trades held past 17:00 New York pay or earn the rate difference minus the markup (Wednesday counts three nights).
             Defaults read on {POLICY_RATES_AS_OF}; check your broker&apos;s swap table.
           </span>
+        </div>
+        <div className="field">
+          <label htmlFor="slippage">Slippage on market fills (× the typical spread, 0 = off)</label>
+          <input id="slippage" className="inp" type="number" min="0" max="5" step="0.1"
+            value={settings.slippageSpreads} onChange={setField('slippageSpreads')} />
+          <span className="tf-hint">Charged on entries and stops, in backtests and paper trades alike; a target is a limit order and fills at its level.</span>
         </div>
         <label className={`pair-check tv-toggle${settings.backtestDeepHistory ? ' on' : ''}`}>
           <input type="checkbox" checked={!!settings.backtestDeepHistory}

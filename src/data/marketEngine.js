@@ -11,7 +11,7 @@ import {
 } from './rules';
 import { backtestCovers, forwardVerdict } from './backtest';
 import { bookSetup, isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
-import { swapCost } from './costs';
+import { nyCloseOn, swapCost } from './costs';
 import { tradeR } from '../utils/tradeStats';
 
 export const TIMEFRAMES = ['1m', '5m', '15m', '1H', '4H', '1D'];
@@ -70,14 +70,17 @@ export const reopenLabel = (d) => (d
   ? `${WEEKDAYS[d.getUTCDay()]} ${String(d.getUTCHours()).padStart(2, '0')}:00 UTC`
   : '');
 
+// The FX week runs from 17:00 New York on Sunday to 17:00 New York on Friday:
+// 22:00 UTC in winter, 21:00 UTC under US daylight time (costs.js).
 export function marketClosed(now = new Date()) {
   const day = now.getUTCDay();
-  const hour = now.getUTCHours();
-  const closed = (day === 5 && hour >= 22) || day === 6 || (day === 0 && hour < 22);
+  const dayStart = Math.floor(now.getTime() / 86_400_000) * 86_400;
+  const nowSec = now.getTime() / 1000;
+  const closed = (day === 5 && nowSec >= nyCloseOn(dayStart)) || day === 6
+    || (day === 0 && nowSec < nyCloseOn(dayStart));
   if (!closed) return { closed: false, reopensAt: null };
-  const reopensAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 22));
-  reopensAt.setUTCDate(reopensAt.getUTCDate() + (day === 5 ? 2 : day === 6 ? 1 : 0));
-  return { closed: true, reopensAt };
+  const sunday = dayStart + (day === 5 ? 2 : day === 6 ? 1 : 0) * 86_400;
+  return { closed: true, reopensAt: new Date(nyCloseOn(sunday) * 1000) };
 }
 
 // The weekend window only binds instruments that actually shut. Crypto pairs
@@ -888,8 +891,16 @@ class MarketEngine {
     return (Number(s?.spread) || 0) * (Number(s?.pip) || 0);
   }
 
+  // Slippage per market fill, in price units: a share of the typical spread
+  // (Settings → slippage), the same figure the backtest charges.
+  slippagePrice(symbol) {
+    const def = this.defs.get(symbol);
+    const share = Number(loadSettings().slippageSpreads);
+    return (Number(def?.spread) || 0) * (Number.isFinite(share) && share > 0 ? share : 0) * this.pipFor(symbol);
+  }
+
   entryFill(s, mid, side) {
-    return mid + (side === 'BUY' || side === 'LONG' ? 1 : -1) * this.spreadPrice(s);
+    return mid + (side === 'BUY' || side === 'LONG' ? 1 : -1) * (this.spreadPrice(s) + this.slippagePrice(s?.symbol));
   }
 
   // What the market looked like when a trade or signal was taken, stored with
@@ -1031,7 +1042,10 @@ class MarketEngine {
         { rates: settings.policyRates, markup: settings.swapMarkupPct })
       : null; // no open time (an old archived row): no basis for a charge
     const swapUsd = fin ? (fin / this.pipFor(t.symbol)) * (Number(t.lots) || 0) * this.pipValueUsd(t.symbol) : 0;
-    if (swapUsd) t.context = { ...t.context, swapUsd: +swapUsd.toFixed(2) };
+    // Also in R (over the first stop's distance), so the forward test reads the
+    // same cost-inclusive R the backtest does (tradeR adds it).
+    const riskPx = Math.abs(Number(t.entry) - Number(t.context?.initialSl ?? t.sl));
+    if (swapUsd) t.context = { ...t.context, swapUsd: +swapUsd.toFixed(2), ...(riskPx > 0 ? { swapR: +(fin / riskPx).toFixed(3) } : {}) };
     t.pips = +pips.toFixed(1);
     t.pnl = +(pnl + swapUsd).toFixed(2);
     t.exitReason = reason;
@@ -1137,10 +1151,12 @@ class MarketEngine {
       const unwatched = t.restored || (t.checkedAt > 0 && now - t.checkedAt > UNWATCHED_MS);
       t.restored = false;
       t.checkedAt = now;
+      // A stop is a market order and slips; a target is a limit and does not.
+      const slip = this.slippagePrice(t.symbol);
       if (t.side === 'BUY') {
-        if (hasSl && lo <= t.sl) this.closeTrade(t, unwatched ? t.sl : Math.min(price, t.sl), 'SL Hit');
+        if (hasSl && lo <= t.sl) this.closeTrade(t, (unwatched ? t.sl : Math.min(price, t.sl)) - slip, 'SL Hit');
         else if (hasTp && hi >= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
-      } else if (hasSl && hi >= t.sl) this.closeTrade(t, unwatched ? t.sl : Math.max(price, t.sl), 'SL Hit');
+      } else if (hasSl && hi >= t.sl) this.closeTrade(t, (unwatched ? t.sl : Math.max(price, t.sl)) + slip, 'SL Hit');
       else if (hasTp && lo <= t.tp) this.closeTrade(t, t.tp, 'TP Hit');
       // The book's time stop ("exit after 6 hours", the news horizon): out at
       // the market once the hold is used up, as the backtest does.
@@ -1276,7 +1292,10 @@ class MarketEngine {
       if (!freshClose(all)) continue;
       const bars = all.slice(0, -1);
       const last = bars[bars.length - 1];
-      if (!last || t.trailedAt === last.time || last.time * 1000 < (Number(t.openedAt) || 0)) continue;
+      // Skip only bars that closed before the trade opened: the bar the trade
+      // opened in trails it once it closes, as the backtest's first bar does.
+      const stepSec = (TF_MINUTES[t.context.tf ?? '15m'] ?? 15) * 60;
+      if (!last || t.trailedAt === last.time || (last.time + stepSec) * 1000 <= (Number(t.openedAt) || 0)) continue;
       t.trailedAt = last.time;
       const ce = chandelierSeries(bars).at(-1);
       if (!ce) continue;

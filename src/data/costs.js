@@ -53,6 +53,9 @@ function rolloverOn(day) {
   return r;
 }
 
+// 17:00 New York on the UTC day starting at `daySec`, in unix seconds.
+export const nyCloseOn = (daySec) => rolloverOn(daySec);
+
 // Rollovers crossed in (from, to] (unix seconds), Wednesday's counted as three
 // nights; none on Saturday or Sunday.
 export function rolloverNights(fromSec, toSec) {

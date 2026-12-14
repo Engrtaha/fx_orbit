@@ -328,7 +328,7 @@ describe('active signal lifecycle', () => {
   });
 
   it('closes an FX signal at the weekend close, books live P&L and does not regenerate', async () => {
-    vi.setSystemTime(new Date('2026-10-09T21:59:00Z'));
+    vi.setSystemTime(new Date('2026-10-09T20:59:00Z'));
     const st = engine.getState('US100');
     const plan = mod.saveSignal(sigResult('US100', 'LONG', st.mid, 50, 80), 'ai');
     const exit = plan.entry + 12 * st.pip;
@@ -356,7 +356,7 @@ describe('active signal lifecycle', () => {
   });
 
   it('removes an unscorable legacy FX signal at the weekend without inventing P&L', async () => {
-    vi.setSystemTime(new Date('2026-10-09T21:59:00Z'));
+    vi.setSystemTime(new Date('2026-10-09T20:59:00Z'));
     const st = engine.getState('US100');
     const plan = mod.saveSignal(sigResult('US100', 'LONG', st.mid, 50, 80), 'ai');
     delete plan.lastPrice;
@@ -375,7 +375,7 @@ describe('active signal lifecycle', () => {
   });
 
   it('closes at the retained live mark when the feed disconnects before the weekend', async () => {
-    vi.setSystemTime(new Date('2026-10-09T21:59:00Z'));
+    vi.setSystemTime(new Date('2026-10-09T20:59:00Z'));
     const st = engine.getState('XAU/USD');
     const plan = mod.saveSignal(sigResult('XAU/USD', 'SHORT', st.mid, 50, 80), 'ai');
     const exit = plan.entry - 12 * st.pip;

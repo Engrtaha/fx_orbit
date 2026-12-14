@@ -140,6 +140,10 @@ const defaults = {
   // Overnight financing (costs.js): policy rates % a year and the broker's markup.
   policyRates: { ...DEFAULT_POLICY_RATES },
   swapMarkupPct: DEFAULT_SWAP_MARKUP,
+  // Slippage on every market fill (entries and stops; a target is a limit),
+  // as a share of the instrument's typical spread. Backtests and paper fills
+  // both charge it.
+  slippageSpreads: 0.5,
   // Today's realized loss plus open losses reaching this % of the day's
   // starting balance stops new entries until 00:00 UTC (0 = off).
   dailyLossLimitPct: 3,

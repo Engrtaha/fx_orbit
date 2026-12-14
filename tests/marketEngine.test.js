@@ -312,23 +312,30 @@ describe('PostgreSQL hydration', () => {
 describe('weekend market hours', () => {
   const at = (iso) => marketClosed(new Date(iso));
 
+  // 17:00 New York: 21:00 UTC under US daylight time (October 2026), 22:00 UTC in winter.
   it('stays open through the week and until New York shuts on Friday', () => {
     expect(at('2026-10-09T13:00:00Z').closed).toBe(false); // Fri afternoon
-    expect(at('2026-10-09T21:59:59Z').closed).toBe(false); // one second before the close
+    expect(at('2026-10-09T20:59:59Z').closed).toBe(false); // one second before the close (EDT)
+    expect(at('2026-12-11T21:59:59Z').closed).toBe(false); // winter: one second before 22:00
   });
 
-  it('closes Friday 22:00 UTC and holds through Saturday', () => {
-    const fri = at('2026-10-09T22:00:00Z');
+  it('closes at 17:00 New York on Friday and holds through Saturday', () => {
+    const fri = at('2026-10-09T21:00:00Z');
     expect(fri.closed).toBe(true);
-    expect(fri.reopensAt.toISOString()).toBe('2026-10-11T22:00:00.000Z');
+    expect(fri.reopensAt.toISOString()).toBe('2026-10-11T21:00:00.000Z');
     const sat = at('2026-10-10T16:00:00Z');
     expect(sat.closed).toBe(true);
-    expect(sat.reopensAt.toISOString()).toBe('2026-10-11T22:00:00.000Z');
+    expect(sat.reopensAt.toISOString()).toBe('2026-10-11T21:00:00.000Z');
+    const winter = at('2026-12-11T22:00:00Z');
+    expect(winter.closed).toBe(true);
+    expect(winter.reopensAt.toISOString()).toBe('2026-12-13T22:00:00.000Z');
   });
 
-  it('reopens Sunday 22:00 UTC for the Sydney session', () => {
-    expect(at('2026-10-11T21:59:00Z').closed).toBe(true);
-    expect(at('2026-10-11T22:00:00Z').closed).toBe(false);
+  it('reopens at 17:00 New York on Sunday for the Sydney session', () => {
+    expect(at('2026-10-11T20:59:00Z').closed).toBe(true);
+    expect(at('2026-10-11T21:00:00Z').closed).toBe(false);
+    expect(at('2026-12-13T21:30:00Z').closed).toBe(true); // winter: still shut until 22:00
+    expect(at('2026-12-13T22:00:00Z').closed).toBe(false);
     expect(at('2026-10-12T02:00:00Z').closed).toBe(false); // Mon 02:00
   });
 
@@ -341,7 +348,7 @@ describe('weekend market hours', () => {
   });
 
   it('closes FX and index trades at the weekend boundary with realized profit or loss', () => {
-    vi.setSystemTime(new Date('2026-10-09T21:59:00Z'));
+    vi.setSystemTime(new Date('2026-10-09T20:59:00Z'));
     engine.setTvLive('XAU/USD', true);
     engine.setTvLive('US100', true);
     const gold = engine.getState('XAU/USD');
@@ -351,7 +358,7 @@ describe('weekend market hours', () => {
     engine.applyTvTick('XAU/USD', { price: long.entry + 5 * gold.pip });
     engine.applyTvTick('US100', { price: short.entry + 7 * index.pip });
 
-    vi.setSystemTime(new Date('2026-10-09T22:00:00Z'));
+    vi.setSystemTime(new Date('2026-10-09T21:00:00Z'));
     engine.tick();
 
     expect(long).toMatchObject({ status: 'closed', exitReason: 'Weekend Close', pips: 5 });
@@ -363,28 +370,28 @@ describe('weekend market hours', () => {
     expect(engine.getTrades().filter((t) => t.status === 'open')).toHaveLength(0);
     expect(engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 20, tpPips: 50 })).toBeNull();
 
-    vi.setSystemTime(new Date('2026-10-11T22:00:00Z'));
+    vi.setSystemTime(new Date('2026-10-11T21:00:00Z'));
     const reopened = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 20, tpPips: 50 });
     expect(reopened).not.toBeNull();
     engine.closeTrade(reopened, reopened.entry, 'cleanup');
   });
 
   it('uses a final TP or SL hit before applying the weekend close', () => {
-    vi.setSystemTime(new Date('2026-10-09T21:59:00Z'));
+    vi.setSystemTime(new Date('2026-10-09T20:59:00Z'));
     const s = engine.getState('XAU/USD');
     const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 20, tpPips: 50 });
     s.mid = t.tp;
     s.liveCandle.close = t.tp;
     s.lastLiveMid = t.tp;
 
-    vi.setSystemTime(new Date('2026-10-09T22:00:00Z'));
+    vi.setSystemTime(new Date('2026-10-09T21:00:00Z'));
     engine.tick();
 
     expect(t).toMatchObject({ status: 'closed', exitReason: 'TP Hit', exit: t.tp, pips: 50 });
   });
 
   it('never liquidates an FX trade on a simulated weekend price', () => {
-    vi.setSystemTime(new Date('2026-10-09T21:59:00Z'));
+    vi.setSystemTime(new Date('2026-10-09T20:59:00Z'));
     const s = engine.getState('XAU/USD');
     const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 20, tpPips: 50 });
     engine.setTvLive('XAU/USD', false);
@@ -710,7 +717,7 @@ describe('armed reversal strategies', () => {
     engine.checkStrategies(s);
     expect(engine.getTrades().find((x) => x.strategyId === 'st-rev')).toBeUndefined();
 
-    book.backtest = { version: 3, passed: true, avgR: 0.4 };
+    book.backtest = { version: 4, passed: true, avgR: 0.4 };
     engine.reversalSeen = new Map();
     engine.syncStrategies([book]);
     engine.checkStrategies(s);
@@ -1020,7 +1027,7 @@ describe('armed trend strategies', () => {
     s.lastLiveMid = s.mid; // applyTvHistory(1H) leaves the 1m price alone
     const book = {
       id: 'st-trend', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'trend', rr: 2,
-      entryRules: ['Trade the 9/21 EMA cross'], riskRules: [], backtest: { version: 3, passed: true, avgR: 0.2 },
+      entryRules: ['Trade the 9/21 EMA cross'], riskRules: [], backtest: { version: 4, passed: true, avgR: 0.2 },
     };
     engine.syncStrategies([book]);
     engine.checkStrategies(s);
@@ -1083,7 +1090,7 @@ describe('armed breakout strategies', () => {
   const book = (over = {}) => ({
     id: 'st-bo', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'breakout', rr: 2,
     entryRules: ['Buy a close above the 20-bar Donchian high'], riskRules: [],
-    backtest: { version: 3, passed: true, setup: 'breakout', avgR: 0.2 }, ...over,
+    backtest: { version: 4, passed: true, setup: 'breakout', avgR: 0.2 }, ...over,
   });
   const cleanup = (s) => { engine.syncStrategies([]); engine.trades = []; s.liveTfs.delete('1H'); };
 
@@ -1100,7 +1107,7 @@ describe('armed breakout strategies', () => {
 
   it('do not trade on a pass recorded for a different rule', () => {
     const s = setup();
-    engine.syncStrategies([book({ id: 'st-old', backtest: { version: 3, passed: true, setup: 'trend' } })]);
+    engine.syncStrategies([book({ id: 'st-old', backtest: { version: 4, passed: true, setup: 'trend' } })]);
     engine.checkStrategies(s);
     engine.syncStrategies([book({ id: 'st-adx', adxFilter: true })]); // filter on, pass recorded without it
     engine.checkStrategies(s);
@@ -1110,7 +1117,7 @@ describe('armed breakout strategies', () => {
 
   it('skip the breakout when the ADX filter reads a ranging market', () => {
     const s = setup();
-    engine.syncStrategies([book({ adxFilter: true, backtest: { version: 3, passed: true, setup: 'breakout', adxFilter: true } })]);
+    engine.syncStrategies([book({ adxFilter: true, backtest: { version: 4, passed: true, setup: 'breakout', adxFilter: true } })]);
     engine.checkStrategies(s);
     expect(engine.getTrades().filter((x) => x.strategyId === 'st-bo')).toHaveLength(0);
     cleanup(s);
@@ -1148,13 +1155,66 @@ describe('Chandelier trailing stop', () => {
     engine.trades = [];
     s.liveTfs.delete('1H');
   });
+
+  it('trails from the bar the trade opened in, as the backtest does', () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
+    const s = engine.getState('XAU/USD');
+    Object.assign(s, { tv: true, lastLiveMid: s.mid });
+    const p = s.mid;
+    const step = 3600;
+    const now = Math.floor(Date.now() / 1000 / step) * step;
+    const bars = Array.from({ length: 40 }, (_, i) => {
+      const c = p * (1 + (i - 40) * 0.001);
+      return { time: now - (40 - i) * step, open: c, high: c * 1.0005, low: c * 0.9995, close: c };
+    }).concat([{ time: now, open: p, high: p, low: p, close: p }]);
+    // Opened 5 s into the last closed bar: that bar's close trails it.
+    const t = {
+      id: 'T-TRAIL1', symbol: 'XAU/USD', side: 'BUY', lots: 1, entry: p * 0.9, sl: p * 0.8, tp: 0,
+      openedAt: (now - step + 5) * 1000, status: 'open', source: 'Strategy',
+      context: { trail: 'chandelier', tf: '1H', initialSl: p * 0.8 },
+    };
+    engine.trades = [t];
+    engine.applyTvHistory('XAU/USD', '1H', bars);
+    engine.trailStops(s);
+    expect(t.sl).toBeGreaterThan(p * 0.8);
+    engine.trades = [];
+    s.liveTfs.delete('1H');
+  });
+});
+
+describe('slippage on paper fills', () => {
+  it('slips the entry and a stop by the configured share of the spread, never a target', () => {
+    seedStorage({ pairs: ['XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000, slippageSpreads: 0.5 });
+    engine.trades = [];
+    const s = engine.getState('XAU/USD');
+    Object.assign(s, { tv: true, lastLiveMid: s.mid });
+    const slip = 0.5 * s.spread * s.pip;
+    expect(engine.slippagePrice('XAU/USD')).toBeCloseTo(slip, 9);
+    const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 50, tpPips: 100 });
+    expect(t.entry).toBeCloseTo(s.mid + s.spread * s.pip + slip, 6);
+    engine.checkTradeExits(s, t.sl);
+    expect(t.exit).toBeCloseTo(t.sl - slip, 6);
+    const u = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 50, tpPips: 100 });
+    engine.checkTradeExits(s, u.tp);
+    expect(u.exit).toBe(u.tp);
+    engine.trades = [];
+  });
+});
+
+describe('swap in a trade\'s R', () => {
+  it('counts the overnight swap in R, as the backtest does', async () => {
+    const { tradeR } = await import('../src/utils/tradeStats.js');
+    const t = { side: 'BUY', entry: 100, sl: 99, exit: 101, context: { initialSl: 99, swapR: -0.08 } };
+    expect(tradeR(t)).toBeCloseTo(0.92, 9);
+    expect(tradeR({ ...t, context: { initialSl: 99 } })).toBeCloseTo(1, 9);
+  });
 });
 
 describe('forward test', () => {
   it('disarms an armed book whose live trades fall far short of its backtest', () => {
     seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
     const book = { id: 'st-fwd', pair: 'XAU/USD', armed: true, setup: 'trend', entryRules: [], riskRules: [],
-      backtest: { version: 3, passed: true, setup: 'trend', avgR: 0.4, sdR: 1, at: 1 } };
+      backtest: { version: 4, passed: true, setup: 'trend', avgR: 0.4, sdR: 1, at: 1 } };
     localStorage.setItem('fxorbit-strategies', JSON.stringify([book]));
     engine.syncStrategies([book]);
     engine.trades = Array.from({ length: 20 }, (_, k) => ({
@@ -1173,7 +1233,7 @@ describe('forward test', () => {
   it('ignores Signals-page outcomes that carry the same strategy id', () => {
     seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
     const book = { id: 'st-sig', pair: 'XAU/USD', armed: true, setup: 'trend', entryRules: [], riskRules: [],
-      backtest: { version: 3, passed: true, setup: 'trend', avgR: 0.4, sdR: 1, count: 40, at: 1 } };
+      backtest: { version: 4, passed: true, setup: 'trend', avgR: 0.4, sdR: 1, count: 40, at: 1 } };
     localStorage.setItem('fxorbit-strategies', JSON.stringify([book]));
     engine.syncStrategies([book]);
     engine.trades = Array.from({ length: 25 }, (_, k) => ({
@@ -1316,7 +1376,7 @@ describe('strategy entries only at a fresh close', () => {
     bars.push({ time: now, open: p * 1.028, high: p * 1.029, low: p * 1.027, close: p * 1.028 });
     engine.applyTvHistory('XAU/USD', '1H', bars);
     s.lastLiveMid = s.mid;
-    engine.syncStrategies([{ id: 'st-late', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'trend', rr: 2, entryRules: ['EMA cross'], riskRules: [], backtest: { version: 3, passed: true } }]);
+    engine.syncStrategies([{ id: 'st-late', pair: 'XAU/USD', armed: true, directions: [], timeframes: ['1H'], setup: 'trend', rr: 2, entryRules: ['EMA cross'], riskRules: [], backtest: { version: 4, passed: true } }]);
     engine.checkStrategies(s);
     expect(engine.getTrades().find((x) => x.strategyId === 'st-late')).toBeUndefined();
     engine.syncStrategies([]);

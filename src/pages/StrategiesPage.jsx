@@ -251,7 +251,7 @@ const backtestLine = (b) => [
   `PF ${b.profitFactor}`,
   `max DD ${b.maxDrawdownR}R`,
   b.outOfSample ? `recent 30%: ${b.outOfSample.count} trades ${signedR(b.outOfSample.avgR)}` : null,
-  b.swapModelled ? `costs ${signedR(-(b.avgCostR ?? 0))} spread, ${signedR(b.avgSwapR ?? 0)} swap per trade` : (b.avgCostR != null ? `costs ${signedR(-b.avgCostR)} spread per trade (no swap model)` : null),
+  b.swapModelled ? `costs ${signedR(-(b.avgCostR ?? 0))} spread+slippage, ${signedR(b.avgSwapR ?? 0)} swap per trade` : (b.avgCostR != null ? `costs ${signedR(-b.avgCostR)} spread+slippage per trade (no swap model)` : null),
   b.newsPause ? `news pause skipped ${b.newsPause.skipped} entr${b.newsPause.skipped === 1 ? 'y' : 'ies'} (archive from ${day(b.newsPause.from)}, covers ${b.newsPause.covered} trades)` : null,
   b.windows?.length ? `profitable in ${b.windows.filter((w) => w.avgR > 0).length}/${b.windows.length} periods` : null,
   b.monteCarlo?.runs ? `bad-luck DD (95%) ${b.monteCarlo.p95DrawdownR}R${b.monteCarlo.reliable ? '' : ' — under 200 trades, rough'}` : null,
@@ -405,7 +405,10 @@ export default function StrategiesPage() {
     const def = engine.defs.get(s.pair);
     const pip = engine.pipFor(s.pair);
     const { trades, ...stats } = backtestStrategy(s, bars, {
-      spread: (def?.spread ?? 0) * pip, minRisk: Math.max(3, 2 * (def?.spread ?? 0)) * pip, // the live stop floor (engine.minStopPips) closesWeekend: !def?.alwaysOpen,
+      spread: (def?.spread ?? 0) * pip,
+      minRisk: Math.max(3, 2 * (def?.spread ?? 0)) * pip, // the live stop floor (engine.minStopPips)
+      slippage: engine.slippagePrice(s.pair),
+      closesWeekend: !def?.alwaysOpen,
       // The book's time stop, in bars of its timeframe, as live trading applies it.
       maxBars: strategyMaxHoldMs(s) ? Math.max(1, Math.round(strategyMaxHoldMs(s) / tfPeriodMs(tf))) : Infinity,
       criteria: { minTrades: cfg.backtestMinTrades, minProfitFactor: cfg.backtestMinProfitFactor, minPositiveWindows: cfg.backtestMinWindows ?? 3 },

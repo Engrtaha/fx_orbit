@@ -25,7 +25,8 @@ export const MIN_POSITIVE_WINDOWS = 3;
 // longer arms a book, which then shows "Needs backtest" until it is re-run.
 // 2 = rolling windows (and long history where the bridge has it);
 // 3 = swap, real spreads and the news pause (and sdR for the forward test).
-export const BACKTEST_VERSION = 3;
+// 4: slippage, gap entries, weekend-only closes, swap to the exit bar's close.
+export const BACKTEST_VERSION = 4;
 // Forward test: once an armed book has FORWARD_MIN_TRADES live paper trades,
 // their average R is compared with what its backtest promised. More than
 // FORWARD_Z standard errors below it, and the book is disarmed — the live
@@ -115,6 +116,7 @@ export const backtestCovers = (book) => !!book?.backtest?.passed
 // are covered; the result says how many trades that was.
 export function backtestStrategy(book, candles, {
   spread = 0, minRisk = 0, rr: rrIn = null, maxBars = Infinity, closesWeekend = false, criteria = {}, swap = null, news = null,
+  slippage = 0,
 } = {}) {
   const closed = (candles ?? []).slice(0, -1); // the last bar is still forming
   // The bar spacing, and what counts as the market shutting (a weekend): live
@@ -124,6 +126,11 @@ export function backtestStrategy(book, candles, {
   let step = Infinity;
   for (let k = 1; k < Math.min(closed.length, 60); k++) step = Math.min(step, closed[k].time - closed[k - 1].time);
   const shutGap = Math.max(1.5 * step, 6 * 3600);
+  // A weekend is a shut that wraps the week (Friday into Sunday or Monday), the
+  // only closure live trading closes positions for: a stock's overnight gap or
+  // a midweek holiday is held through, as it is live.
+  const weekendGap = (a, b) => b - a > shutGap
+    && (new Date(b * 1000).getUTCDay() < new Date(a * 1000).getUTCDay() || b - a >= 2 * 86400);
   const reversal = isReversalBook(book);
   const rr = rrIn ?? strategyRewardRisk(book) ?? STRATEGY_DEFAULT_RR;
   const dirs = book?.directions ?? [];
@@ -150,7 +157,11 @@ export function backtestStrategy(book, candles, {
     if (i <= busyUntil) continue;
     const atr = atrAt(closed, i);
     if (!(atr > 0)) continue;
-    const entry = closed[i].close;
+    // Entry is at this bar's close. When the market shut right after it (the
+    // Friday close), live trading only sees the closed bar when the next one
+    // opens, and fills at that open, after the gap.
+    const shutAfter = closed[i + 1].time - closed[i].time > shutGap;
+    const entry = shutAfter ? closed[i + 1].open : closed[i].close;
     let side = null;
     let risk = 0;
     let kind = 'cross';
@@ -190,7 +201,7 @@ export function backtestStrategy(book, candles, {
         break;
       }
       if (dir > 0 ? c.high >= tp : c.low <= tp) { R = rr; exit = j; break; }
-      if (closesWeekend && j + 1 < closed.length && closed[j + 1].time - c.time > shutGap) {
+      if (closesWeekend && j + 1 < closed.length && weekendGap(c.time, closed[j + 1].time)) {
         R = ((c.close - entry) * dir) / risk;
         exit = j;
         weekend = true;
@@ -206,11 +217,16 @@ export function backtestStrategy(book, candles, {
     }
     const stopped = exit < last;
     const outcome = weekend ? 'weekend' : !trail && R >= rr ? 'tp' : trail && stopped && R >= 0 ? 'trail' : R < 0 && stopped ? 'sl' : 'time';
-    const paid = Math.max(spread, Number(closed[i].spread) || 0);
-    // Held from the entry (this bar's close, the next bar's open) to the exit bar.
-    const fin = swap ? swap(side, entry, closed[i + 1].time, closed[exit].time) : null;
+    // Slippage (price units) on the entry and on any exit at market: a stop,
+    // a trailing stop, the weekend close or the time stop. A target is a limit.
+    const slipped = slippage * (outcome === 'tp' ? 1 : 2);
+    const paid = Math.max(spread, Number(closed[i].spread) || 0) + slipped;
+    // Held from the entry (this bar's close, the next bar's open) to the close
+    // of the exit bar, as live counts rollovers up to the close time.
+    const exitAt = closed[exit].time + (Number.isFinite(step) ? step : 0);
+    const fin = swap ? swap(side, entry, closed[i + 1].time, exitAt) : null;
     trades.push({
-      time: closed[i].time, exitTime: closed[exit].time, side, kind, outcome,
+      time: closed[i].time, exitTime: closed[exit].time, side, kind, outcome, entry, risk,
       R: +(R - paid / risk + (fin ?? 0) / risk).toFixed(3),
       costR: +(paid / risk).toFixed(3),
       swapR: fin == null ? null : +(fin / risk).toFixed(3),
@@ -234,6 +250,7 @@ export function backtestStrategy(book, candles, {
     newsPause: newsFrom == null ? null : { from: newsFrom, skipped: newsSkipped, covered: trades.filter((t) => t.time >= newsFrom).length },
     avgSwapR: trades.length ? +(trades.reduce((a, t) => a + (t.swapR ?? 0), 0) / trades.length).toFixed(3) : 0,
     avgCostR: trades.length ? +(trades.reduce((a, t) => a + t.costR, 0) / trades.length).toFixed(3) : 0,
+    slippage,
     rr,
     bars: closed.length,
     ...all,
