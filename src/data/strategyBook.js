@@ -6,9 +6,11 @@
 // `activeStrategy` / `activeStrategyData` because the Dashboard, Portfolio and
 // Signals pages read it from there.
 
-import { TIMEFRAMES } from './marketEngine';
+import { SESSIONS, TIMEFRAMES } from './marketEngine';
 import { loadSettings, loadStrategies, saveSettings, saveStrategies } from './settings';
 import { SETUPS, fieldsFromText, validHoldHours, validRr } from '../utils/riskReward';
+
+const SESSION_NAMES = SESSIONS.map((x) => x.name);
 
 let seq = 0;
 const newId = () => `s-${Date.now().toString(36)}-${(seq += 1).toString(36)}`;
@@ -85,6 +87,8 @@ function tradeFields(s) {
     adxFilter: s.adxFilter === true && setup !== 'reversal',
     // Opt-in: trail with a Chandelier exit instead of a fixed target.
     chandelier: s.chandelier === true,
+    // Sessions the book may enter in (marketEngine.SESSIONS names); none = any.
+    sessions: Array.isArray(s.sessions) ? SESSION_NAMES.filter((n) => s.sessions.includes(n)) : [],
   };
 }
 

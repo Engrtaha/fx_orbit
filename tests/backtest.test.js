@@ -272,3 +272,22 @@ describe('backtest news pause', () => {
     expect(otherCcy.count).toBe(plain.count);
   });
 });
+
+describe('session filter', () => {
+  it('enters only while a named session is open, live rule and replay alike', async () => {
+    const { inSessions } = await import('../src/data/marketEngine.js');
+    const at = (h) => Date.UTC(2026, 11, 8, h) / 1000;
+    expect(inSessions({ sessions: ['London'] }, at(9))).toBe(true);
+    expect(inSessions({ sessions: ['London'] }, at(18))).toBe(false);
+    expect(inSessions({ sessions: [] }, at(3))).toBe(true);
+    const bars = wave(800);
+    const all = backtestStrategy(trend, bars, { maxBars: 20 });
+    const london = backtestStrategy({ ...trend, sessions: ['London'] }, bars, { maxBars: 20 });
+    expect(london.sessions).toBe('London');
+    expect(london.count).toBeLessThan(all.count);
+    for (const t of london.trades) {
+      const entry = bars.find((b) => b.time > t.time).time;
+      expect(inSessions({ sessions: ['London'] }, entry)).toBe(true);
+    }
+  });
+});

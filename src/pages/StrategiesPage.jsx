@@ -4,7 +4,7 @@ import {
   Brain, RefreshCw, ShieldCheck, FileText, Upload, Sparkles, X, AlertTriangle,
   Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock,
 } from 'lucide-react';
-import { backtestCovers, backtestStrategy, engine, fmt, FORWARD_MIN_TRADES, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
+import { backtestCovers, backtestStrategy, engine, fmt, FORWARD_MIN_TRADES, SESSIONS, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
 import { fetchBacktestBars, fetchHighImpactEvents } from '../data/tvClient';
 import { swapCost } from '../data/costs';
 import { UNIVERSE, loadSettings } from '../data/settings';
@@ -216,9 +216,10 @@ function simulatedStrategy(text, snapshot) {
 const SETUP_LABEL = { reversal: 'Reversal', trend: 'Trend', breakout: 'Breakout', supertrend: 'SuperTrend', keltner: 'Keltner' };
 const tradeSummary = (s) => [
   `${SETUP_LABEL[s.setup] ?? 'Trend'}${s.adxFilter && s.setup !== 'reversal' ? ' (ADX ≥ 20)' : ''}`,
+  s.sessions?.length ? `${s.sessions.join(' + ')} only` : null,
   s.chandelier ? 'Chandelier trailing stop' : `R:R ${s.rr ? rrLabel(s.rr) : '1:2.5 (default)'}`,
   `hold ${s.holdHours ? `${+s.holdHours}h` : '4h (default)'}`,
-].join(' · ');
+].filter(Boolean).join(' · ');
 
 const lines = (text) => String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
 
@@ -231,7 +232,7 @@ const relTime = (ts) => {
 };
 
 // What the backtest ran on: anything that changes which trades the book takes.
-const tradingSig = (s) => JSON.stringify([s.pair, s.timeframes, s.rr, s.holdHours, s.setup, !!s.adxFilter, !!s.chandelier, s.entryRules, s.riskRules]);
+const tradingSig = (s) => JSON.stringify([s.pair, s.timeframes, s.rr, s.holdHours, s.setup, !!s.adxFilter, !!s.chandelier, s.sessions ?? [], s.entryRules, s.riskRules]);
 
 const pct = (x) => `${Math.round((x ?? 0) * 100)}%`;
 const signedR = (x) => `${x >= 0 ? '+' : ''}${(x ?? 0).toFixed(2)}R`;
@@ -363,6 +364,7 @@ export default function StrategiesPage() {
     setup: s.setup ?? 'trend',
     adxFilter: !!s.adxFilter,
     chandelier: !!s.chandelier,
+    sessions: [...(s.sessions ?? [])],
     analysis: s.analysis.join('\n'),
     entryRules: s.entryRules.join('\n'),
     riskRules: s.riskRules.join('\n'),
@@ -381,6 +383,7 @@ export default function StrategiesPage() {
       setup: edit.setup,
       adxFilter: edit.adxFilter,
       chandelier: edit.chandelier,
+      sessions: edit.sessions,
       analysis: lines(edit.analysis),
       entryRules: lines(edit.entryRules),
       riskRules: lines(edit.riskRules),
@@ -898,6 +901,15 @@ export default function StrategiesPage() {
                   onChange={(e) => setEdit({ ...edit, chandelier: e.target.checked })} />
                 Trail with a Chandelier exit (22, 3×ATR) instead of a fixed target
               </label>
+              <div className="tf-chips" role="group" aria-label="Sessions to enter in">
+                {SESSIONS.map(({ name }) => (
+                  <button key={name} type="button" className={`tf-chip${edit.sessions.includes(name) ? ' on' : ''}`}
+                    onClick={() => setEdit({ ...edit, sessions: edit.sessions.includes(name) ? edit.sessions.filter((x) => x !== name) : [...edit.sessions, name] })}>
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <span className="tf-hint">{edit.sessions.length ? `Enters only while ${edit.sessions.join(' or ')} is open (UTC hours).` : 'No session picked — enters around the clock.'}</span>
             </div>
             <div className="field">
               <label>Reward : risk (1 : x)</label>

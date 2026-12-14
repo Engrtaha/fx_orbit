@@ -70,6 +70,16 @@ export const sessionOpen = (s, hourUtc) => {
   return a < b ? hourUtc >= a && hourUtc < b : hourUtc >= a || hourUtc < b;
 };
 
+// A book that names sessions enters only while one of them is open (at its
+// entry time, unix seconds); a book that names none trades around the clock.
+export const sessionKey = (book) => (Array.isArray(book?.sessions) ? [...book.sessions].sort().join('+') : '');
+export function inSessions(book, sec) {
+  const names = Array.isArray(book?.sessions) ? book.sessions : [];
+  if (!names.length) return true;
+  const hour = new Date(sec * 1000).getUTCHours();
+  return SESSIONS.some((x) => names.includes(x.name) && sessionOpen(x, hour));
+}
+
 // FX and the index CFDs trade 24/5: the tape stops when New York closes on
 // Friday (22:00 UTC) and prints again when Sydney opens on Sunday. Whatever the
 // feed shows in between is Friday's last print, not a live price. Crypto is the
@@ -277,7 +287,8 @@ export const backtestCovers = (book) => !!book?.backtest?.passed
   && (book.backtest.version ?? 1) >= BACKTEST_VERSION
   && (!book.backtest.setup || book.backtest.setup === bookSetup(book))
   && !!book.backtest.adxFilter === !!book.adxFilter
-  && !!book.backtest.chandelier === !!book.chandelier;
+  && !!book.backtest.chandelier === !!book.chandelier
+  && (book.backtest.sessions ?? '') === sessionKey(book);
 
 // Per-bar indicator series a trend or breakout book's entry reads. ADX and
 // Donchian come from trading-signals (checked against Tulip Indicators); EMA and
@@ -1448,6 +1459,7 @@ class MarketEngine {
         slPips = Math.max(e.risk / s.pip, 3);
       }
       if (!side) continue;
+      if (!inSessions(st, Date.now() / 1000)) continue; // the book trades only in the sessions it names
 
       // The book's own R:R ("TP at 1:4.5") sizes the target; 2.5 is only the
       // default for a book that names none.
@@ -1691,6 +1703,7 @@ export function backtestStrategy(book, candles, {
     }
     if (!side || (side === 'BUY' && !wantLong) || (side === 'SELL' && !wantShort)) continue;
     // Entry is at this bar's close, the next bar's open time.
+    if (!inSessions(book, closed[i + 1].time)) continue;
     if (nearRelease(closed[i + 1].time)) { newsSkipped += 1; continue; }
     const dir = side === 'BUY' ? 1 : -1;
     let sl = entry - dir * risk;
@@ -1748,6 +1761,7 @@ export function backtestStrategy(book, candles, {
     setup: bookSetup(book),
     adxFilter: !reversal && !!book?.adxFilter,
     chandelier: !!book?.chandelier,
+    sessions: sessionKey(book),
     swapModelled: trades.some((t) => t.swapR != null),
     newsPause: newsFrom == null ? null : { from: newsFrom, skipped: newsSkipped, covered: trades.filter((t) => t.time >= newsFrom).length },
     avgSwapR: trades.length ? +(trades.reduce((a, t) => a + (t.swapR ?? 0), 0) / trades.length).toFixed(3) : 0,
