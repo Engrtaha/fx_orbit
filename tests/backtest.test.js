@@ -391,3 +391,24 @@ describe('backtest slippage', () => {
     });
   });
 });
+
+describe('parameter sweep', () => {
+  it('runs the book over every reward:risk and stop cell without touching the book', async () => {
+    const { sweepStrategy, SWEEP_RR, SWEEP_STOP } = await import('../src/data/backtest.js');
+    const book = { ...trend };
+    const before = JSON.stringify(book);
+    const r = sweepStrategy(book, wave(800));
+    expect(r.trials).toBe(SWEEP_RR.length * SWEEP_STOP.length);
+    expect(r.cells).toHaveLength(r.trials);
+    const base = r.cells.find((c) => c.rr === 1.5 && c.stop === 1);
+    expect(base.avgR).toBeCloseTo(backtestStrategy(trend, wave(800), { rr: 1.5 }).avgR, 9);
+    expect(JSON.stringify(book)).toBe(before);
+  });
+
+  it("a wider stop multiple widens every trade's risk", () => {
+    const a = backtestStrategy(trend, wave(800));
+    const b = backtestStrategy(trend, wave(800), { riskScale: 2 });
+    const first = (r) => r.trades[0].risk;
+    expect(first(b)).toBeCloseTo(2 * first(a), 9);
+  });
+});

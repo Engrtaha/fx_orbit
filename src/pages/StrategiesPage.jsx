@@ -3,7 +3,7 @@ import { timeAgo } from '../utils/time';
 import { useToast } from '../utils/useToast';
 import {
   Brain, RefreshCw, ShieldCheck, FileText, Upload, Sparkles, X, AlertTriangle,
-  Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock,
+  Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock, Grid3x3,
 } from 'lucide-react';
 import { backtestCovers, backtestStrategy, engine, fmt, FORWARD_MIN_TRADES, hashStr, seededRand, SESSIONS, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
 import { fetchBacktestBars, fetchHighImpactEvents } from '../data/tvClient';
@@ -21,6 +21,7 @@ import {
 import { rrLabel, strategyMaxHoldMs } from '../utils/riskReward';
 import { equitySeries, portfolioStats, sampleSeries } from '../utils/tradeStats';
 import { EquityChart } from '../components/TradeCharts';
+import { deflatedSharpe } from '../data/stats';
 
 const MAX_FILES = 8;
 const MAX_MB = 25;
@@ -232,6 +233,56 @@ const backtestLine = (b) => [
   b.monteCarlo?.runs ? `bad-luck DD (95%) ${b.monteCarlo.p95DrawdownR}R${b.monteCarlo.reliable ? '' : ' — under 200 trades, rough'}` : null,
 ].filter(Boolean).join(' · ');
 
+// Heatmap of a parameter sweep: average R per cell after costs, the book's own
+// setting outlined. Colour is backed by the number in every cell.
+function SweepPanel({ sweep, book, onClose }) {
+  if (sweep.running) return <p className="sweep-note">Sweeping 30 variants in the background…</p>;
+  if (sweep.error) return <p className="sweep-note warn">Sweep failed: {sweep.error}</p>;
+  const { rrs, stops, cells, trials } = sweep.result;
+  const at = (rr, stop) => cells.find((c) => c.rr === rr && c.stop === stop);
+  const max = Math.max(0.05, ...cells.map((c) => Math.abs(c.avgR)));
+  const own = book.rr ?? 2.5;
+  const good = cells.filter((c) => c.avgR > 0 && c.count >= 30).length;
+  return (
+    <div className="sweep">
+      <div className="sweep-head">
+        <b>Parameter sweep · {sweep.tf}</b>
+        <button className="btn ghost xs" onClick={onClose} aria-label="Close sweep"><X size={12} /></button>
+      </div>
+      <table className="sweep-grid">
+        <thead>
+          <tr><th scope="col">stop × \ R:R</th>{rrs.map((r) => <th key={r} scope="col">{r}</th>)}</tr>
+        </thead>
+        <tbody>
+          {stops.map((stop) => (
+            <tr key={stop}>
+              <th scope="row">{stop}×</th>
+              {rrs.map((rr) => {
+                const c = at(rr, stop);
+                const a = Math.min(1, Math.abs(c.avgR) / max);
+                const bg = c.avgR >= 0 ? `rgba(45, 212, 167, ${0.08 + a * 0.45})` : `rgba(251, 75, 106, ${0.08 + a * 0.45})`;
+                const mine = rr === own && stop === 1;
+                return (
+                  <td key={rr} className={mine ? 'own' : ''} style={{ background: bg }}
+                    title={`R:R ${rr}, stop ${stop}× — ${c.count} trades, PF ${c.profitFactor}`}>
+                    {c.avgR >= 0 ? '+' : ''}{c.avgR.toFixed(2)}
+                    <span>{c.count}</span>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="sweep-note">
+        Average R per trade after costs; small number = trades. {good} of {trials} cells made money on 30+ trades.
+        A broad green patch around the outlined cell (the book's own rule) is a robust edge; a lone bright cell is luck.
+        These {trials} variants now count as trials in this book's luck check. Nothing was changed or armed.
+      </p>
+    </div>
+  );
+}
+
 export default function StrategiesPage() {
   // Read once: the library may import a strategy saved before it existed, and
   // the active pointer is matched by id first, by title second.
@@ -370,7 +421,9 @@ export default function StrategiesPage() {
 
   // One book's backtest on the bridge's history, with every cost and filter
   // live trading applies. Shared by arming and the combined test.
-  const runBacktest = async (s) => {
+  // Bars, news and every cost the live engine charges: one setup for the
+  // backtest and the parameter sweep, so both test the same thing.
+  const backtestInputs = async (s) => {
     const tf = s.timeframes?.[0] ?? '15m';
     const cfg = loadSettings();
     const [{ candles: bars, source, warning }, events] = await Promise.all([
@@ -379,7 +432,7 @@ export default function StrategiesPage() {
     ]);
     const def = engine.defs.get(s.pair);
     const pip = engine.pipFor(s.pair);
-    const { trades, ...stats } = backtestStrategy(s, bars, {
+    const opts = {
       spread: (def?.spread ?? 0) * pip,
       minRisk: Math.max(3, 2 * (def?.spread ?? 0)) * pip, // the live stop floor (engine.minStopPips)
       slippage: engine.slippagePrice(s.pair),
@@ -387,10 +440,42 @@ export default function StrategiesPage() {
       // The book's time stop, in bars of its timeframe, as live trading applies it.
       maxBars: strategyMaxHoldMs(s) ? Math.max(1, Math.round(strategyMaxHoldMs(s) / tfPeriodMs(tf))) : Infinity,
       criteria: { minTrades: cfg.backtestMinTrades, minProfitFactor: cfg.backtestMinProfitFactor, minPositiveWindows: cfg.backtestMinWindows ?? 3 },
-      swap: (side, price, from, to) => swapCost(def, side, price, from, to, { rates: cfg.policyRates, markup: cfg.swapMarkupPct }),
       news: { events, currencies: [def?.base, def?.quote].filter(Boolean), minutes: Number(cfg.newsBlackoutMin) || 0 },
+    };
+    const swapOpts = { rates: cfg.policyRates, markup: cfg.swapMarkupPct };
+    return { tf, bars, source, warning, def, opts, swapOpts };
+  };
+
+  const runBacktest = async (s) => {
+    const { tf, bars, source, warning, def, opts, swapOpts } = await backtestInputs(s);
+    const { trades, ...stats } = backtestStrategy(s, bars, {
+      ...opts,
+      swap: (side, price, from, to) => swapCost(def, side, price, from, to, swapOpts),
     });
     return { trades, stats, tf, bars, source, warning };
+  };
+
+  // Parameter sweep (F6): off the main thread, never arms or edits the book;
+  // its cells are recorded as trials for the deflated Sharpe.
+  const [sweep, setSweep] = useState(null); // { id, running } | { id, result, tf } | { id, error }
+  const runSweep = async (s) => {
+    setSweep({ id: s.id, running: true });
+    try {
+      const { tf, bars, def, opts, swapOpts } = await backtestInputs(s);
+      const worker = new Worker(new URL('../data/sweepWorker.js', import.meta.url), { type: 'module' });
+      const result = await new Promise((resolve, reject) => {
+        worker.onmessage = (e) => (e.data.error ? reject(new Error(e.data.error)) : resolve(e.data.result));
+        worker.onerror = (e) => reject(new Error(e.message || 'sweep worker failed'));
+        // Functions cannot be sent to a worker; it rebuilds the swap model.
+        const { criteria, news, ...plain } = opts;
+        worker.postMessage({ id: s.id, book: s, candles: bars, opts: { ...plain, criteria, news }, swapDef: def ?? null, swapOpts });
+      }).finally(() => worker.terminate());
+      const next = loadLibrary().map((x) => (x.id === s.id ? { ...x, sweepTrials: (Number(x.sweepTrials) || 0) + result.trials } : x));
+      write(next);
+      setSweep({ id: s.id, result, tf });
+    } catch (err) {
+      setSweep({ id: s.id, error: String(err?.message ?? err) });
+    }
   };
 
   // Arming runs the book's own rule over its timeframe's history first
@@ -432,7 +517,11 @@ export default function StrategiesPage() {
       // How many times this book (any revision) has been backtested: after the
       // first, its recent-30% check has been seen and edited against.
       const runs = (Number(s.backtestRuns) || 0) + 1;
-      const backtest = { ...stats, at: Date.now(), tf, pair: s.pair, runs, source, warning, from: bars[0]?.time ?? null, to: bars.at(-1)?.time ?? null, recent: trades.slice(-5), curve };
+      // Every backtest of this book and every cell of a parameter sweep on it
+      // is a trial: the deflated Sharpe says how likely the edge is real anyway.
+      const trials = runs + (Number(s.sweepTrials) || 0);
+      const dsr = deflatedSharpe(trades.map((t) => t.R), trials);
+      const backtest = { ...stats, at: Date.now(), tf, pair: s.pair, runs, source, warning, from: bars[0]?.time ?? null, to: bars.at(-1)?.time ?? null, recent: trades.slice(-5), curve, dsr };
       // The library as it is now: the fetch took seconds and the page stayed usable.
       // Only onto the book that was tested: rules edited during the fetch make
       // this result describe another book, so it is dropped.
@@ -825,7 +914,15 @@ export default function StrategiesPage() {
                     )}
                   </p>
                 )}
+                {s.backtest?.dsr && (
+                  <p className={`strat-card-dsr ${s.backtest.dsr.dsr >= 0.95 ? 'pass' : 'weak'}`}
+                    title="Deflated Sharpe ratio (Bailey & López de Prado): the chance the true edge is above zero after allowing for how many variants were tried, the number of trades and fat tails.">
+                    Luck check: {pct(s.backtest.dsr.dsr)} chance the edge is real after {s.backtest.dsr.trials} trial{s.backtest.dsr.trials === 1 ? '' : 's'}
+                    {s.backtest.dsr.dsr < 0.95 ? ' — below 95%, so treat a pass as a lead for the forward test, not proof.' : '.'}
+                  </p>
+                )}
                 {s.forward && <p className={`strat-card-fwd ${s.forward.status}`}>{forwardLine(s.forward)}</p>}
+                {sweep?.id === s.id && <SweepPanel sweep={sweep} book={s} onClose={() => setSweep(null)} />}
                 {s.backtest?.curve?.length > 1 && (
                   <EquityChart points={s.backtest.curve} unit="R" height={96} label="Backtest" />
                 )}
@@ -836,6 +933,10 @@ export default function StrategiesPage() {
                   <button className="btn ghost xs" onClick={() => startEdit(s)}><Pencil size={12} /> Edit</button>
                   <button className={`btn xs ${s.armed ? 'warn' : 'ghost'}`} onClick={() => toggleArm(s)} disabled={!!testingId}>
                     <ShieldCheck size={12} /> {testingId === s.id ? 'Backtesting…' : s.armed ? 'Disarm' : 'Auto-trade'}
+                  </button>
+                  <button className="btn ghost xs" onClick={() => runSweep(s)} disabled={sweep?.running}
+                    title="Backtest a grid of reward:risk and stop distances around this book's rule">
+                    <Grid3x3 size={12} /> {sweep?.running && sweep.id === s.id ? 'Sweeping…' : 'Sweep'}
                   </button>
                   <button
                     className={`btn xs ${mergeSel.includes(s.id) ? 'primary' : 'ghost'}`}

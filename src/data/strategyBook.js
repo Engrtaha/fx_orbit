@@ -95,7 +95,7 @@ function tradeFields(s) {
 // Fields only the app sets. A model reply (or a document the model read) that
 // echoes `"armed": true` and a passing backtest must not arm a book that never
 // ran one, and a model-chosen id must not overwrite another book.
-const APP_ONLY = ['id', 'armed', 'backtest', 'backtestRuns', 'forward', 'createdAt', 'updatedAt', 'simulated'];
+const APP_ONLY = ['id', 'armed', 'backtest', 'backtestRuns', 'sweepTrials', 'forward', 'createdAt', 'updatedAt', 'simulated'];
 export function fromModel(parsed) {
   const out = { ...(parsed && typeof parsed === 'object' ? parsed : {}) };
   for (const k of APP_ONLY) delete out[k];
@@ -132,6 +132,8 @@ export function normalizeStrategy(s = {}) {
     backtest: s.backtest && typeof s.backtest === 'object' && !Array.isArray(s.backtest) ? s.backtest : null,
     // Backtests run on this book across its edits (StrategiesPage).
     backtestRuns: Number.isInteger(s.backtestRuns) && s.backtestRuns > 0 ? s.backtestRuns : 0,
+    // Parameter-sweep cells run on this book: trials for the deflated Sharpe.
+    sweepTrials: Number.isInteger(s.sweepTrials) && s.sweepTrials > 0 ? s.sweepTrials : 0,
     // Live paper results since that backtest (marketEngine.forwardCheck).
     forward: s.forward && typeof s.forward === 'object' && !Array.isArray(s.forward) ? s.forward : null,
     ...tradeFields(s),

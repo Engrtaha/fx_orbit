@@ -118,7 +118,7 @@ export const backtestCovers = (book) => !!book?.backtest?.passed
 // are covered; the result says how many trades that was.
 export function backtestStrategy(book, candles, {
   spread = 0, minRisk = 0, rr: rrIn = null, maxBars = Infinity, closesWeekend = false, criteria = {}, swap = null, news = null,
-  slippage = 0,
+  slippage = 0, riskScale = 1,
 } = {}) {
   const closed = (candles ?? []).slice(0, -1); // the last bar is still forming
   // The bar spacing, and what counts as the market shutting (a weekend): live
@@ -172,13 +172,14 @@ export function backtestStrategy(book, candles, {
       if (!r) continue;
       side = r.side === 'LONG' ? 'BUY' : 'SELL';
       const beyond = r.side === 'SHORT' ? r.extreme - entry : entry - r.extreme;
-      risk = Math.max(beyond + 0.25 * atr, 0.5 * atr, minRisk);
+      risk = Math.max((beyond + 0.25 * atr) * riskScale, 0.5 * atr * riskScale, minRisk);
       kind = r.kind;
     } else {
       const e = trendEntry(book, closed, i, series);
       if (!e) continue;
       side = e.side;
-      risk = Math.max(e.risk, minRisk);
+      // riskScale: a parameter sweep's stop-distance multiple (1 = the book's rule).
+      risk = Math.max(e.risk * riskScale, minRisk);
       kind = e.kind;
     }
     if (!side || (side === 'BUY' && !wantLong) || (side === 'SELL' && !wantShort)) continue;
@@ -379,3 +380,21 @@ export function backtestReversals(candles, { rr = 2.5, maxBars = 16, lookback = 
   };
 }
 
+// ── Parameter sweep ──────────────────────────────────────────────────────────
+// The book's rule over a grid of reward:risk and stop-distance multiples. A
+// plateau of good cells around the book's own setting is evidence; one bright
+// cell among dull ones is what overfitting looks like. Every cell is a trial
+// (stats.deflatedSharpe). The sweep never changes or arms the book.
+export const SWEEP_RR = [1, 1.5, 2, 2.5, 3, 4];
+export const SWEEP_STOP = [0.75, 1, 1.25, 1.5, 2];
+
+export function sweepStrategy(book, candles, opts = {}, { rrs = SWEEP_RR, stops = SWEEP_STOP } = {}) {
+  const cells = [];
+  for (const stop of stops) {
+    for (const rr of rrs) {
+      const r = backtestStrategy(book, candles, { ...opts, rr, riskScale: stop });
+      cells.push({ rr, stop, count: r.count, avgR: r.avgR, profitFactor: r.profitFactor, passed: r.passed });
+    }
+  }
+  return { rrs, stops, cells, trials: cells.length };
+}
