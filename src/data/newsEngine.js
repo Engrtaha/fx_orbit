@@ -7,6 +7,7 @@ import { engine, volatilityPips } from './marketEngine';
 import { UNIVERSE, loadSettings } from './settings';
 import { parseJsonLoose, aiReady, aiErrorText, aiChat } from '../utils/ai';
 import { fetchJson, BRIDGE_TIMEOUT_MS } from '../utils/http';
+import { clamp, num } from '../utils/fields';
 
 export const NEWS_PROVIDERS = [
   { id: 'rss', label: 'RSS — FXStreet / ForexLive / Investing.com', hint: 'no key needed · headlines land within minutes' },
@@ -19,9 +20,6 @@ const CCY_CODES = ['USD', 'EUR', 'GBP', 'JPY', 'CHF', 'AUD', 'NZD', 'CAD', 'XAU'
   'BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'ADA', 'BNB'];
 
 const bridgeUrl = () => (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-// Number(null) and Number('') are 0, which would skip every `?? default`.
-const num = (v) => { const n = v == null || v === '' ? NaN : Number(v); return Number.isFinite(n) ? n : null; };
 
 export const itemTitle = (item) => item.event ?? item.title ?? 'Untitled item';
 export const itemBlurb = (item) => item.summary || itemTitle(item);

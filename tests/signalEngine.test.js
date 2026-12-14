@@ -281,6 +281,23 @@ describe('active signal lifecycle', () => {
     expect(next.entry).toBeCloseTo(st.mid + st.spread * st.pip, 6); // a long pays the spread
   });
 
+  it('counts an open signal\'s loss toward the daily loss limit', () => {
+    const st = engine.getState('EUR/USD');
+    const { mid, lastLiveMid } = st;
+    const before = engine.dailyResult().open;
+    const plan = sigResult('EUR/USD', 'LONG', st.mid, 40, 80);
+    const sig = mod.saveSignal(plan, 'ai');
+    expect(sig).not.toBeNull();
+    st.mid = sig.entry - 20 * st.pip;
+    st.lastLiveMid = st.mid;
+    try {
+      expect(engine.dailyResult().open).toBeLessThan(before);
+    } finally {
+      mod.discardSignal(sig.id);
+      Object.assign(st, { mid, lastLiveMid });
+    }
+  });
+
   it('widens an AI stop that sits inside the spread, keeping the R:R', () => {
     const st = engine.getState('EUR/USD');
     const plan = sigResult('EUR/USD', 'LONG', st.mid, st.spread / 2, st.spread);

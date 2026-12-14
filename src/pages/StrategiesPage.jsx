@@ -418,9 +418,9 @@ export default function StrategiesPage() {
     return { trades, stats, tf, bars, source, warning };
   };
 
-  // Arming runs the book's own rule over up to 5000 past bars of its timeframe
-  // first (backtestStrategy) and arms only on a pass: at least 20 trades and a
-  // positive average R after the spread.
+  // Arming runs the book's own rule over its timeframe's history first
+  // (backtestStrategy, years of bars where Dukascopy has them) and arms only on
+  // a pass of the gate in Settings → backtest criteria, after every cost.
   // The armed books (else every book with a passing backtest) replayed together.
   const [together, setTogether] = useState(null);
   const testTogether = async () => {

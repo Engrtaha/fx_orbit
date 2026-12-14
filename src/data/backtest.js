@@ -104,8 +104,10 @@ export const backtestCovers = (book) => !!book?.backtest?.passed
 // R:R (2.5 by default). Like the live engine there is no time stop unless
 // maxBars is given, so a trade still open when the data ends is left out rather
 // than guessed. `spread` (price units) is charged on every trade, `minRisk` is
-// the live 3-pip floor. A book passes with at least MIN_BACKTEST_TRADES trades
-// and a positive average R.
+// the live stop floor (3 pips or two spreads), `slippage` is charged on the
+// entry and on exits at market. Whether a book passes is backtestStats':
+// enough trades, profit factor, the recent 30% positive, and enough of the
+// rolling windows positive.
 // `swap(side, price, fromSec, toSec)` returns the overnight financing for a
 // holding in price units (signed), or null when it is not modelled; a bar with
 // a `spread` (the feed's own ask − bid) is charged that when it is wider than
@@ -325,6 +327,14 @@ export function backtestStats(trades, {
   };
 }
 
+// ── Reversal backtest ────────────────────────────────────────────────────────
+// Replays every reversal on CLOSED bars the way the engine trades it: entry at
+// the reversal bar's close, stop beyond the swept extreme (+0.25 ATR, at least
+// 0.5 ATR), target at `rr` times the stop, closed at market after `maxBars`.
+// Pessimistic by construction — a bar that touches both levels is a loss — and
+// one position at a time, like an armed book. Trades whose window runs past the
+// data are left out rather than guessed. The detector's thresholds are NOT
+// tuned against this: fitting them to a few hundred bars would fit noise.
 export function backtestReversals(candles, { rr = 2.5, maxBars = 16, lookback = REVERSAL_LOOKBACK } = {}) {
   const closed = (candles ?? []).slice(0, -1); // the last bar is still forming
   const trades = [];
@@ -368,13 +378,4 @@ export function backtestReversals(candles, { rr = 2.5, maxBars = 16, lookback = 
     maxBars,
   };
 }
-
-// ── Reversal backtest ────────────────────────────────────────────────────────
-// Replays every reversal on CLOSED bars the way the engine trades it: entry at
-// the reversal bar's close, stop beyond the swept extreme (+0.25 ATR, at least
-// 0.5 ATR), target at `rr` times the stop, closed at market after `maxBars`.
-// Pessimistic by construction — a bar that touches both levels is a loss — and
-// one position at a time, like an armed book. Trades whose window runs past the
-// data are left out rather than guessed. The detector's thresholds are NOT
-// tuned against this: fitting them to a few hundred bars would fit noise.
 

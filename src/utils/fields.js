@@ -11,3 +11,8 @@ export function readNumber(value, min, max, { int = false } = {}) {
 
 // The engine never risks more than this per trade (marketEngine.riskLots).
 export const MAX_RISK_PCT = 10;
+
+export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+// A model's number, or null. Number(null) and Number('') are 0, which would
+// skip every `?? default`.
+export const num = (v) => { const n = v == null || v === '' ? NaN : Number(v); return Number.isFinite(n) ? n : null; };

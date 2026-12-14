@@ -9,22 +9,22 @@ import {
 import { loadSettings, isTradingPaused } from './settings';
 import { parseJsonLoose, aiReady, aiErrorText, aiChat } from '../utils/ai';
 import { notifyNewSignal } from './telegram';
+import { clamp, num } from '../utils/fields';
+import { STRATEGY_DEFAULT_RR } from './rules';
 import {
   SETUPS, isReversalBook, strategyRewardRisk,
 } from '../utils/riskReward';
 
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // On a live symbol, only real bars: getCandles() hands back the seeded walk
 // until a timeframe's history loads, and a reversal or ATR read off that walk
 // would be invented. Simulated symbols have nothing else to read.
 const realBars = (s, tf) => (s.tv ? engine.liveCandles(s.symbol, tf) ?? [] : engine.getCandles(s.symbol, tf));
-// Number(null) and Number('') are 0, which would skip every `?? default`.
-const num = (v) => { const n = v == null || v === '' ? NaN : Number(v); return Number.isFinite(n) ? n : null; };
 
 // The engine's default target when neither the strategy nor the model names one.
 
 const UNWATCHED_MS = 3 * 60_000;
-export const DEFAULT_RR = 2.5;
+// The engine's default target, the same as a strategy book's.
+export const DEFAULT_RR = STRATEGY_DEFAULT_RR;
 
 const SIGNAL_SYSTEM = [
   'You are the signal engine of a trading terminal. You receive live stats for ONE instrument',
@@ -278,6 +278,10 @@ export function activeSignalFor(symbol) {
 engine.hasActiveSignal = (symbol) => !!activeSignalFor(symbol);
 // Active signals count toward the same-currency limit like open trades do.
 engine.activeSignalSides = () => state().active.map((s) => ({ symbol: s.symbol, side: s.side }));
+// Open signals as positions for the daily loss limit (engine.dailyResult).
+engine.activeSignalPositions = () => state().active.map((s) => ({
+  symbol: s.symbol, side: s.side === 'SHORT' ? 'SELL' : 'BUY', entry: s.entry, lots: s.lots,
+}));
 
 export function discardSignal(id) {
   const st = state();

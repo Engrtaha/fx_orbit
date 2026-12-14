@@ -712,15 +712,7 @@ class MarketEngine {
     // A live symbol sizes stops from real 15m bars only; until they load, the
     // volatility fallback below beats an ATR of the seeded walk.
     const c15 = s.tv ? (this.liveCandles(s.symbol, '15m') ?? []) : this.getCandles(s.symbol, '15m');
-    const atr = (() => {
-      if (c15.length < 15) return s.mid * s.vol * 4;
-      let sum = 0;
-      for (let i = c15.length - 14; i < c15.length; i++) {
-        const c = c15[i], p = c15[i - 1];
-        sum += Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close));
-      }
-      return sum / 14;
-    })();
+    const atr = c15.length < 15 ? s.mid * s.vol * 4 : atrAt(c15, c15.length - 1);
 
     const side = s.score >= 1 ? 'LONG' : s.score <= -1 ? 'SHORT' : 'WAIT';
     const entry = s.mid;
@@ -801,6 +793,11 @@ class MarketEngine {
       if (t.status !== 'open') continue;
       const price = this.lastLivePrice(this.states.get(t.symbol));
       if (price != null) open += this.pnlAt(t, price).pnl;
+    }
+    // Active signals are positions too until they close (signalEngine sets the hook).
+    for (const sig of this.activeSignalPositions?.() ?? []) {
+      const price = this.lastLivePrice(this.states.get(sig.symbol));
+      if (price != null) open += this.pnlAt(sig, price).pnl;
     }
     const startBalance = this.accountEquity() - realized;
     return { realized, open, startBalance, pct: startBalance > 0 ? ((realized + open) / startBalance) * 100 : 0 };
