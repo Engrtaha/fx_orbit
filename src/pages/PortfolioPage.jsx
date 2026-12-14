@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { money, signed } from '../utils/format';
 import { ArchiveNotice } from '../components/shared';
 import { readNumber, MAX_RISK_PCT } from '../utils/fields';
 import { useToast } from '../utils/useToast';
@@ -6,8 +7,6 @@ import { Pencil, Save, X, Check, RotateCcw } from 'lucide-react';
 import { engine, fmt } from '../data/marketEngine';
 import { loadSettings, saveSettings, subscribeSettings, accountBalance, inAccount } from '../data/settings';
 
-const money = (v) => `${v < 0 ? '-' : ''}$${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const signed = (v) => `${v >= 0 ? '+' : ''}${money(v)}`;
 
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 

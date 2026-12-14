@@ -94,7 +94,7 @@ export function symbolMarketClosed(symbol, now = new Date()) {
 export const fmt = (v, d) =>
   v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 
-function hashStr(str) {
+export function hashStr(str) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
     h ^= str.charCodeAt(i);
@@ -103,7 +103,7 @@ function hashStr(str) {
   return h >>> 0;
 }
 
-function seededRand(seed) {
+export function seededRand(seed) {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) | 0;

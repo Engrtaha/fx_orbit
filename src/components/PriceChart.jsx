@@ -11,7 +11,6 @@ import {
 import { loadSettings } from '../data/settings';
 import { isReversalBook, rrLabel, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 import { fetchTvHistory } from '../data/tvClient';
-import { chartCapture } from '../data/chartCapture';
 import { Badges, Delta } from './shared';
 
 const UP = 'rgba(45, 212, 167, 0.32)';
@@ -199,7 +198,6 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
     markersRef.current = createSeriesMarkers(candles, []);
     volRef.current = volume;
     emaRef.current = ema;
-    chartCapture.fn = () => chart.takeScreenshot().toDataURL('image/png');
 
     const ro = new ResizeObserver((entries) => {
       const { width, height } = entries[0].contentRect;
@@ -211,10 +209,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal }) {
     return () => {
       releaseWheel();
       ro.disconnect();
-      try { chartCapture.last = chart.takeScreenshot().toDataURL('image/png'); } catch { /* chart already gone */ }
       chart.remove();
       chartRef.current = null;
-      chartCapture.fn = null;
     };
   }, []);
 

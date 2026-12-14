@@ -369,7 +369,6 @@ body::after {
 
 /* ── pair cards (shared bits) ───────────────────────────────────────────── */
 .pair-card-group { font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); }
-.pair-card-spark { flex-shrink: 0; }
 
 .delta {
   display: inline-flex;
@@ -522,7 +521,6 @@ table.watch { width: 100%; border-collapse: collapse; }
 .archive-notice { margin: 0 0 12px; padding: 9px 14px; border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 10px; color: var(--amber); font-size: 12.5px; }
 .hist-scope { margin: -4px 0 12px; font-size: 12px; }
 .watch tbody tr:hover { background: rgba(34, 211, 238, 0.045); }
-.watch tbody tr.selected { background: linear-gradient(90deg, rgba(34, 211, 238, 0.07), rgba(139, 92, 246, 0.05)); box-shadow: inset 3px 0 0 var(--cyan); }
 .watch td.up { color: var(--green); font-weight: 600; }
 .watch td.dn { color: var(--red); font-weight: 600; }
 
@@ -548,7 +546,6 @@ table.watch { width: 100%; border-collapse: collapse; }
    centre their content with padding, not max-width + margin, so the wheel also
    scrolls over the side gutters. */
 .page { padding: 20px 26px 30px; display: flex; flex-direction: column; gap: 18px; overflow-y: auto; }
-.page-head { display: flex; align-items: baseline; gap: 14px; }
 /* Render failure in one page: the shell stays up and says what broke. */
 .page-crash {
   display: flex; flex-direction: column; gap: 8px; padding: 22px 24px;
@@ -557,12 +554,6 @@ table.watch { width: 100%; border-collapse: collapse; }
 .page-crash b { font-family: var(--disp); font-size: 15px; color: var(--ink); }
 .page-crash > span { font-size: 12px; color: var(--red); word-break: break-word; }
 .page-crash p { margin: 0; font-size: 11.5px; line-height: 1.7; color: var(--muted); }
-.sec-title {
-  display: flex; align-items: center; gap: 8px;
-  font-size: 11px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;
-  color: var(--faint);
-}
-.sec-title svg { color: var(--cyan); }
 .panel-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
 .panel-title {
   display: inline-flex; align-items: center; gap: 7px;
@@ -799,20 +790,6 @@ table.watch { width: 100%; border-collapse: collapse; }
 .wl-pair { display: inline-flex; align-items: center; gap: 9px; font-family: var(--disp); }
 
 /* toggle switch */
-.switch {
-  width: 36px; height: 20px; border-radius: 99px; border: 1px solid rgba(148, 163, 184, 0.25);
-  background: rgba(148, 163, 184, 0.12); cursor: pointer; position: relative;
-  transition: all 0.25s ease; padding: 0;
-}
-.switch i {
-  position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
-  background: #8b9bb8; transition: all 0.25s ease;
-}
-.switch.on {
-  background: rgba(34, 211, 238, 0.18); border-color: rgba(34, 211, 238, 0.55);
-  box-shadow: 0 0 12px rgba(34, 211, 238, 0.25);
-}
-.switch.on i { left: 18px; background: var(--cyan); box-shadow: 0 0 8px rgba(34, 211, 238, 0.8); }
 
 /* ── history page ────────────────────────────────────────────────────────── */
 .eq-panel { padding: 18px 20px; }
@@ -998,8 +975,6 @@ table.watch { width: 100%; border-collapse: collapse; }
   display: inline-flex; align-items: center; gap: 5px;
   font-family: var(--mono); font-size: 11px; padding: 4px 10px; border-radius: 7px;
 }
-.level-chip.support { color: #2dd4a7; background: rgba(45, 212, 167, 0.08); border: 1px solid rgba(45, 212, 167, 0.28); }
-.level-chip.resistance { color: #fb4b6a; background: rgba(251, 75, 106, 0.08); border: 1px solid rgba(251, 75, 106, 0.28); }
 .level-chip.plain { color: #c4d0e6; background: rgba(148, 163, 184, 0.08); border: 1px solid rgba(148, 163, 184, 0.22); }
 .ai-risk {
   display: flex; align-items: flex-start; gap: 8px;
@@ -1472,7 +1447,6 @@ select.inp { appearance: none; cursor: pointer; }
 .nd-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .nd-seg b { margin-left: 6px; color: var(--cyan); font-weight: 700; }
 .nd-seg .seg-tab.active b { color: #03060c; }
-.nd-cat { width: auto; padding: 7px 10px; font-size: 12px; }
 .nd-fetched { font-size: 10.5px; color: var(--faint); font-family: var(--mono); }
 .nd-warn { font-size: 11px; color: var(--amber); }
 .chip.warn { color: var(--amber); border-color: rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.08); }

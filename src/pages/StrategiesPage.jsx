@@ -5,7 +5,7 @@ import {
   Brain, RefreshCw, ShieldCheck, FileText, Upload, Sparkles, X, AlertTriangle,
   Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock,
 } from 'lucide-react';
-import { backtestCovers, backtestStrategy, engine, fmt, FORWARD_MIN_TRADES, SESSIONS, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
+import { backtestCovers, backtestStrategy, engine, fmt, FORWARD_MIN_TRADES, hashStr, seededRand, SESSIONS, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
 import { fetchBacktestBars, fetchHighImpactEvents } from '../data/tvClient';
 import { swapCost } from '../data/costs';
 import { UNIVERSE, loadSettings } from '../data/settings';
@@ -99,25 +99,6 @@ function resolvePair(candidate, text, enabled, settings) {
     ?? (enabled.some((p) => p.symbol === settings.defaultPair) ? settings.defaultPair : null)
     ?? enabled[0]?.symbol
     ?? 'EUR/USD';
-}
-
-function hashStr(str) {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-function seededRand(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 const STYLES = ['Momentum continuation', 'Mean-reversion fade', 'Breakout pullback', 'Trend-following swing'];

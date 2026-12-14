@@ -5,17 +5,46 @@
 
 import { ADX, ChandelierExit, DonchianChannels, KeltnerChannels, SuperTrend } from 'trading-signals';
 import { bookSetup } from '../utils/riskReward';
+import { nyCloseOn } from './costs';
 
 export const EMA_FAST = 9;
 export const EMA_SLOW = 21;
 export const STRATEGY_DEFAULT_RR = 2.5;
 
+// The one table of session hours: the top bar, the Sessions page, the
+// Dashboard and the session filter all read it (three copies disagreed).
 export const SESSIONS = [
   { name: 'Sydney',    utc: [21, 6] },
   { name: 'Tokyo',     utc: [0, 9]  },
   { name: 'London',    utc: [8, 17] },
   { name: 'New York',  utc: [13, 22] },
 ];
+
+// What the Sessions page says about each session.
+export const SESSION_INFO = {
+  Sydney: { color: '#38bdf8', desc: 'The week opens here. Thin liquidity; gaps from the weekend settle.', pairs: ['AUD/USD', 'NZD/USD'] },
+  Tokyo: { color: '#8b5cf6', desc: 'Low volatility, range-bound. Good for accumulation plays.', pairs: ['USD/JPY', 'AUD/USD', 'NZD/USD'] },
+  London: { color: '#2dd4a7', desc: 'Highest volatility. Breakout and manipulation moves common.', pairs: ['EUR/USD', 'GBP/USD', 'EUR/GBP'] },
+  'New York': { color: '#f59e0b', desc: 'Major news events. Continuation or reversal from London.', pairs: ['EUR/USD', 'GBP/USD', 'USD/CAD'] },
+};
+
+// Kill zones are New York clock times; their UTC hours move with US daylight
+// time. The old tables printed New York times as UTC.
+export const KILL_ZONES = [
+  { name: 'London Open Kill Zone', ny: [2, 4], desc: 'Manipulation sweeps before the true move. Look for displacement after a sweep.' },
+  { name: 'NY AM Session', ny: [9.5, 12], desc: 'First delivery of New York. Ideal for continuation of the London move.' },
+  { name: 'NY Silver Bullet', ny: [10, 11], desc: 'High-probability 1-hour window. Look for FVG entries.' },
+  { name: 'NY PM Session', ny: [13.5, 16], desc: 'Late-day setups. Usually continuation or retracement.' },
+];
+
+// A kill zone's hours in UTC on the given day.
+export function killZoneUtc(kz, date = new Date()) {
+  const day = Math.floor(date.getTime() / 86_400_000) * 86_400;
+  const offset = (nyCloseOn(day) - day) / 3600 - 17; // 4 under daylight time, else 5
+  return kz.ny.map((h) => (h + offset + 24) % 24);
+}
+
+export const hourLabel = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
 
 export const sessionOpen = (s, hourUtc) => {
   const [a, b] = s.utc;

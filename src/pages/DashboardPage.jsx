@@ -1,24 +1,11 @@
 import { useEffect, useState } from 'react';
+import { money, signed } from '../utils/format';
 import { ArchiveNotice } from '../components/shared';
 import { Link } from 'react-router-dom';
 import { DollarSign, TrendingUp, Percent, Target } from 'lucide-react';
-import { engine, fmt } from '../data/marketEngine';
+import { KILL_ZONES, SESSIONS, SESSION_INFO, engine, fmt, hourLabel, killZoneUtc } from '../data/marketEngine';
 import { loadSettings, subscribeSettings, accountBalance, inAccount } from '../data/settings';
 
-const money = (v) => `${v < 0 ? '-' : ''}$${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const signed = (v) => `${v >= 0 ? '+' : ''}${money(v)}`;
-
-const SESSION_BARS = [
-  { name: 'Asia', utc: [0, 9], color: '#8b5cf6' },
-  { name: 'London', utc: [8, 17], color: '#2dd4a7' },
-  { name: 'New York', utc: [13, 22], color: '#f59e0b' },
-];
-
-const KILL_ZONES = [
-  { name: 'London Open Kill Zone', time: '07:00 – 09:00' },
-  { name: 'NY AM Session', time: '09:30 – 12:00' },
-  { name: 'NY PM Session / Silver Bullet', time: '14:00 – 15:00' },
-];
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -148,13 +135,18 @@ export default function DashboardPage() {
             <span className="panel-title">Trading Sessions (UTC)</span>
           </div>
           <div className="sess-bars">
-            {SESSION_BARS.map((s) => {
+            {SESSIONS.map((s) => {
               const [a, b] = s.utc;
+              const color = SESSION_INFO[s.name]?.color ?? '#94a3b8';
+              // Sydney runs over midnight UTC: two segments.
+              const segs = a < b ? [[a, b]] : [[a, 24], [0, b]];
               return (
                 <div className="sess-row" key={s.name}>
-                  <b style={{ color: s.color }}>{s.name}</b>
+                  <b style={{ color }}>{s.name}</b>
                   <div className="sess-track">
-                    <i className="sess-seg" style={{ left: `${(a / 24) * 100}%`, width: `${((b - a) / 24) * 100}%`, background: `${s.color}66` }} />
+                    {segs.map(([x, y]) => (
+                      <i key={x} className="sess-seg" style={{ left: `${(x / 24) * 100}%`, width: `${((y - x) / 24) * 100}%`, background: `${color}66` }} />
+                    ))}
                     <i className="sess-now" style={{ left: `${(hourUtc / 24) * 100}%` }} />
                   </div>
                 </div>
@@ -163,11 +155,14 @@ export default function DashboardPage() {
           </div>
           <div className="kz-mini">
             <span className="kz-mini-title">Macro Kill Zones</span>
-            {KILL_ZONES.map((k) => (
-              <div className="kz-mini-row" key={k.name}>
-                <span>{k.name}</span><b>{k.time}</b>
-              </div>
-            ))}
+            {KILL_ZONES.map((k) => {
+              const [a, b] = killZoneUtc(k, now);
+              return (
+                <div className="kz-mini-row" key={k.name}>
+                  <span>{k.name}</span><b>{hourLabel(a)} – {hourLabel(b)}</b>
+                </div>
+              );
+            })}
           </div>
         </section>
       </div>

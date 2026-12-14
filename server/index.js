@@ -8,7 +8,6 @@ import { WebSocketServer } from 'ws';
 import {
   getCandles,
   watchCandles,
-  getQuote,
   watchQuotes,
 } from './vendor/Tradingview-API/dist/data/index.js';
 import {
@@ -24,7 +23,7 @@ import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.j
 import { brokerStatus, placeOrder } from './broker.js';
 import {
   backend, initDb, closeDb, dbStatus,
-  saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades, tradeCount,
+  saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades,
 } from './db/store.js';
 
 const PORT = Number(process.env.TV_PORT || 5178);
@@ -581,18 +580,6 @@ async function handle(req, res) {
     });
   }
 
-  if (url.pathname === '/api/quote') {
-    const symbol = url.searchParams.get('symbol');
-    if (!symbol || symbol.length > 24) return json(res, 400, { ok: false, error: 'missing or oversized symbol' });
-    try {
-      const tvSymbol = toTvSymbol(symbol);
-      const quote = await getQuote(tvSymbol);
-      return json(res, 200, { ok: true, symbol, tvSymbol, quote: normQuote(quote) });
-    } catch (err) {
-      return json(res, 502, { ok: false, error: String(err?.message ?? err) });
-    }
-  }
-
   if (url.pathname === '/api/candles') {
     const symbol = url.searchParams.get('symbol');
     const tf = url.searchParams.get('tf') || '1m';
@@ -722,15 +709,6 @@ async function handle(req, res) {
       impact: ['high', 'medium', 'low'].includes(url.searchParams.get('impact')) ? url.searchParams.get('impact') : null,
     });
     return json(res, 200, { ok: dbStatus() !== 'down', db: dbStatus(), count: await newsCount(), items });
-  }
-
-  if (url.pathname === '/api/db/stats') {
-    return json(res, 200, {
-      ok: dbStatus() !== 'down',
-      db: dbStatus(),
-      trades: await tradeCount(),
-      news: await newsCount(),
-    });
   }
 
   return json(res, 404, { ok: false, error: 'not found' });
@@ -936,8 +914,8 @@ server.on('listening', () => {
   bound = true;
   waitingForPort = false;
   console.log(`[tv-bridge] FxOrbit TradingView bridge listening on http://localhost:${PORT}`);
-  console.log('[tv-bridge] REST: /api/status /api/quote /api/candles /api/news?token=…');
-  console.log('[tv-bridge] DB:   /api/trades (GET/POST) /api/news/archive /api/db/stats');
+  console.log('[tv-bridge] REST: /api/status /api/candles /api/news');
+  console.log('[tv-bridge] DB:   /api/trades (GET/POST) /api/news/archive');
   console.log('[tv-bridge] WS: /ws  { type: "subscribe", symbols, tfs }');
   console.log(`[tv-bridge] Access: ${ALLOW_LAN ? 'LAN enabled (TV_ALLOW_LAN=1)' : 'loopback clients and the terminal page only'}`);
   void initDb();

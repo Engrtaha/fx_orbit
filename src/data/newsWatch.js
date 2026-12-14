@@ -51,10 +51,6 @@ export function ingestCalendar(list) {
   changed();
 }
 
-export function subscribeNewsWatch(fn) {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
 
 const ccysOf = (symbol) => {
   const s = engine.getState(symbol);
