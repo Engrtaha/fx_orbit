@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { seedStorage } from './setup.js';
 import {
-  DRAWINGS_KEY, addDrawing, allDrawings, clearDrawings, getDrawings, markSynced, mergeRemote, removeDrawing,
+  DRAWINGS_KEY, addDrawing, applyTemplate, deleteTemplate, getTemplates, saveTemplate, allDrawings, clearDrawings, getDrawings, markSynced, mergeRemote, removeDrawing,
   resetDrawingsCache, setFibDefaults, subscribeDrawings, undoDrawing, unsynced, updateDrawing,
 } from '../src/data/drawingsStore.js';
 
@@ -91,5 +91,29 @@ describe('drawings store', () => {
     expect(addDrawing('EUR/USD', { type: 'fib', points: pts }).levels).toEqual([0, 0.5, 1]);
     expect(addDrawing('EUR/USD', { type: 'fibCircle', points: pts }).levels).toContain(2.618); // the other tool keeps its own
     expect(addDrawing('EUR/USD', { type: 'fib', points: pts, levels: [0.25] }).levels).toEqual([0.25]);
+  });
+
+  it('saves a drawing\'s look and settings as a named template, per tool, and applies it', () => {
+    const fib = addDrawing('EUR/USD', { type: 'fib', points: pts, color: '#FF0000', width: 3, dash: 'dotted', levels: [0, 0.5, 1] });
+    expect(fib).toMatchObject({ color: '#ff0000', width: 3, dash: 'dotted' });
+    expect(saveTemplate(fib, '  Swing levels  ')).toBe('Swing levels');
+    expect(getTemplates('fib')).toEqual({ 'Swing levels': { color: '#ff0000', width: 3, dash: 'dotted', levels: [0, 0.5, 1] } });
+    expect(getTemplates('trendline')).toEqual({}); // per tool
+    expect(saveTemplate(fib, '   ')).toBeNull();
+    const plain = addDrawing('EUR/USD', { type: 'fib', points: pts });
+    const applied = applyTemplate('EUR/USD', plain.id, getTemplates('fib')['Swing levels']);
+    expect(applied).toMatchObject({ color: '#ff0000', width: 3, dash: 'dotted', levels: [0, 0.5, 1], points: pts });
+    // A template without a style puts the tool's own look back.
+    saveTemplate({ type: 'fib', levels: [0.5] }, 'Half only');
+    expect(applyTemplate('EUR/USD', plain.id, getTemplates('fib')['Half only'])).not.toHaveProperty('color');
+    deleteTemplate('fib', 'Swing levels');
+    expect(Object.keys(getTemplates('fib'))).toEqual(['Half only']);
+  });
+
+  it('drops a bad colour, width or style instead of drawing it', () => {
+    const d = addDrawing('EUR/USD', { type: 'trendline', points: pts, color: 'red', width: 9, dash: 'wavy' });
+    expect(d).not.toHaveProperty('color');
+    expect(d).not.toHaveProperty('width');
+    expect(d).not.toHaveProperty('dash');
   });
 });

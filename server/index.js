@@ -18,6 +18,7 @@ import {
   TF_TO_TV, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES, BACKTEST_MAX_CANDLES, createResubscriber,
 } from './feed.js';
 import { deepCandles, deepInstrument } from './history.js';
+import { recentTicks } from './ticks.js';
 import { decodeEntities, orderFeed, utcUnix } from './newsParse.js';
 import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
 import { brokerStatus, placeOrder } from './broker.js';
@@ -26,7 +27,7 @@ import {
   saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades,
   loadComments, saveComment, loadShots, saveShot, shotCount, saveDrawings, loadDrawings, drawingCount,
 } from './db/store.js';
-import { cleanDrawing } from '../src/utils/drawings.js';
+import { cleanDrawing, footprintFromTicks } from '../src/utils/drawings.js';
 
 const PORT = Number(process.env.TV_PORT || 5178);
 // '::' = dual-stack, so ws://localhost and ws://127.0.0.1 both resolve
@@ -662,6 +663,28 @@ async function handle(req, res) {
       });
     } catch (err) {
       return json(res, 502, { ok: false, error: String(err?.message ?? err) });
+    }
+  }
+
+  // Tick footprints for 1-minute charts: /api/footprint?symbol=XAU/USD&step=0.1&hours=4.
+  // FX and metals only (Dukascopy's ticks); rows sit on multiples of `step`.
+  if (url.pathname === '/api/footprint' && req.method === 'GET') {
+    const symbol = url.searchParams.get('symbol');
+    const step = Number(url.searchParams.get('step'));
+    const hours = Math.min(6, Math.max(0.5, Number(url.searchParams.get('hours')) || 4));
+    if (!symbol || symbol.length > 24 || !(step > 0) || !Number.isFinite(step)) {
+      return json(res, 400, { ok: false, error: 'missing symbol or step' });
+    }
+    try {
+      const instrument = await deepInstrument(symbol, '1m');
+      if (!instrument) return json(res, 404, { ok: false, error: `no tick data for ${symbol} (FX and metals only)` });
+      const ticks = await recentTicks(instrument, hours);
+      const footprints = footprintFromTicks(ticks, 60, step);
+      // A runaway step (too fine for the prices) would make huge rows lists.
+      if (footprints.some((f) => f.rows.length > 400)) return json(res, 400, { ok: false, error: 'step too small for these prices' });
+      return json(res, 200, { ok: true, source: 'dukascopy', ticks: ticks.length, footprints });
+    } catch (err) {
+      return json(res, 502, { ok: false, error: String(err?.message ?? err).slice(0, 200) });
     }
   }
 

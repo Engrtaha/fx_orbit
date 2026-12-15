@@ -22,6 +22,15 @@ export const TOOLS = {
   avwap: { label: 'Anchored VWAP', points: 1, key: 'w' },
 };
 
+// A drawing's own look: colour (#rrggbb), line width 1–4 and line style; none
+// set means the tool's colour in the chart theme, 1.5 px, solid.
+export const LINE_STYLES = ['solid', 'dashed', 'dotted'];
+
+// What a template keeps of a drawing: its look and the tool's own settings
+// (Fib levels, a position's R:R), never where it sits or what it says.
+const TEMPLATE_FIELDS = ['color', 'width', 'dash', 'levels', 'rr'];
+export const templateOf = (d) => Object.fromEntries(TEMPLATE_FIELDS.filter((k) => d[k] != null).map((k) => [k, d[k]]));
+
 // The position tools' reward-to-risk when first placed; dragging the target changes it.
 export const POSITION_RR = 2;
 export const MAX_TEXT = 280;
@@ -43,6 +52,9 @@ export function cleanDrawing(d, symbol = null) {
     points: d.points.map((p) => ({ time: Number(p.time), price: Number(p.price) })),
     createdAt: finite(d.createdAt), updatedAt: finite(d.updatedAt),
   };
+  if (/^#[0-9a-f]{6}$/i.test(String(d.color ?? ''))) out.color = String(d.color).toLowerCase();
+  if ([1, 2, 3, 4].includes(Number(d.width))) out.width = Number(d.width);
+  if (LINE_STYLES.includes(d.dash)) out.dash = d.dash;
   if (d.type === 'text') out.text = String(d.text ?? '').slice(0, MAX_TEXT);
   if (FIB_DEFAULTS[d.type]) out.levels = cleanLevels(d.levels) ?? FIB_DEFAULTS[d.type];
   if (d.type === 'long' || d.type === 'short') {
@@ -307,6 +319,72 @@ export function footprintCandle(candle, periodSec, minuteBars, rowCount = 8, ste
   return { time: candle.time, rows, poc, buy, sell, delta: buy - sell, maxDelta, minDelta, volume: buy + sell, bars: inside.length };
 }
 
+// Footprints from ticks (1m charts, where a candle holds a single 1-minute
+// bar). ticks: [{t: ms, p: mid price}] in time order. Each tick counts as one
+// unit of volume, signed by the tick rule: a tick above the last price is a
+// buy, below a sell, unchanged repeats the last direction (the usual way to
+// guess the aggressor from FX ticks). Rows sit on multiples of `step`.
+export function footprintFromTicks(ticks, periodSec, step) {
+  const out = [];
+  if (!(step > 0) || !(periodSec > 0)) return out;
+  let cur = null;
+  let prev = null;
+  let dir = 0;
+  const finish = () => {
+    if (!cur) return;
+    const keys = [...cur.cells.keys()].sort((a, b) => a - b);
+    const lo = keys[0];
+    const rows = [];
+    for (let k = lo; k <= keys[keys.length - 1]; k++) {
+      const c = cur.cells.get(k) ?? { buy: 0, sell: 0 };
+      rows.push({ lo: k * step, hi: (k + 1) * step, buy: c.buy, sell: c.sell });
+    }
+    markImbalances(rows);
+    let poc = 0;
+    rows.forEach((r, k) => { if (r.buy + r.sell > rows[poc].buy + rows[poc].sell) poc = k; });
+    const buy = rows.reduce((a, r) => a + r.buy, 0);
+    const sell = rows.reduce((a, r) => a + r.sell, 0);
+    out.push({
+      time: cur.time, rows, poc, buy, sell, delta: buy - sell, maxDelta: cur.max, minDelta: cur.min,
+      volume: buy + sell, bars: cur.n, high: cur.high, low: cur.low,
+    });
+  };
+  for (const { t, p } of ticks) {
+    if (!Number.isFinite(p)) continue;
+    const time = Math.floor(t / 1000 / periodSec) * periodSec;
+    if (!cur || cur.time !== time) {
+      finish();
+      cur = { time, cells: new Map(), run: 0, max: 0, min: 0, n: 0, high: p, low: p };
+    }
+    if (prev != null && p !== prev) dir = p > prev ? 1 : -1;
+    prev = p;
+    const k = Math.floor(p / step + 1e-9);
+    const c = cur.cells.get(k) ?? { buy: 0, sell: 0 };
+    // Before the first price change the side is unknown: half each.
+    const b = dir > 0 ? 1 : dir < 0 ? 0 : 0.5;
+    c.buy += b;
+    c.sell += 1 - b;
+    cur.cells.set(k, c);
+    cur.run += 2 * b - 1;
+    cur.max = Math.max(cur.max, cur.run);
+    cur.min = Math.min(cur.min, cur.run);
+    cur.n += 1;
+    cur.high = Math.max(cur.high, p);
+    cur.low = Math.min(cur.low, p);
+  }
+  finish();
+  return out;
+}
+
+// Ticks come from another feed than the chart's candles (a few cents apart on
+// gold): shift a tick footprint by whole rows so its middle sits on the
+// candle's middle.
+export function alignFootprint(fp, candle, step) {
+  const shift = Math.round(((candle.high + candle.low) / 2 - (fp.high + fp.low) / 2) / step) * step;
+  if (!shift) return fp;
+  return { ...fp, rows: fp.rows.map((r) => ({ ...r, lo: r.lo + shift, hi: r.hi + shift })) };
+}
+
 // A round row size near `raw` (1, 2, 2.5 or 5 times a power of ten), so
 // footprint rows sit on readable prices.
 export function niceStep(raw) {
@@ -403,6 +481,6 @@ export function compactVolume(v) {
   if (a >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
   if (a >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
   if (a >= 10) return String(Math.round(v));
-  if (a >= 1) return v.toFixed(1);
+  if (a >= 1) return Number.isInteger(v) ? String(v) : v.toFixed(1); // tick counts are whole
   return v.toPrecision(2).replace(/\.?0+$/, '');
 }

@@ -12,12 +12,13 @@ import {
 // Anchored VWAP bands, in standard deviations: ±1 filled, ±2 dashed (the
 // bands TradingView's Anchored VWAP draws by default).
 const AVWAP_BANDS = [1, 2];
+const DASHES = { solid: [], dashed: [6, 4], dotted: [1.5, 3] };
 
 const COLORS = {
   trendline: '#22d3ee',
   ray: '#a78bfa',
   hline: '#38bdf8',
-  rectangle: 'rgba(34, 211, 238, 0.9)',
+  rectangle: '#22d3ee',
   fibCircle: '#fbbf24',
   fib: '#f59e0b',
   volumeProfile: '#94a3b8',
@@ -34,7 +35,7 @@ const THEMES = {
   },
   light: {
     colors: {
-      ...COLORS, trendline: '#0891b2', ray: '#7c3aed', hline: '#0284c7', rectangle: 'rgba(8, 145, 178, 0.9)',
+      ...COLORS, trendline: '#0891b2', ray: '#7c3aed', hline: '#0284c7', rectangle: '#0891b2',
       fibCircle: '#d97706', fib: '#b45309', volumeProfile: '#64748b', text: '#0f172a', avwap: '#db2777',
     },
     ink: '#0f172a', muted: '#475569', tag: 'rgba(255, 255, 255, 0.95)', cell: '#ffffff',
@@ -47,6 +48,9 @@ const ALERT = '#fbbf24';
 const FONT = "10px 'JetBrains Mono', monospace";
 const BOLD = "bold 10px 'JetBrains Mono', monospace";
 const TEXT_FONT = "12px 'Inter', system-ui, sans-serif";
+
+// A tool's own colour in a theme (#rrggbb), for the colour picker.
+export const toolColor = (type, theme) => (THEMES[theme] ?? THEMES.dark).colors[type] ?? '#22d3ee';
 
 export class DrawingsPrimitive {
   // getVolumeBars: the displayed bars with volume (the series holds OHLC only).
@@ -136,10 +140,11 @@ export class DrawingsPrimitive {
         const selected = d.id != null && d.id === this.selectedId;
         const g = { handles: pts.map((p, k) => ({ ...p, part: `p${k}` })) };
         ctx.globalAlpha = d === this.preview ? 0.6 : 1;
-        ctx.strokeStyle = this.pal.colors[d.type];
-        ctx.fillStyle = this.pal.colors[d.type];
-        ctx.lineWidth = selected ? 2.5 : 1.5;
-        ctx.setLineDash([]);
+        const color = d.color ?? this.pal.colors[d.type];
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = (d.width ?? 1.5) + (selected ? 1 : 0);
+        ctx.setLineDash(DASHES[d.dash] ?? []);
         if (d.type === 'trendline') { this.line(ctx, p1, p2); g.segments = [[p1, p2]]; }
         else if (d.type === 'ray') g.segments = [this.ray(ctx, p1, p2, mediaSize)];
         else if (d.type === 'hline') this.hline(ctx, d, p1, mediaSize, g);
@@ -152,8 +157,9 @@ export class DrawingsPrimitive {
         else if (d.type === 'avwap') this.avwap(ctx, d, x, y, g);
         if (d.alert?.armed) this.bell(ctx, d.type === 'hline' ? { x: mediaSize.width - 90, y: p1.y } : p2);
         // Handles: dots normally, squares on the selected drawing.
+        ctx.setLineDash([]);
         for (const h of g.handles) {
-          ctx.fillStyle = this.pal.colors[d.type];
+          ctx.fillStyle = color;
           ctx.beginPath();
           if (selected) ctx.rect(h.x - 4, h.y - 4, 8, 8); else ctx.arc(h.x, h.y, 2.5, 0, Math.PI * 2);
           ctx.fill();

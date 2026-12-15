@@ -446,3 +446,40 @@ test('Fibonacci tools: place a retracement, edit its levels, make them the defau
   await expect.poll(async () => (await saved()).at(-1).levels).toEqual([0, 0.5, 0.618, 1, 2.618]);
   expect(errors).toEqual([]);
 });
+
+test('drawing templates: style a trendline, save it by name, apply it to another', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1280, height: 1300 });
+  await page.goto('/#/charts');
+  const chart = page.locator('.chart-wrap');
+  await expect(chart).toBeVisible();
+  await page.waitForTimeout(1500);
+  const box = await chart.boundingBox();
+  const at = (fx, fy) => ({ x: box.x + box.width * fx, y: box.y + box.height * fy });
+  const painted = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const saved = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('fxorbit-drawings'))).flat().filter((d) => !d.deleted));
+  const line = async (y) => {
+    await page.keyboard.press('t');
+    await page.mouse.click(at(0.2, y).x, at(0.2, y).y);
+    await page.mouse.click(at(0.5, y).x, at(0.5, y).y);
+    await painted();
+    await page.mouse.click(at(0.35, y).x, at(0.35, y).y); // select it
+  };
+  await line(0.3);
+  const edit = page.locator('.draw-edit');
+  await expect(edit).toContainText('Trendline');
+  await edit.getByLabel('Colour').fill('#ff8800');
+  await edit.getByLabel('Line width').selectOption('3');
+  await edit.getByLabel('Line style').selectOption('dashed');
+  await edit.getByRole('button', { name: 'Save as template…' }).click();
+  await edit.getByLabel('Template name').fill('Orange support');
+  await edit.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('.draw-note')).toContainText('Saved "Orange support"');
+  await page.keyboard.press('Escape');
+  await line(0.6);
+  await expect(edit).toContainText('Trendline');
+  await edit.getByLabel('Templates').selectOption('Orange support');
+  await expect.poll(async () => (await saved()).at(-1)).toMatchObject({ color: '#ff8800', width: 3, dash: 'dashed' });
+  await chart.screenshot({ path: 'test-results/templates.png' });
+  expect(errors).toEqual([]);
+});

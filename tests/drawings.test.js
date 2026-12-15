@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   anchoredVwap, cleanDrawing, compactVolume, cumulativeDelta, distToSegment, dragDrawing, footprintCandle, hitTest,
-  linePriceAt, logicalToTime, markImbalances, niceStep, snapToBar, parseLevels, cleanLevels, fibPrice, FIB_LEVELS, FIB_CIRCLE_LEVELS, positionLevels, rrForTarget, sessionStart, sessionVwap, splitVolume,
+  linePriceAt, logicalToTime, markImbalances, niceStep, snapToBar, parseLevels, footprintFromTicks, alignFootprint, cleanLevels, fibPrice, FIB_LEVELS, FIB_CIRCLE_LEVELS, positionLevels, rrForTarget, sessionStart, sessionVwap, splitVolume,
   timeToLogical, tradingClock, volumeProfile,
 } from '../src/utils/drawings.js';
 
@@ -88,11 +88,38 @@ describe('footprint', () => {
     expect([niceStep(0.00037), niceStep(0.0021), niceStep(0.024), niceStep(7), niceStep(0)]).toEqual([0.0005, 0.0025, 0.025, 10, null]);
   });
 
+  it('builds 1-minute footprints from ticks by the tick rule', () => {
+    const tk = (sec, p) => ({ t: sec * 1000, p });
+    const fps = footprintFromTicks([
+      tk(60, 10.0), // first tick: side unknown, half each
+      tk(61, 10.2), // up: buy
+      tk(62, 10.2), // unchanged: buy again
+      tk(63, 10.1), // down: sell
+      tk(125, 10.3), // next minute, up: buy
+    ], 60, 0.1);
+    expect(fps.map((f) => f.time)).toEqual([60, 120]);
+    const [a, b] = fps;
+    expect(a).toMatchObject({ buy: 2.5, sell: 1.5, delta: 1, volume: 4, bars: 4, high: 10.2, low: 10 });
+    expect(a.rows.map((r) => [+r.lo.toFixed(1), r.buy, r.sell])).toEqual([[10, 0.5, 0.5], [10.1, 0, 1], [10.2, 2, 0]]);
+    expect(a.maxDelta).toBe(2); // 0, +1, +2, then +1
+    expect(a.rows[a.poc].lo).toBeCloseTo(10.2, 9);
+    expect(b).toMatchObject({ buy: 1, sell: 0 });
+    expect(footprintFromTicks([tk(1, 1)], 60, 0)).toEqual([]);
+  });
+
+  it('shifts a tick footprint by whole rows onto the chart candle', () => {
+    const fp = { high: 10.2, low: 10.0, rows: [{ lo: 10.0, hi: 10.1 }, { lo: 10.1, hi: 10.2 }] };
+    const moved = alignFootprint(fp, { high: 10.5, low: 10.3 }, 0.1); // the chart's feed sits 0.3 higher
+    expect(moved.rows.map((r) => +r.lo.toFixed(1))).toEqual([10.3, 10.4]);
+    expect(alignFootprint(fp, { high: 10.21, low: 10.01 }, 0.1)).toBe(fp); // under half a row: left alone
+  });
+
   it('prints volumes short', () => {
     expect(compactVolume(1234)).toBe('1.2k');
     expect(compactVolume(-2500000)).toBe('-2.5M');
     expect(compactVolume(42.4)).toBe('42');
     expect(compactVolume(0.0042)).toBe('0.0042');
+    expect([compactVolume(5), compactVolume(2.5)]).toEqual(['5', '2.5']);
   });
 });
 

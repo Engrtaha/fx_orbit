@@ -7,7 +7,7 @@
 // already has; any local edit drops it (cleanDrawing does not keep it), which
 // is how the sync knows what to push, whatever the clocks say.
 
-import { FIB_DEFAULTS, cleanDrawing, cleanLevels } from '../utils/drawings';
+import { FIB_DEFAULTS, TOOLS, cleanDrawing, cleanLevels, templateOf } from '../utils/drawings';
 
 export const DRAWINGS_KEY = 'fxorbit-drawings';
 const MAX_PER_SYMBOL = 200;
@@ -89,6 +89,47 @@ export function setFibDefaults(type, levels) {
     all[type] = cleanLevels(levels) ?? undefined;
     localStorage.setItem(FIB_KEY, JSON.stringify(all));
   } catch { /* storage blocked: the standard levels stay */ }
+}
+
+// ── Templates: a drawing's look and settings saved under a name, per tool ───
+const TEMPLATES_KEY = 'fxorbit-drawing-templates';
+const MAX_TEMPLATES = 30;
+const readTemplates = () => {
+  try { return JSON.parse(localStorage.getItem(TEMPLATES_KEY)) ?? {}; } catch { return {}; }
+};
+
+// { name: settings } for one tool, names in the order saved.
+export function getTemplates(type) {
+  const t = readTemplates()[type];
+  return t && typeof t === 'object' && !Array.isArray(t) ? t : {};
+}
+
+// Saves (or overwrites) the template `name` from drawing `d`. Returns the
+// cleaned name, or null for an empty name or a full list.
+export function saveTemplate(d, name) {
+  const n = String(name ?? '').trim().slice(0, 40);
+  if (!n || !TOOLS[d?.type]) return null;
+  const all = readTemplates();
+  const mine = { ...(all[d.type] ?? {}) };
+  if (!(n in mine) && Object.keys(mine).length >= MAX_TEMPLATES) return null;
+  mine[n] = templateOf(d);
+  all[d.type] = mine;
+  try { localStorage.setItem(TEMPLATES_KEY, JSON.stringify(all)); } catch { return null; }
+  return n;
+}
+
+export function deleteTemplate(type, name) {
+  const all = readTemplates();
+  if (!all[type]) return;
+  delete all[type][name];
+  try { localStorage.setItem(TEMPLATES_KEY, JSON.stringify(all)); } catch { /* storage blocked */ }
+}
+
+// Puts a template onto a drawing (through cleanDrawing, so a bad saved value
+// is dropped, not drawn). A style the template does not set goes back to the
+// tool's own.
+export function applyTemplate(symbol, id, settings) {
+  return updateDrawing(symbol, id, { color: undefined, width: undefined, dash: undefined, ...settings });
 }
 
 export function addDrawing(symbol, d) {

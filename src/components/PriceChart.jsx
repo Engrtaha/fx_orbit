@@ -14,14 +14,16 @@ import {
 import { loadSettings, saveSettings, subscribeSettings } from '../data/settings';
 import { isReversalBook, rrLabel, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 import { fetchBacktestBars, fetchTvHistory } from '../data/tvClient';
+import { fetchJson } from '../utils/http';
 import {
-  FIB_DEFAULTS, MAX_TEXT, TOOLS, parseLevels, cumulativeDelta, dragDrawing, footprintCandle, logicalToTime, niceStep, positionLevels, sessionVwap, snapToBar,
+  FIB_DEFAULTS, LINE_STYLES, MAX_TEXT, TOOLS, alignFootprint, parseLevels, cumulativeDelta, dragDrawing, footprintCandle, logicalToTime, niceStep, positionLevels, sessionVwap, snapToBar,
 } from '../utils/drawings';
 import {
-  addDrawing, clearDrawings, getDrawings, removeDrawing, setFibDefaults, subscribeDrawings, undoDrawing, updateDrawing,
+  addDrawing, applyTemplate, clearDrawings, deleteTemplate, getDrawings, getTemplates, removeDrawing, saveTemplate, setFibDefaults,
+  subscribeDrawings, undoDrawing, updateDrawing,
 } from '../data/drawingsStore';
 import { alertClock } from '../data/drawingAlerts';
-import { DrawingsPrimitive } from './chartDrawings';
+import { DrawingsPrimitive, toolColor } from './chartDrawings';
 import ChecklistDialog from './ChecklistDialog';
 import { Badges, Delta } from './shared';
 
@@ -177,6 +179,37 @@ const describePosition = (d) => {
   ];
 };
 
+// The edit bar's template controls: pick a saved template (applies it), save
+// the drawing's look and settings under a name, delete the one picked.
+function TemplateMenu({ drawing, pick, naming, onPick, onName, onSave, onDelete }) {
+  const names = Object.keys(getTemplates(drawing.type));
+  if (naming != null) {
+    return (
+      <span className="draw-tpl">
+        <input className="draw-tpl-name" aria-label="Template name" placeholder="Template name" maxLength={40} autoFocus
+          value={naming} onChange={(e) => onName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') onSave(); if (e.key === 'Escape') onName(null); }} />
+        <button type="button" className="draw-btn on" onClick={onSave}>Save</button>
+        <button type="button" className="draw-btn" onClick={() => onName(null)}>Cancel</button>
+      </span>
+    );
+  }
+  return (
+    <span className="draw-tpl">
+      <select className="draw-select" aria-label="Templates" title="Apply a saved template"
+        value={names.includes(pick) ? pick : ''} onChange={(e) => e.target.value && onPick(e.target.value)}>
+        <option value="">{names.length ? 'Templates…' : 'No templates'}</option>
+        {names.map((n) => <option key={n} value={n}>{n}</option>)}
+      </select>
+      <button type="button" className="draw-btn" onClick={() => onName(pick && names.includes(pick) ? pick : '')}
+        title="Save this drawing's colour, width, style and settings under a name">Save as template…</button>
+      {names.includes(pick) && (
+        <button type="button" className="draw-btn" onClick={onDelete} title={`Delete the template "${pick}"`}>Delete template</button>
+      )}
+    </span>
+  );
+}
+
 // compact: a cell of the multi-chart layout (no countdown row, no stat tiles).
 export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compact = false, toolbarExtra = null }) {
   const containerRef = useRef(null);
@@ -224,6 +257,12 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
   const [vwapStatus, setVwapStatus] = useState('');
   const [message, setMessage] = useState('');
   const [showKeys, setShowKeys] = useState(false);
+  // Templates in the edit bar: the one last picked, and the name being typed (null: not saving).
+  const [tplPick, setTplPick] = useState('');
+  const [tplName, setTplName] = useState(null);
+  const [tplVersion, setTplVersion] = useState(0);
+  const [tplFor, setTplFor] = useState(null);
+  if (tplFor !== selectedId) { setTplFor(selectedId); setTplPick(''); setTplName(null); }
   const [chartTheme, setChartTheme] = useState(() => (loadSettings().chartTheme === 'light' ? 'light' : 'dark'));
   useEffect(() => subscribeSettings((next) => setChartTheme(next.chartTheme === 'light' ? 'light' : 'dark')), []);
   const [trading, setTrading] = useState(null); // the position drawing in the checklist dialog
@@ -676,7 +715,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     const prim = primRef.current;
     const cs = candleRef.current;
     if (!prim || !cs) return undefined;
-    if (!footprintOn || tf === '1m') {
+    if (!footprintOn) {
       prim.set({ footprint: null });
       showCvd(null);
       cs.applyOptions(CANDLE_SOLID);
@@ -684,39 +723,82 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       return undefined;
     }
     let cancelled = false;
+    // One row size for every candle (about `rows` in a typical one), so rows
+    // sit on the same prices across candles.
+    const stepFor = (candles, rows) => {
+      const ranges = candles.slice(-300).map((c) => c.high - c.low).filter((r) => r > 0).sort((a, b) => a - b);
+      return niceStep((ranges[Math.floor(ranges.length / 2)] ?? 0) / rows);
+    };
+    const clear = (status) => {
+      prim.set({ footprint: null });
+      showCvd(null);
+      cs.applyOptions(CANDLE_SOLID);
+      volRef.current?.applyOptions({ visible: true });
+      setFpStatus(status);
+    };
+    const show = (map, status) => {
+      prim.set({ footprint: map });
+      cs.applyOptions(CANDLE_HIDDEN);
+      volRef.current?.applyOptions({ visible: false }); // the statistics table takes the volume strip
+      showCvd(cumulativeDelta([...map.values()].sort((a, b) => a.time - b.time)));
+      setFpStatus(status);
+    };
+    const NEEDS_BARS = 'Footprint needs real bars — connect the TradingView bridge (Settings).';
+
+    // 1m: a candle is a single 1-minute bar, so its footprint comes from the
+    // ticks inside it (the bridge's /api/footprint, Dukascopy, FX and metals),
+    // shifted onto the chart's candles (another feed, a few cents apart).
+    if (tf === '1m') {
+      let busy = false;
+      const loadTicks = async () => {
+        if (busy || cancelled) return;
+        if (!isLiveTf(symbol, tf)) { clear(NEEDS_BARS); return; }
+        const candles = cs.data();
+        const step = stepFor(candles, 10);
+        if (!step) return;
+        busy = true;
+        try {
+          const base = (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
+          const r = await fetchJson(`${base}/api/footprint?symbol=${encodeURIComponent(symbol)}&step=${step}&hours=4`, { timeoutMs: 60_000 });
+          if (cancelled) return;
+          const byTime = new Map(r.footprints.map((f) => [f.time, f]));
+          const map = new Map();
+          for (const c of cs.data()) {
+            const fp = byTime.get(c.time);
+            if (fp) map.set(c.time, alignFootprint(fp, c, step));
+          }
+          show(map, `Footprint: ${map.size} one-minute candles from ${r.ticks.toLocaleString()} ticks (Dukascopy, last 4 hours; `
+            + 'each tick counts once, buy or sell by the tick rule) · zoom in to see the rows');
+        } catch (err) {
+          if (!cancelled) clear(`1m footprint needs tick data from the bridge: ${err.message}.`);
+        } finally {
+          busy = false;
+        }
+      };
+      void loadTicks();
+      const id = setInterval(() => { void loadTicks(); }, 10_000);
+      return () => { cancelled = true; clearInterval(id); };
+    }
+
     let minutes = [];
     let source = '';
     // Re-run on a timer as well as on load: the bars can turn live (or the feed
     // drop) after the 1-minute history arrived, and the forming candle's delta
     // moves every minute. Each run also refreshes the status line.
     const compute = () => {
-      if (!isLiveTf(symbol, tf)) {
-        prim.set({ footprint: null });
-        showCvd(null);
-        cs.applyOptions(CANDLE_SOLID);
-        volRef.current?.applyOptions({ visible: true });
-        setFpStatus('Footprint needs real bars — connect the TradingView bridge (Settings).');
-        return;
-      }
+      if (!isLiveTf(symbol, tf)) { clear(NEEDS_BARS); return; }
       const merged = new Map(minutes.map((b) => [b.time, b]));
       for (const b of engine.liveCandles(symbol, '1m') ?? []) merged.set(b.time, b);
       const mins = [...merged.values()].sort((a, b) => a.time - b.time);
       const period = tfPeriodMs(tf) / 1000;
-      // One row size for every candle (about 14 rows in a typical one), so
-      // rows sit on the same prices across candles.
       const candles = cs.data();
-      const ranges = candles.slice(-300).map((c) => c.high - c.low).filter((r) => r > 0).sort((a, b) => a - b);
-      const step = niceStep((ranges[Math.floor(ranges.length / 2)] ?? 0) / 14);
+      const step = stepFor(candles, 14);
       const map = new Map();
       for (const c of candles) {
         const fp = footprintCandle(c, period, mins, 8, step);
         if (fp) map.set(c.time, fp);
       }
-      prim.set({ footprint: map });
-      cs.applyOptions(CANDLE_HIDDEN);
-      volRef.current?.applyOptions({ visible: false }); // the statistics table takes the volume strip
-      showCvd(cumulativeDelta([...map.values()].sort((a, b) => a.time - b.time)));
-      setFpStatus(`Footprint: ${map.size} candles from ${mins.length.toLocaleString()} one-minute bars (${source}) · `
+      show(map, `Footprint: ${map.size} candles from ${mins.length.toLocaleString()} one-minute bars (${source}) · `
         + 'CVD below covers the same candles · zoom in to see the rows');
     };
     fetchBacktestBars(loadSettings().tvBackendUrl, symbol, '1m', { deep: false, count: 5000 })
@@ -815,7 +897,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     ? `${TOOLS[tool].label}: ${TOOLS[tool].points > 1 ? 'click the first point, then the second' : 'click a point'} · Esc cancels`
     : message
       || (showKeys ? KEYS_HELP : '')
-      || (footprintOn ? (tf === '1m' ? 'Footprint needs a timeframe above 1m: each candle is built from the 1-minute bars inside it.' : fpStatus) : '')
+      || (footprintOn ? fpStatus : '')
       || (vwapOn ? vwapStatus : '')
       || `${drawings.length} drawing${drawings.length === 1 ? '' : 's'} on ${symbol}${drawings.length ? ' · click one to edit it' : ''}`;
 
@@ -926,6 +1008,36 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         {selected && !tool && (
           <div className="draw-edit" role="group" aria-label={`Selected ${TOOLS[selected.type].label}`}>
             <b>{TOOLS[selected.type].label}</b>
+            <input type="color" className="draw-color" aria-label="Colour" title="Colour"
+              value={selected.color ?? toolColor(selected.type, chartTheme)}
+              onChange={(e) => updateDrawing(symbol, selected.id, { color: e.target.value })} />
+            <select className="draw-select" aria-label="Line width" title="Line width" value={selected.width ?? ''}
+              onChange={(e) => updateDrawing(symbol, selected.id, { width: e.target.value ? Number(e.target.value) : undefined })}>
+              <option value="">Width</option>
+              {[1, 2, 3, 4].map((w) => <option key={w} value={w}>{w} px</option>)}
+            </select>
+            <select className="draw-select" aria-label="Line style" title="Line style" value={selected.dash ?? 'solid'}
+              onChange={(e) => updateDrawing(symbol, selected.id, { dash: e.target.value })}>
+              {LINE_STYLES.map((d) => <option key={d} value={d}>{d[0].toUpperCase() + d.slice(1)}</option>)}
+            </select>
+            <TemplateMenu key={`${selected.type}:${tplVersion}`} drawing={selected} pick={tplPick} naming={tplName}
+              onPick={(name) => {
+                setTplPick(name);
+                const t = getTemplates(selected.type)[name];
+                if (t) { applyTemplate(symbol, selected.id, t); setMessage(`Template "${name}" applied.`); }
+              }}
+              onName={setTplName}
+              onSave={() => {
+                const n = saveTemplate(selected, tplName);
+                if (!n) { setMessage('Give the template a name (at most 30 templates per tool).'); return; }
+                setTplName(null); setTplPick(n); setTplVersion((v) => v + 1);
+                setMessage(`Saved "${n}" for ${TOOLS[selected.type].label.toLowerCase()}s.`);
+              }}
+              onDelete={() => {
+                deleteTemplate(selected.type, tplPick);
+                setMessage(`Template "${tplPick}" deleted.`);
+                setTplPick(''); setTplVersion((v) => v + 1);
+              }} />
             {FIB_DEFAULTS[selected.type] && (
               <>
                 <label className="draw-levels">

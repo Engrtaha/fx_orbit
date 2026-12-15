@@ -78,6 +78,11 @@ server-side.
   with yours. A retracement has 1 at the first point and 0 at the second, as on
   TradingView (drawn low to high, 0.618 is the 61.8% pullback from the high).
 - **White or dark chart**: the sun/moon button on the chart toolbar; remembered.
+- **Drawing look and templates**: a selected drawing's bar sets its colour,
+  line width and style. *Save as template…* keeps that look plus the tool's
+  own settings (Fib levels, a position's R:R) under any name; pick a template
+  from the list to apply it to the selected drawing of the same tool. Templates
+  are kept per tool in this browser.
 - **Keyboard shortcuts** on the chart last clicked: T trendline, Y ray,
   H horizontal line, R rectangle, G fib retracement, C fib circle, V volume profile, N note,
   L long, S short, W anchored VWAP, F footprint, A VWAP, Del delete, Ctrl+Z undo,
@@ -113,8 +118,12 @@ server-side.
   shows the cumulative delta, reset at 17:00 New York. Built from the 1-minute
   bars inside each candle by where each minute closed in its range, an
   estimate: FX/CFD volume is tick volume, not exchange order flow. Needs the
-  bridge (real bars) and a timeframe above 1m; covers the last ~3.5 days; zoom
-  in for numbers.
+  bridge (real bars); covers the last ~3.5 days; zoom in for numbers. On 1m a
+  candle is a single 1-minute bar, so its footprint comes from the ticks inside
+  it instead: Dukascopy's ticks for the last 4 hours (FX and metals only), each
+  tick one unit of volume, buy or sell by the tick rule (uptick buy, downtick
+  sell), shifted by whole rows onto the chart's candles because the two feeds
+  sit a few cents apart.
 - **VWAP**: session VWAP (resets at 17:00 New York) from the toolbar, and
   anchored VWAP as a drawing: click a bar to anchor it (it snaps to the bar,
   drag it to move the anchor); it runs to the latest bar with ±1σ (filled) and

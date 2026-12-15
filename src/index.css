@@ -1699,6 +1699,14 @@ select.inp { appearance: none; cursor: pointer; }
 }
 .draw-rr { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
 .draw-levels { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.draw-color { width: 26px; height: 22px; padding: 0; border: 1px solid var(--border-strong); border-radius: 5px; background: none; cursor: pointer; }
+.draw-select, .draw-tpl-name {
+  font: 11px var(--ui); color: var(--ink); background: rgba(3, 6, 12, 0.6);
+  border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 5px;
+}
+.draw-tpl-name { width: 150px; }
+.draw-tpl { display: inline-flex; align-items: center; gap: 6px; }
+.draw-color:focus-visible, .draw-select:focus-visible, .draw-tpl-name:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 .draw-levels input {
   width: 260px; font: 11px var(--mono); color: var(--ink); background: rgba(3, 6, 12, 0.6);
   border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 6px;
