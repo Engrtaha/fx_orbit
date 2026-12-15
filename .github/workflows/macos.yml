@@ -1,0 +1,33 @@
+name: macOS
+
+# The browser tests in WebKit (Safari's engine) on macOS: once a day rather than
+# on every push, as a Mac runner can take 10+ minutes to be free. Run it by hand
+# (Actions → macOS → Run workflow) after a change to scrolling or layout.
+on:
+  schedule:
+    - cron: '17 1 * * *' # 01:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-macos:
+    runs-on: macos-latest
+    env:
+      PW_WEBKIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install webkit
+      - run: npx playwright test --project=webkit --workers=2 # 3 cores, and no one is waiting
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-results-webkit
+          path: test-results/
+          retention-days: 7
