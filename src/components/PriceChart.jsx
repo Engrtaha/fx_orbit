@@ -359,6 +359,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     let down = null;
     let drag = null;
     const stop = (e) => { e.stopPropagation(); e.preventDefault(); };
+    // Touch the style only when the cursor changes, not on every mouse move.
+    const cursor = (c) => { if (el.style.cursor !== c) el.style.cursor = c; };
     // The floating edit bar sits inside the chart: its clicks are not chart clicks.
     const onBar = (e) => !!e.target?.closest?.('.draw-edit');
     const onDown = (e) => {
@@ -423,9 +425,9 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         prim.set({ drawings: drawingsRef.current.map((d) => (d.id === drag.id ? drag.moved : d)) });
         return;
       }
-      if (onBar(e)) { el.style.cursor = ''; return; }
+      if (onBar(e)) { cursor(''); return; }
       if (toolRef.current) {
-        el.style.cursor = '';
+        cursor('');
         if (!pendingRef.current) return;
         const p = inPane(e);
         const pt = p ? pointAt(p) : null;
@@ -434,7 +436,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       }
       const p = inPane(e);
       const hit = p && e.buttons === 0 ? prim.hit(p) : null;
-      el.style.cursor = hit ? (hit.part === 'body' ? 'move' : 'grab') : '';
+      cursor(hit ? (hit.part === 'body' ? 'move' : 'grab') : '');
     };
     el.addEventListener('pointerdown', onDown, true);
     el.addEventListener('pointerup', onUp, true);

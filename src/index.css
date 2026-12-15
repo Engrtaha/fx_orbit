@@ -1067,6 +1067,8 @@ table.watch { width: 100%; border-collapse: collapse; }
   align-items: stretch;
 }
 .active-strat .chart-panel { min-height: 480px; }
+/* The drawing toolbar takes two rows: keep a chart's worth of room under it. */
+.active-strat .chart-wrap { min-height: 340px; }
 .active-analysis { padding: 22px; display: flex; flex-direction: column; gap: 13px; overflow-y: auto; }
 .active-eyebrow {
   display: flex; align-items: center; gap: 10px;

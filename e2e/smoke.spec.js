@@ -153,15 +153,17 @@ test('imports an MT5 report into History without changing the paper balance', as
 <tr><td>2026.12.01 08:00:05</td><td>51234</td><td>EURUSD</td><td>buy</td><td>0.10</td><td>1.08500</td><td>1.08300</td><td>1.08900</td><td>2026.12.01 11:30:00</td><td>1.08900</td><td>-0.70</td><td>0.00</td><td>40.00</td></tr></table>`;
   // MT5 writes its report as UTF-16 with a byte-order mark.
   const buffer = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(report, 'utf16le')]);
+  // The page is loaded on first visit: read the balance once it is drawn.
+  const balance = async () => (await page.locator('.main').innerText()).match(/\$[\d,]+\.\d{2}/)?.[0];
   await page.goto('/#/portfolio');
-  const balance = await page.locator('.main').innerText();
-  const before = balance.match(/\$[\d,]+\.\d{2}/)?.[0];
+  await expect.poll(balance, { timeout: 15_000 }).toBeTruthy();
+  const before = await balance();
   await page.goto('/#/history');
   await page.locator('.hist-import input[type=file]').setInputFiles({ name: 'ReportHistory.html', mimeType: 'text/html', buffer });
   await expect(page.locator('.hist-import')).toContainText('Imported 1 closed trade');
   await expect(page.locator('table.watch')).toContainText('MT-51234');
   await page.goto('/#/portfolio');
-  expect((await page.locator('.main').innerText()).match(/\$[\d,]+\.\d{2}/)?.[0]).toBe(before);
+  await expect.poll(balance, { timeout: 15_000 }).toBe(before);
 });
 
 test('bar replay: load history, buy, step until the target, see the result', async ({ page }) => {
@@ -297,6 +299,9 @@ test('drawings: select, drag, delete, notes, alerts and the position tool, by mo
   await expect(note).toContainText('1 drawing');
   const [line] = await saved();
   expect(line.type).toBe('hline');
+  // A drawing is clickable once painted (the next animation frame).
+  const painted = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await painted();
 
   // Click it elsewhere along its length: selected. Drag it down: it moves, keeps its time.
   await page.mouse.click(at(0.3, 0.4).x, at(0.3, 0.4).y);
@@ -334,6 +339,7 @@ test('drawings: select, drag, delete, notes, alerts and the position tool, by mo
   await page.mouse.click(at(0.55, 0.5).x, at(0.55, 0.5).y);
   await page.mouse.click(at(0.7, 0.58).x, at(0.7, 0.58).y);
   await expect(note).toContainText('2 drawings');
+  await painted();
   const pos = (await saved()).find((d) => d.type === 'long');
   expect(pos.rr).toBe(2);
   await page.mouse.click(at(0.62, 0.54).x, at(0.62, 0.54).y); // inside the stop zone
