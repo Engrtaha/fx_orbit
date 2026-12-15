@@ -72,3 +72,39 @@ test('a closed paper trade from the archive shows in the P&L calendar', async ({
   await expect(page.locator(`.hm-cal-grid td[aria-label^="${today}"]`)).toContainText('+$20.00');
   expect(errors).toEqual([]);
 });
+
+test('EMA cross: 9 and 26 on real bars, lengths can be changed and are remembered', async ({ page, context }) => {
+  const errors = watchErrors(page);
+  await start(page, context, { defaultPair: 'EUR/USD', chartLayers: [] });
+  await page.setViewportSize({ width: 1400, height: 1100 });
+  await page.goto('/#/charts');
+  await expect(page.locator('.chart-sim')).toHaveCount(0, { timeout: 20_000 });
+  const short = page.getByLabel('Short EMA length');
+  const long = page.getByLabel('Long EMA length');
+  await expect(short).toHaveValue('9');
+  await expect(long).toHaveValue('26');
+  await expect(page.locator('.ema-pick')).toContainText(/(Up|Down)trend/);
+  await page.locator('.chart-wrap').first().screenshot({ path: 'test-results/live-ema.png' });
+  const saved = () => page.evaluate(() => { const s = JSON.parse(localStorage.getItem('fxorbit-settings')); return [s.emaShort, s.emaLong, s.emaCross]; });
+  await long.fill('50');
+  await short.fill('12');
+  await expect.poll(saved).toEqual([12, 50, true]);
+  await short.fill('80'); // above the long one: not applied, put back on leaving the box
+  await short.blur();
+  await expect(short).toHaveValue('12');
+  expect(await saved()).toEqual([12, 50, true]);
+  // Another timeframe: the lines move to its bars.
+  await page.locator('.tf-tab', { hasText: /^4H$/ }).first().click();
+  await expect(page.locator('.chart-sim')).toHaveCount(0, { timeout: 20_000 });
+  await page.waitForTimeout(1000);
+  await page.locator('.chart-wrap').first().screenshot({ path: 'test-results/live-ema-4h.png' });
+  await page.locator('.chart-head').first().click(); // out of the boxes: E is a chart key
+  await page.keyboard.press('e');
+  await expect(short).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'EMA cross' })).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'EMA cross' }).click();
+  await expect(short).toHaveValue('12');
+  await expect(long).toHaveValue('50');
+  expect(errors).toEqual([]);
+});

@@ -143,6 +143,14 @@ server-side.
   ±2σ (dashed) standard-deviation bands and its value on the price axis, as on
   TradingView. Tick volume again. VWAP, anchored VWAP and the
   volume profile draw nothing on simulated bars (their volume is made up).
+- **EMA cross** (chart toolbar, or E; on by default and remembered): two
+  exponential moving averages of the close, 9 (blue) and 26 (orange) bars, as
+  TradingView's EMA Cross. Short above long reads as an uptrend, below as a
+  downtrend (shown beside the button); a dot marks each cross on a closed bar.
+  Type other lengths in the two boxes (1 to 200, short below long); they apply to
+  every chart. Switched off, the chart shows its single EMA 20 again. The chart
+  holds about 300 bars, so a long length can differ slightly from TradingView's.
+  Display only: strategies keep their own 9/21 EMA rule.
 - **Multi-chart layout**: one, two or four charts on the Charts page, each with
   its own instrument and timeframe; the layout is remembered. In a two or four
   chart layout the crosshair is linked: hover one chart and the others show the

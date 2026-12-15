@@ -1681,7 +1681,9 @@ select.inp { appearance: none; cursor: pointer; }
 .draw-btn.on { color: var(--cyan); border-color: rgba(34, 211, 238, 0.55); background: rgba(34, 211, 238, 0.1); }
 .draw-btn:disabled { opacity: 0.4; cursor: default; }
 .draw-sep { width: 1px; height: 18px; background: var(--border-strong); margin: 0 4px; }
-.draw-note { margin-left: 6px; font-size: 11px; color: var(--muted); }
+/* Its own one-line row: a longer note used to wrap the bar and move the chart down mid-click. */
+.draw-note { flex: 1 0 100%; margin-left: 2px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.draw-note.keys { white-space: normal; }
 .chart-wrap.drawing { cursor: crosshair; }
 .chart-wrap.light { background: #ffffff; border-radius: 0 0 10px 10px; }
 .chart-wrap.light .chart-sim { color: #92400e; background: #fffbeb; }
@@ -1716,6 +1718,11 @@ select.inp { appearance: none; cursor: pointer; }
   width: 64px; font: 11px var(--mono); color: var(--ink); background: rgba(3, 6, 12, 0.6);
   border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 5px;
 }
+.ema-pick { font-size: 11px; }
+.ema-pick input { width: 50px; }
+.ema-pick b { min-width: 84px; white-space: nowrap; } /* same width either way, so the bar never re-wraps */
+.ema-pick .up { color: var(--green); }
+.ema-pick .dn { color: var(--red); }
 .draw-btn:focus-visible, .draw-text:focus-visible, .draw-rr input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 
 /* Overlays menu and drawings list (PriceChart.jsx) */

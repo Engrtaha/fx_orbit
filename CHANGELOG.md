@@ -4,6 +4,14 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-16 (later) — EMA cross
+
+### Added
+
+- EMA cross on the chart: EMA 9 and 26 with a dot at each cross and the trend
+  now; both lengths can be changed and are saved (`emaCross`, `emaShort`,
+  `emaLong`). It replaces the single EMA 20 while it is on.
+
 ## 2026-12-16 — Footprint you can read, undo/redo, alerts without the browser
 
 ### Added

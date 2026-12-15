@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import {
-  Bell, BellOff, ClipboardCheck, Copy, Eye, EyeOff, Layers, Lock, LockOpen, Trash2, X,
+  Bell, BellOff, ClipboardCheck, Copy, Eye, EyeOff, Layers, Lock, LockOpen, Spline, Trash2, X,
 } from 'lucide-react';
 import { fmt } from '../../data/marketEngine';
 import { FIB_DEFAULTS, LINE_STYLES, MAX_TEXT, TOOLS, parseLevels } from '../../utils/drawings';
@@ -9,6 +10,8 @@ import {
 } from '../../data/drawingsStore';
 import { alertClock } from '../../data/drawingAlerts';
 import { toolColor } from '../chartDrawings';
+import { EMA_MAX, validEma } from '../../utils/emaCross';
+import { EMA_COLORS } from './useEmaCross';
 
 const ALERT_NOTE = 'Alert when the live price crosses this line: once, then it disarms. A note here, Telegram if set up, '
   + 'and your webhook. Runs while the terminal is open. A trendline counts as extended both ways and is measured in '
@@ -48,6 +51,39 @@ export function OverlayMenu({ compact, menuOpen, setMenuOpen, layers, toggleLaye
           <p className="dim">{OVERLAY_NOTE}</p>
         </div>
       )}
+    </span>
+  );
+}
+
+// The EMA cross: on/off, its two lengths and the trend now. A length applies as
+// soon as the pair makes sense; leaving the box with one that does not puts the
+// saved one back.
+export function EmaControl({ compact, cross, up, onChange }) {
+  const { on, short, long } = cross;
+  const saved = `${short}:${long}`;
+  const [draft, setDraft] = useState({ short, long, saved });
+  if (draft.saved !== saved) setDraft({ short, long, saved });
+  const type = (key, value) => {
+    const next = { ...draft, [key]: value };
+    setDraft(next);
+    const [s, l] = [Number(next.short), Number(next.long)];
+    if (validEma(s, l)) onChange({ emaShort: s, emaLong: l });
+  };
+  const box = (key, label) => (
+    <input type="number" min="1" max={EMA_MAX} step="1" aria-label={`${label} EMA length`} value={draft[key]}
+      title={`${label} EMA length in bars (1 to ${EMA_MAX}; the short one below the long one)`}
+      style={{ borderColor: EMA_COLORS[key] }}
+      onChange={(e) => type(key, e.target.value)} onBlur={() => setDraft({ short, long, saved })} />
+  );
+  return (
+    <span className="draw-rr ema-pick">
+      <button type="button" className={`draw-btn${on ? ' on' : ''}`} aria-pressed={on} aria-label="EMA cross"
+        onClick={() => onChange({ emaCross: !on })}
+        title={`EMA cross: the ${short}-bar average (blue) above the ${long}-bar one (orange) reads as an uptrend, below as a downtrend; a dot with ▲ or ▼ marks each cross on a closed bar. It describes past prices and changes no strategy. (E)`}>
+        <Spline size={13} />{!compact && <span className="draw-lbl">EMA cross</span>}
+      </button>
+      {on && <>{box('short', 'Short')}{box('long', 'Long')}</>}
+      {on && <b className={up ? 'up' : 'dn'}>{up == null ? '' : up ? '▲ Uptrend' : '▼ Downtrend'}</b>}
     </span>
   );
 }

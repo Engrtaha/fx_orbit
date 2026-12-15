@@ -581,3 +581,19 @@ test('undo and redo every change; shift+click selects several and deletes them t
   await expect(page.getByRole('button', { name: 'Redo' })).toBeEnabled();
   expect(errors).toEqual([]);
 });
+
+test('the chart stays put when the toolbar note changes', async ({ page }) => {
+  await page.goto('/#/charts');
+  const chart = page.locator('.chart-wrap');
+  for (const width of [1100, 1280, 1500]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expect(chart).toBeVisible();
+    await page.waitForTimeout(300);
+    const height = () => page.locator('.draw-bar').evaluate((el) => el.offsetHeight); // layout only: the entry animation moves the box
+    const before = await height();
+    await page.keyboard.press('g'); // a tool picked: the long "click the first point…" note
+    await expect(page.locator('.draw-note')).toContainText('click the first point');
+    expect(await height()).toBe(before);
+    await page.keyboard.press('Escape');
+  }
+});

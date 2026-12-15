@@ -28,7 +28,9 @@ import ChecklistDialog from './ChecklistDialog';
 import { isLiveTf } from './chart/chartShared';
 import { FP_SPACING, useFootprint } from './chart/useFootprint';
 import { useChartLayers } from './chart/useChartLayers';
-import { DrawingEditBar, DrawingsList, OverlayMenu, SelectionBar } from './chart/ChartPanels';
+import { useEmaCross } from './chart/useEmaCross';
+import { DrawingEditBar, DrawingsList, EmaControl, OverlayMenu, SelectionBar } from './chart/ChartPanels';
+import { emaSettings } from '../utils/emaCross';
 
 // A trade's own window (chart, journal, review), opened from its marker; loaded on first use.
 const TradeDetail = lazy(() => import('./TradeDetail'));
@@ -43,7 +45,7 @@ const FOOTPRINT_NOTE = 'Buy and sell volume are estimated from the smaller bars 
   + 'Amber marks a row where one side traded 3x the other. The pane below is the cumulative delta, reset at 17:00 New York.';
 const VWAP_NOTE = 'Session VWAP: the volume-weighted average price since 17:00 New York, from tick volume.';
 const KEYS_HELP = `Keys: ${Object.values(TOOLS).map((t) => `${t.key.toUpperCase()} ${t.label}`).join(' · ')}`
-  + ' · F Footprint · A VWAP · Shift+click select several · Del delete selected · Ctrl+Z undo · Ctrl+Y redo · Esc cancel';
+  + ' · F Footprint · A VWAP · E EMA cross · Shift+click select several · Del delete selected · Ctrl+Z undo · Ctrl+Y redo · Esc cancel';
 
 // The chart's own colours per theme (the sun/moon button; saved in Settings).
 const chartThemeOptions = (theme) => {
@@ -185,12 +187,14 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
   const markersRef = useRef(null);
   const revMarksRef = useRef([]); // reversal arrows
   const tradeMarksRef = useRef([]); // your trades' entry and exit
+  const emaMarksRef = useRef([]); // EMA crosses
+  const emaCrossRef = useRef(() => {}); // redraws the EMA cross (chart/useEmaCross.js)
   const ovRef = useRef(null); // the overlay layer (chartOverlays.js)
   const fpMapRef = useRef(null); // the footprint on screen, for its stacked imbalances
   const refreshRef = useRef(() => {});
-  // One markers plugin: reversal arrows and trade marks together, in time order.
+  // One markers plugin: reversal arrows, trade marks and EMA crosses together, in time order.
   const pushMarkers = useCallback(() => {
-    markersRef.current?.setMarkers([...revMarksRef.current, ...tradeMarksRef.current].sort((x, y) => x.time - y.time));
+    markersRef.current?.setMarkers([...revMarksRef.current, ...tradeMarksRef.current, ...emaMarksRef.current].sort((x, y) => x.time - y.time));
   }, []);
   const [reversals, setReversals] = useState(0);
   const [backtest, setBacktest] = useState(null);
@@ -241,12 +245,15 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
   const [layers, setLayers] = useState(() => new Set(loadSettings().chartLayers));
   const layersRef = useRef(layers);
   useEffect(() => { layersRef.current = layers; }, [layers]);
+  const [cross, setCross] = useState(() => emaSettings(loadSettings()));
   const fineOn = layers.has('fpfine');
   const [menuOpen, setMenuOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   useEffect(() => subscribeSettings((next) => {
     setChartTheme(next.chartTheme === 'light' ? 'light' : 'dark');
     setLayers((cur) => (cur.size === next.chartLayers.length && next.chartLayers.every((k) => cur.has(k)) ? cur : new Set(next.chartLayers)));
+    const c = emaSettings(next);
+    setCross((cur) => (cur.on === c.on && cur.short === c.short && cur.long === c.long ? cur : c));
   }), []);
   const [trading, setTrading] = useState(null); // the position drawing in the checklist dialog
   const primRef = useRef(null);
@@ -573,6 +580,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       emaLastRef.current = ema.length ? ema[ema.length - 1].value : null;
       emaPrevRef.current = ema.length > 1 ? ema[ema.length - 2].value : null;
       emaRef.current.setData(ema);
+      emaCrossRef.current();
       const marks = reversalMarkers(data);
       revMarksRef.current = marks;
       pushMarkers();
@@ -645,6 +653,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         emaLastRef.current = last.close * k + emaPrevRef.current * (1 - k);
         emaRef.current?.update({ time: last.time, value: emaLastRef.current });
       }
+      emaCrossRef.current(true);
     });
     return unsub;
   }, [symbol, tf, pushMarkers]);
@@ -698,6 +707,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       }
       if (k === 'f') { setFootprintOn((v) => !v); return; }
       if (k === 'a') { setVwapOn((v) => !v); return; }
+      if (k === 'e') { saveSettings({ emaCross: !emaSettings(loadSettings()).on }); return; }
       if (k === '?') { setShowKeys((v) => !v); return; }
       const hit = Object.keys(TOOLS).find((key) => TOOLS[key].key === k);
       if (hit) { e.preventDefault(); pickTool(toolRef.current === hit ? null : hit); }
@@ -737,6 +747,10 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     const id = setInterval(apply, 5_000);
     return () => clearInterval(id);
   }, [vwapOn, symbol, tf, redraw]);
+
+  const emaUp = useEmaCross({
+    chartRef, candleRef, emaRef, drawnRef, emaMarksRef, emaCrossRef, pushMarkers, cross, chartId,
+  });
 
   useChartLayers({
     chartRef, candleRef, containerRef, ovRef, primRef, fpMapRef, refreshRef, drawnRef, layersRef, tradeMarksRef, toolRef, tfRef,
@@ -930,6 +944,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
           onClick={() => setVwapOn((v) => !v)} title={`${VWAP_NOTE} (A)`}>
           <Waves size={13} />{!compact && <span className="draw-lbl">VWAP</span>}
         </button>
+        <EmaControl compact={compact} cross={cross} up={emaUp} onChange={saveSettings} />
         <OverlayMenu compact={compact} menuOpen={menuOpen} setMenuOpen={setMenuOpen} layers={layers} toggleLayer={toggleLayer} />
         <span className="draw-sep" />
         <button type="button" className="draw-btn" onClick={undo} disabled={!canUndo(symbol)} title="Undo the last change to the drawings (Ctrl+Z)" aria-label="Undo">
@@ -958,7 +973,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
           onClick={() => setShowKeys((v) => !v)} title="Keyboard shortcuts (?)">
           <Keyboard size={13} />
         </button>
-        <span className="draw-note" role="status">{note}</span>
+        <span className={`draw-note${note === KEYS_HELP ? ' keys' : ''}`} role="status" title={note}>{note}</span>
       </div>
 
       <div className={`chart-wrap${tool ? ' drawing' : ''}${chartTheme === 'light' ? ' light' : ''}`} ref={containerRef}>

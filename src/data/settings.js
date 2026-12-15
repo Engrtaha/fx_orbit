@@ -129,6 +129,10 @@ const defaults = {
   chartTheme: 'dark',
   // What the chart's Overlays menu draws (PriceChart LAYERS).
   chartLayers: ['trades', 'news', 'stacked', 'divergence'],
+  // The chart's EMA cross indicator and its two lengths (utils/emaCross.js).
+  emaCross: true,
+  emaShort: 9,
+  emaLong: 26,
   pairs: [...DEFAULT_ENABLED],
   autoTrade: [],
   tradingPausedUntil: 0,
