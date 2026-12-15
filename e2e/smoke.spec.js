@@ -483,3 +483,65 @@ test('drawing templates: style a trendline, save it by name, apply it to another
   await chart.screenshot({ path: 'test-results/templates.png' });
   expect(errors).toEqual([]);
 });
+
+test('drawings list hides, locks and copies; overlays menu remembers; chart saves as PNG', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1280, height: 1300 });
+  await page.goto('/#/charts');
+  const chart = page.locator('.chart-wrap');
+  await expect(chart).toBeVisible();
+  await page.waitForTimeout(1500);
+  const box = await chart.boundingBox();
+  const at = (fx, fy) => ({ x: box.x + box.width * fx, y: box.y + box.height * fy });
+  const painted = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const saved = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('fxorbit-drawings') ?? '{}')).flat().filter((d) => !d.deleted));
+  await page.keyboard.press('h');
+  await page.mouse.click(at(0.4, 0.4).x, at(0.4, 0.4).y);
+  await painted();
+  await page.getByRole('button', { name: 'Drawings list' }).click();
+  const list = page.getByRole('region', { name: /Drawings on/ });
+  await expect(list).toContainText('Horizontal line');
+  // Lock: a drag on the line does not move it.
+  await list.getByRole('button', { name: 'Lock Horizontal line' }).click();
+  const before = (await saved())[0].points[0].price;
+  await page.mouse.move(at(0.6, 0.4).x, at(0.6, 0.4).y);
+  await page.mouse.down();
+  await page.mouse.move(at(0.6, 0.6).x, at(0.6, 0.6).y, { steps: 5 });
+  await page.mouse.up();
+  expect((await saved())[0]).toMatchObject({ locked: true, points: [{ price: before }] });
+  await expect(page.locator('.draw-edit')).toContainText('Locked');
+  // Copy, then hide the copy.
+  await list.getByRole('button', { name: 'Copy Horizontal line' }).first().click();
+  await expect.poll(async () => (await saved()).length).toBe(2);
+  await list.getByRole('button', { name: 'Hide Horizontal line' }).first().click();
+  await expect.poll(async () => (await saved()).filter((d) => d.hidden).length).toBe(1);
+  // Overlays: a layer switched off stays off after a reload.
+  await page.getByRole('button', { name: 'Overlays' }).click();
+  const fvg = page.getByRole('checkbox', { name: 'Fair value gaps' });
+  await fvg.check();
+  await page.reload();
+  await page.getByRole('button', { name: 'Overlays' }).click();
+  await expect(page.getByRole('checkbox', { name: 'Fair value gaps' })).toBeChecked();
+  await page.keyboard.press('Escape');
+  await page.mouse.click(5, 5);
+  // Screenshot: a PNG download named after the instrument.
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Screenshot' }).click();
+  expect((await download).suggestedFilename()).toMatch(/^fxorbit-[A-Z0-9]+-\w+-\d+\.png$/);
+  expect(errors).toEqual([]);
+});
+
+test('history shows the P&L calendar and the hour grid; sessions shows when it moves', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/#/history');
+  await expect(page.getByRole('table', { name: /Daily P&L/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Previous month' }).click();
+  await expect(page.locator('.hm-cal-head b')).not.toHaveText(new RegExp(new Date().toLocaleString('en', { month: 'long', timeZone: 'UTC' })));
+  await expect(page.getByText('When you trade best')).toBeVisible();
+  await page.goto('/#/sessions');
+  await expect(page.getByText('When it moves')).toBeVisible();
+  await page.goto('/#/');
+  await expect(page.getByText('Pair correlation')).toBeVisible();
+  await expect(page.getByText('Currency exposure')).toBeVisible();
+  expect(errors).toEqual([]);
+});

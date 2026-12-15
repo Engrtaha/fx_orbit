@@ -127,6 +127,8 @@ const defaults = {
   checklist: [],
   // The price chart's background: 'dark' or 'light' (white).
   chartTheme: 'dark',
+  // What the chart's Overlays menu draws (PriceChart LAYERS).
+  chartLayers: ['trades', 'news', 'stacked', 'divergence'],
   pairs: [...DEFAULT_ENABLED],
   autoTrade: [],
   tradingPausedUntil: 0,

@@ -143,6 +143,15 @@ export function addDrawing(symbol, d) {
   return clean;
 }
 
+// A copy of a drawing on top of it, with its own id, no alert, and unlocked
+// (a locked copy on top of the original could never be dragged off it).
+export function cloneDrawing(symbol, id) {
+  const d = getDrawings(symbol).find((x) => x.id === id);
+  if (!d) return null;
+  const { id: _id, alert: _alert, hidden: _hidden, locked: _locked, createdAt: _c, updatedAt: _u, synced: _s, ...rest } = d;
+  return addDrawing(symbol, rest);
+}
+
 export function updateDrawing(symbol, id, patch) {
   const s = store();
   const list = s[symbol] ?? [];

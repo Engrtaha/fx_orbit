@@ -104,7 +104,7 @@ export default function ChartsPage() {
             const p = pairOf(slot.symbol);
             if (!p) return null;
             return (
-              <PriceChart key={k} compact pair={p} symbol={p.symbol} tf={slot.tf} onTfChange={(tf) => setSlot(k, { tf })}
+              <PriceChart key={k} compact linkGroup="charts-layout" pair={p} symbol={p.symbol} tf={slot.tf} onTfChange={(tf) => setSlot(k, { tf })}
                 signal={activeSignalFor(p.symbol)}
                 toolbarExtra={(
                   <select className="chart-slot-pick" aria-label={`Instrument for chart ${k + 1}`} value={p.symbol}

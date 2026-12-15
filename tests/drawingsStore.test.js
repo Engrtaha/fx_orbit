@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { seedStorage } from './setup.js';
 import {
-  DRAWINGS_KEY, addDrawing, applyTemplate, deleteTemplate, getTemplates, saveTemplate, allDrawings, clearDrawings, getDrawings, markSynced, mergeRemote, removeDrawing,
+  DRAWINGS_KEY, addDrawing, applyTemplate, cloneDrawing, deleteTemplate, getTemplates, saveTemplate, allDrawings, clearDrawings, getDrawings, markSynced, mergeRemote, removeDrawing,
   resetDrawingsCache, setFibDefaults, subscribeDrawings, undoDrawing, unsynced, updateDrawing,
 } from '../src/data/drawingsStore.js';
 
@@ -115,5 +115,19 @@ describe('drawings store', () => {
     expect(d).not.toHaveProperty('color');
     expect(d).not.toHaveProperty('width');
     expect(d).not.toHaveProperty('dash');
+  });
+
+  it('hides, locks and clones a drawing; a clone has its own id and no alert', () => {
+    const d = addDrawing('EUR/USD', { type: 'hline', points: [{ time: 1, price: 2 }], color: '#ff0000', alert: { armed: true } });
+    const h = updateDrawing('EUR/USD', d.id, { hidden: true, locked: true });
+    expect(h).toMatchObject({ hidden: true, locked: true, alert: { armed: true } });
+    expect(updateDrawing('EUR/USD', d.id, { hidden: false })).not.toHaveProperty('hidden');
+    const c = cloneDrawing('EUR/USD', d.id);
+    expect(c.id).not.toBe(d.id);
+    expect(c).toMatchObject({ type: 'hline', color: '#ff0000', points: d.points });
+    expect(c).not.toHaveProperty('alert');
+    expect(c).not.toHaveProperty('locked');
+    expect(getDrawings('EUR/USD')).toHaveLength(2);
+    expect(cloneDrawing('EUR/USD', 'nope')).toBeNull();
   });
 });

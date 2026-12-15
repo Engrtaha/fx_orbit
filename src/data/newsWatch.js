@@ -46,6 +46,9 @@ export function ingestNews(list) {
   changed();
 }
 
+// The calendar as last pulled, for the chart's news lines.
+export const calendarItems = () => calendar;
+
 export function ingestCalendar(list) {
   calendar = valid(list).filter((i) => i.feed === 'calendar');
   changed();

@@ -66,6 +66,9 @@ export function cleanDrawing(d, symbol = null) {
     if (Number.isFinite(d.alert.firedAt)) out.alert.firedAt = d.alert.firedAt;
     if (Number.isFinite(d.alert.firedPrice)) out.alert.firedPrice = d.alert.firedPrice;
   }
+  // Hidden: kept, and its alert still armed, but not drawn. Locked: cannot be dragged.
+  if (d.hidden) out.hidden = true;
+  if (d.locked) out.locked = true;
   if (d.deleted) out.deleted = true;
   return out;
 }

@@ -1718,6 +1718,33 @@ select.inp { appearance: none; cursor: pointer; }
 }
 .draw-btn:focus-visible, .draw-text:focus-visible, .draw-rr input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 
+/* Overlays menu and drawings list (PriceChart.jsx) */
+.overlay-pick { position: relative; display: inline-flex; }
+.overlay-menu, .draw-list {
+  z-index: 6; font-size: 11px; border: 1px solid rgba(34, 211, 238, 0.35); border-radius: 8px;
+  background: linear-gradient(160deg, rgba(17, 26, 45, 0.97), rgba(9, 14, 26, 0.98));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+}
+.overlay-menu { position: absolute; top: calc(100% + 4px); left: 0; width: 230px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.overlay-menu label { display: flex; align-items: center; gap: 7px; color: var(--ink); cursor: pointer; }
+.overlay-menu .dim { margin: 2px 0 0; color: var(--muted); line-height: 1.4; }
+.overlay-menu input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.draw-list { position: absolute; top: 34px; right: 70px; width: 290px; max-height: 60%; overflow: auto; padding: 6px 8px; }
+.draw-list-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.draw-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.draw-list li { display: flex; align-items: center; gap: 3px; border-radius: 6px; padding: 2px; }
+.draw-list li.on { background: rgba(34, 211, 238, 0.1); }
+.draw-list li.off .dl-name { opacity: 0.5; }
+.draw-list .draw-btn { padding: 3px 5px; }
+.draw-list .dim { color: var(--muted); }
+.dl-name {
+  flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px; font: 11px var(--ui);
+  color: var(--ink); background: none; border: 0; cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden;
+}
+.dl-name .dim { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; }
+.dl-name:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.dl-swatch { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+
 /* Pre-trade checklist (ChecklistDialog.jsx) */
 .checklist-modal { width: min(520px, 96vw); }
 .checklist-plan { font-size: 12px; color: var(--muted); line-height: 1.5; margin: 12px 0; }
@@ -1770,3 +1797,68 @@ select.inp { appearance: none; cursor: pointer; }
 .strength-pick { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
 .strength-pick b { color: var(--ink); }
 .strength-pick a { color: var(--cyan); }
+
+/* ── Journal heatmaps (Heatmaps.jsx) ─────────────────────────────────────── */
+.hm-cal-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+.hm-cal-head > span { margin-left: auto; font-size: 12px; }
+.hm-cal-grid { width: 100%; border-collapse: separate; border-spacing: 2px; table-layout: fixed; }
+.hm-cal-grid th { font-size: 10px; font-weight: 500; color: var(--muted); padding: 2px 0; }
+.hm-cal-grid td {
+  height: 44px; vertical-align: top; padding: 3px 5px; border-radius: 4px;
+  border: 1px solid var(--border); background: rgba(148, 163, 184, 0.03);
+}
+.hm-cal-grid td.hm-empty { border-color: transparent; background: none; }
+.hm-cal-grid td.hm-today { border-color: rgba(34, 211, 238, 0.6); }
+.hm-day { display: block; font-size: 10px; color: var(--muted); }
+.hm-val { display: block; font-size: 11px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hm-hour-grid { width: 100%; border-collapse: separate; border-spacing: 2px; table-layout: fixed; }
+.hm-hour-grid th { font-size: 9px; font-weight: 500; color: var(--muted); text-align: left; }
+.hm-hour-grid tbody th { width: 30px; }
+.hm-hour-grid td { height: 18px; border-radius: 3px; background: rgba(148, 163, 184, 0.05); }
+.hm-hour-grid td.hm-thin { opacity: 0.45; outline: 1px dashed var(--border-strong); outline-offset: -1px; }
+.hm-legend { margin: 8px 0 0; font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.hm-key { display: inline-block; width: 12px; height: 10px; border-radius: 2px; }
+.hm-key.dn { background: rgba(251, 75, 106, 0.67); }
+.hm-key.zero { background: rgba(148, 163, 184, 0.12); }
+.hm-key.up { background: rgba(45, 212, 167, 0.67); }
+.hm-note { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+.hm-note b { color: var(--ink); }
+
+/* ── Risk panels (RiskPanels.jsx) ────────────────────────────────────────── */
+.risk-panel .strength-bars li { grid-template-columns: 44px 1fr 78px 104px; }
+.corr-grid { border-collapse: separate; border-spacing: 2px; font: 11px var(--mono); }
+.corr-grid th { font-weight: 500; color: var(--muted); padding: 2px 4px; white-space: nowrap; }
+.corr-grid td { min-width: 46px; height: 24px; text-align: center; color: var(--ink); border-radius: 3px; background: rgba(148, 163, 184, 0.04); }
+.risk-note { margin: 8px 0 0; font-size: 12px; }
+.risk-warn { margin: 10px 0 0; padding-left: 18px; font-size: 12px; color: var(--amber, #fbbf24); }
+.risk-warn b { color: var(--ink); }
+
+/* ── Strength lines (StrengthMeter.jsx) ──────────────────────────────────── */
+.strength .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.sl-wrap { position: relative; }
+.sl-chart { width: 100%; height: auto; display: block; }
+.sl-grid { stroke: rgba(148, 163, 184, 0.1); }
+.sl-zero { stroke: rgba(148, 163, 184, 0.35); }
+.sl-axis { font: 10px var(--mono); fill: var(--muted); }
+.sl-end { font: 600 10px var(--mono); }
+.sl-cross { stroke: rgba(148, 163, 184, 0.5); stroke-dasharray: 3 3; }
+.sl-tip {
+  position: absolute; top: 6px; transform: translateX(8px); pointer-events: none; z-index: 2;
+  display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; font-size: 11px; border-radius: 6px;
+  background: rgba(9, 14, 26, 0.95); border: 1px solid var(--border-strong);
+}
+.sl-tip span { display: flex; align-items: center; gap: 6px; }
+.sl-tip i { width: 8px; height: 8px; border-radius: 2px; }
+.sl-tip .num { margin-left: auto; padding-left: 8px; }
+
+/* ── When it moves (HourlyVolatility.jsx) ────────────────────────────────── */
+.hv-panel .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.hv-chart { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; align-items: end; height: 170px; margin: 8px 72px 0 0; }
+.hv-col { display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; height: 100%; }
+.hv-col i { display: block; background: rgba(56, 189, 248, 0.55); border-radius: 4px 4px 0 0; }
+.hv-col.now i { background: #38bdf8; }
+.hv-col span { height: 14px; font: 9px var(--mono); color: var(--muted); text-align: left; }
+.hv-sessions { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.hv-sess { display: grid; grid-template-columns: repeat(24, 1fr) 70px; gap: 2px; align-items: center; }
+.hv-sess i { height: 4px; border-radius: 2px; background: rgba(148, 163, 184, 0.08); }
+.hv-sess span { font-size: 10px; color: var(--muted); padding-left: 6px; }

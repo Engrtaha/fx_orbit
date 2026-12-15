@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { money, signed } from '../utils/format';
 import { ArchiveNotice } from '../components/shared';
 import StrengthMeter from '../components/StrengthMeter';
+import { CorrelationPanel, ExposurePanel } from '../components/RiskPanels';
 import { Link } from 'react-router-dom';
 import { DollarSign, TrendingUp, Percent, Target } from 'lucide-react';
 import { KILL_ZONES, SESSIONS, SESSION_INFO, engine, fmt, hourLabel, killZoneUtc } from '../data/marketEngine';
@@ -169,6 +170,11 @@ export default function DashboardPage() {
       </div>
 
       <StrengthMeter />
+
+      <div className="tc-row">
+        <ExposurePanel />
+        <CorrelationPanel />
+      </div>
 
       <section className="panel rise">
         <div className="panel-head">

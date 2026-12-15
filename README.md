@@ -131,11 +131,39 @@ server-side.
   TradingView. Tick volume again. VWAP, anchored VWAP and the
   volume profile draw nothing on simulated bars (their volume is made up).
 - **Multi-chart layout**: one, two or four charts on the Charts page, each with
-  its own instrument and timeframe; the layout is remembered.
+  its own instrument and timeframe; the layout is remembered. In a two or four
+  chart layout the crosshair is linked: hover one chart and the others show the
+  same moment on their own bar.
+- **Overlays** (chart toolbar, remembered): your paper trades (entry arrow,
+  stop, target and exit, grouped per bar), high-impact calendar releases for the
+  pair's currencies (past week and the days ahead), Tokyo/London/New York
+  session boxes and the kill zones (1H and below), previous day high/low/close
+  and previous week high/low, and fair value gaps (shaded until filled). With
+  the footprint on, stacked imbalances (three or more imbalance rows in a row,
+  extended until price returns) and delta divergence (a new high won by
+  sellers, a new low won by buyers). News shows on any bars; the rest needs real
+  bars from the bridge. Descriptions of the past, not signals.
+- **Drawings list** (chart toolbar): every drawing on the instrument; select,
+  hide (an armed alert on a hidden line still fires), lock (it cannot be
+  dragged), copy or delete it. Hidden and locked travel with shared drawings;
+  restart the bridge after updating so it keeps them.
+- **Chart screenshot** (camera button): the chart with its drawings and
+  overlays as a PNG, with the instrument and time on top.
 - **Currency strength** (Dashboard): each currency's average 24 h change across
   your enabled FX pairs, live prices only, and the pair you have that is
-  furthest apart. It describes the day so far; it is not a forecast. With
-  mostly USD pairs enabled, other currencies are each ranked from one pair.
+  furthest apart; *Last 24 h* draws each currency's change since 24 hours ago,
+  hour by hour from hourly bars, one line per currency (*Now* counts from the
+  previous daily close, so the two can differ). It describes the day so far; it is not a forecast. With mostly USD
+  pairs enabled, other currencies are each ranked from one pair.
+- **Currency exposure and pair correlation** (Dashboard): open trades' risk at
+  their current stop, netted per currency (long right, short left); and the correlation
+  of hourly returns over the last 120 hours between your live instruments, with
+  a warning when two open trades are close to one bet (|correlation| ≥ 0.7).
+- **P&L calendar and hour grid** (History): the paper account's daily P&L as a
+  month calendar (UTC days), and average R by the weekday and hour a trade
+  opened (UTC; slots with under three trades are faded).
+- **When it moves** (Sessions): each UTC hour's average range in pips for one
+  instrument, from its last ~300 hourly bars, with the sessions underneath.
 - **Install as an app**: Chrome or Edge offer *Install* in the address bar on a
   production build served from this machine (`npm run build && npm run preview`;
   the bridge answers local pages only). The installed app opens its shell

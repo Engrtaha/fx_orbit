@@ -7,6 +7,7 @@ import { wheelScrollsPage } from '../utils/chartWheel';
 import {
   Activity, Timer, TrendingUp, MoveUpRight, Minus, Square, CircleDot, ChartBarBig, Type, ArrowBigUp, ArrowBigDown,
   Anchor, Footprints, Waves, Undo2, Trash2, Bell, BellOff, Keyboard, ClipboardCheck, Sun, Moon, Rows3,
+  Layers, List, Camera, Eye, EyeOff, Lock, LockOpen, Copy, X,
 } from 'lucide-react';
 import {
   TIMEFRAMES, backtestReversals, barCloseIn, engine, findReversals, fmt, symbolMarketClosed, tfPeriodMs, volatilityPips,
@@ -19,11 +20,16 @@ import {
   FIB_DEFAULTS, LINE_STYLES, MAX_TEXT, TOOLS, alignFootprint, parseLevels, cumulativeDelta, dragDrawing, footprintCandle, logicalToTime, niceStep, positionLevels, sessionVwap, snapToBar,
 } from '../utils/drawings';
 import {
-  addDrawing, applyTemplate, clearDrawings, deleteTemplate, getDrawings, getTemplates, removeDrawing, saveTemplate, setFibDefaults,
+  addDrawing, applyTemplate, clearDrawings, cloneDrawing, deleteTemplate, getDrawings, getTemplates, removeDrawing, saveTemplate, setFibDefaults,
   subscribeDrawings, undoDrawing, updateDrawing,
 } from '../data/drawingsStore';
 import { alertClock } from '../data/drawingAlerts';
 import { DrawingsPrimitive, toolColor } from './chartDrawings';
+import { OverlayPrimitive } from './chartOverlays';
+import {
+  barAt, deltaDivergences, fairValueGaps, keyLevels, newsMarks, sessionBoxes, stackedImbalances, tradeMarkers, tradeSpans,
+} from '../utils/overlays';
+import { calendarItems } from '../data/newsWatch';
 import ChecklistDialog from './ChecklistDialog';
 import { Badges, Delta } from './shared';
 
@@ -62,6 +68,24 @@ const chartThemeOptions = (theme) => {
     timeScale: { borderColor: border },
   };
 };
+
+// The Overlays menu, saved in Settings (chartLayers).
+const LAYERS = [
+  { key: 'trades', label: 'My trades', title: 'Your paper trades on this instrument: entry arrow, stop, target and exit' },
+  { key: 'news', label: 'High-impact news', title: 'A dashed line at each high-impact calendar release for this pair\'s currencies' },
+  { key: 'sessions', label: 'Session boxes', title: 'Tokyo, London and New York: each session\'s hours and range (1H and below)' },
+  { key: 'killzones', label: 'Kill zones', title: 'The kill zones from the Sessions page, on New York time (1H and below)' },
+  { key: 'levels', label: 'Day & week levels', title: 'Previous day high, low and close; previous week high and low' },
+  { key: 'fvg', label: 'Fair value gaps', title: 'Three-bar gaps; shaded until price trades back through them' },
+  { key: 'stacked', label: 'Stacked imbalances', title: 'Footprint: three or more imbalance rows in a row, extended until price returns' },
+  { key: 'divergence', label: 'Delta divergence', title: 'Footprint: a new high won by sellers, or a new low won by buyers' },
+];
+const OVERLAY_NOTE = 'News shows on any bars; the rest needs real bars from the bridge. The footprint pair shows with the footprint on.';
+const SHOT_BG = { dark: '#0b1220', light: '#ffffff' };
+
+// Charts in one layout share the crosshair: hover one and the others show the
+// same moment, on their own bar and price. group -> Set(follow(time | null)).
+const crossLinks = new Map();
 
 const UP = 'rgba(45, 212, 167, 0.32)';
 const DOWN = 'rgba(251, 75, 106, 0.32)';
@@ -211,7 +235,7 @@ function TemplateMenu({ drawing, pick, naming, onPick, onName, onSave, onDelete 
 }
 
 // compact: a cell of the multi-chart layout (no countdown row, no stat tiles).
-export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compact = false, toolbarExtra = null }) {
+export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compact = false, toolbarExtra = null, linkGroup = null }) {
   const containerRef = useRef(null);
   const chartRef = useRef(null);
   const candleRef = useRef(null);
@@ -223,6 +247,15 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
   // times per 15m bar and glued the line to price.
   const emaPrevRef = useRef(null);
   const markersRef = useRef(null);
+  const revMarksRef = useRef([]); // reversal arrows
+  const tradeMarksRef = useRef([]); // your trades' entry and exit
+  const ovRef = useRef(null); // the overlay layer (chartOverlays.js)
+  const fpMapRef = useRef(null); // the footprint on screen, for its stacked imbalances
+  const refreshRef = useRef(() => {});
+  // One markers plugin: reversal arrows and trade marks together, in time order.
+  const pushMarkers = useCallback(() => {
+    markersRef.current?.setMarkers([...revMarksRef.current, ...tradeMarksRef.current].sort((x, y) => x.time - y.time));
+  }, []);
   const [reversals, setReversals] = useState(0);
   const [backtest, setBacktest] = useState(null);
   // Whether the bars on screen are market data. Before a timeframe's history
@@ -264,7 +297,15 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
   const [tplFor, setTplFor] = useState(null);
   if (tplFor !== selectedId) { setTplFor(selectedId); setTplPick(''); setTplName(null); }
   const [chartTheme, setChartTheme] = useState(() => (loadSettings().chartTheme === 'light' ? 'light' : 'dark'));
-  useEffect(() => subscribeSettings((next) => setChartTheme(next.chartTheme === 'light' ? 'light' : 'dark')), []);
+  const [layers, setLayers] = useState(() => new Set(loadSettings().chartLayers));
+  const layersRef = useRef(layers);
+  useEffect(() => { layersRef.current = layers; }, [layers]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  useEffect(() => subscribeSettings((next) => {
+    setChartTheme(next.chartTheme === 'light' ? 'light' : 'dark');
+    setLayers((cur) => (cur.size === next.chartLayers.length && next.chartLayers.every((k) => cur.has(k)) ? cur : new Set(next.chartLayers)));
+  }), []);
   const [trading, setTrading] = useState(null); // the position drawing in the checklist dialog
   const primRef = useRef(null);
   const cvdRef = useRef(null);
@@ -387,6 +428,9 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       isLive: () => isLiveTf(symRef.current, tfRef.current),
       describePosition,
     });
+    const overlays = new OverlayPrimitive();
+    candles.attachPrimitive(overlays);
+    ovRef.current = overlays;
     candles.attachPrimitive(prim);
     primRef.current = prim;
     const local = (e) => {
@@ -416,8 +460,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     const stop = (e) => { e.stopPropagation(); e.preventDefault(); };
     // Touch the style only when the cursor changes, not on every mouse move.
     const cursor = (c) => { if (el.style.cursor !== c) el.style.cursor = c; };
-    // The floating edit bar sits inside the chart: its clicks are not chart clicks.
-    const onBar = (e) => !!e.target?.closest?.('.draw-edit');
+    // The floating edit bar and drawings list sit inside the chart: their clicks are not chart clicks.
+    const onBar = (e) => !!e.target?.closest?.('.draw-edit, .draw-list');
     const onDown = (e) => {
       setActiveChart(chartId);
       if (onBar(e)) return;
@@ -427,6 +471,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       const p = inPane(e);
       const hit = p ? prim.hit(p) : null;
       if (!hit) return;
+      // A locked drawing is selected but stays put: the press pans the chart.
+      if (hit.drawing.locked) { setSelectedId(hit.drawing.id); return; }
       // A press on a drawing grabs it: the chart must not pan underneath.
       stop(e);
       const from = logicalPoint(p);
@@ -496,7 +542,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       }
       const p = inPane(e);
       const hit = p && e.buttons === 0 ? prim.hit(p) : null;
-      cursor(hit ? (hit.part === 'body' ? 'move' : 'grab') : '');
+      cursor(hit ? (hit.drawing.locked ? 'pointer' : hit.part === 'body' ? 'move' : 'grab') : '');
     };
     el.addEventListener('pointerdown', onDown, true);
     el.addEventListener('pointerup', onUp, true);
@@ -519,6 +565,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       el.removeEventListener('pointermove', onMove, true);
       el.removeEventListener('pointercancel', onCancel, true);
       primRef.current = null;
+      ovRef.current = null;
       cvdRef.current = null;
       vwapRef.current = null;
       releaseWheel();
@@ -561,7 +608,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       emaPrevRef.current = ema.length > 1 ? ema[ema.length - 2].value : null;
       emaRef.current.setData(ema);
       const marks = reversalMarkers(data);
-      markersRef.current?.setMarkers(marks);
+      revMarksRef.current = marks;
+      pushMarkers();
       setReversals(marks.length);
       setBacktest({ ...reversalBacktest(data, tf), live: !!engine.getState(symbol)?.liveTfs?.has(tf) });
       const viewKey = `${symbol}:${tf}`;
@@ -569,9 +617,10 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       viewKeyRef.current = viewKey;
       lastBarTimeRef.current = data.length ? data[data.length - 1].time : 0;
       drawnRef.current = true;
+      refreshRef.current();
     });
     return () => { cancelled = true; };
-  }, [symbol, tf, pair.decimals, redraw]);
+  }, [symbol, tf, pair.decimals, redraw, pushMarkers]);
 
   // stream live ticks into the active chart
   useEffect(() => {
@@ -608,7 +657,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       const rolled = last.time > lastBarTimeRef.current;
       if (rolled) {
         const marks = reversalMarkers(bars);
-        markersRef.current?.setMarkers(marks);
+        revMarksRef.current = marks;
+        pushMarkers();
         setReversals(marks.length);
         setBacktest({ ...reversalBacktest(bars, tf), live: !!engine.getState(symbol)?.liveTfs?.has(tf) });
       }
@@ -627,7 +677,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       }
     });
     return unsub;
-  }, [symbol, tf]);
+  }, [symbol, tf, pushMarkers]);
 
   useEffect(() => {
     drawingsRef.current = drawings;
@@ -637,6 +687,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
   useEffect(() => {
     chartRef.current?.applyOptions(chartThemeOptions(chartTheme));
     primRef.current?.set({ theme: chartTheme });
+    ovRef.current?.set({ theme: chartTheme });
   }, [chartTheme, chartId]);
 
   // A new tool (or none, or another symbol) drops a half-placed drawing.
@@ -716,7 +767,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     const cs = candleRef.current;
     if (!prim || !cs) return undefined;
     if (!footprintOn) {
-      prim.set({ footprint: null });
+      fpMapRef.current = null;
+      prim.set({ footprint: null, fpZones: [], fpDivergences: [] });
       showCvd(null);
       cs.applyOptions(CANDLE_SOLID);
       volRef.current?.applyOptions({ visible: true });
@@ -730,14 +782,17 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       return niceStep((ranges[Math.floor(ranges.length / 2)] ?? 0) / rows);
     };
     const clear = (status) => {
-      prim.set({ footprint: null });
+      fpMapRef.current = null;
+      prim.set({ footprint: null, fpZones: [], fpDivergences: [] });
       showCvd(null);
       cs.applyOptions(CANDLE_SOLID);
       volRef.current?.applyOptions({ visible: true });
       setFpStatus(status);
     };
     const show = (map, status) => {
+      fpMapRef.current = map;
       prim.set({ footprint: map });
+      refreshRef.current(); // its stacked imbalances and divergences
       cs.applyOptions(CANDLE_HIDDEN);
       volRef.current?.applyOptions({ visible: false }); // the statistics table takes the volume strip
       showCvd(cumulativeDelta([...map.values()].sort((a, b) => a.time - b.time)));
@@ -842,6 +897,129 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     const id = setInterval(apply, 5_000);
     return () => clearInterval(id);
   }, [vwapOn, symbol, tf, redraw]);
+
+  // The overlay layer and the trade markers, from the bars on screen. Runs on
+  // load, on a 10 s timer (a bar closes, the calendar or daily bars arrive),
+  // when the Overlays menu changes and whenever a trade opens or closes.
+  useEffect(() => {
+    const refresh = () => {
+      const ov = ovRef.current;
+      const cs = candleRef.current;
+      if (!ov || !cs || !drawnRef.current) return;
+      const on = layersRef.current;
+      const bars = cs.data();
+      const live = isLiveTf(symbol, tf);
+      const intraday = tfPeriodMs(tf) <= 3600e3;
+      const spans = live && on.has('trades') ? tradeSpans(engine.getTrades(), symbol, bars) : [];
+      tradeMarksRef.current = tradeMarkers(spans, bars);
+      pushMarkers();
+      const daily = live && on.has('levels') ? engine.liveCandles(symbol, '1D') : null;
+      const st = engine.getState(symbol);
+      const last = bars.length ? bars[bars.length - 1].time : 0;
+      ov.set({
+        sessions: live && intraday && (on.has('sessions') || on.has('killzones'))
+          ? sessionBoxes(bars, { sessions: on.has('sessions'), killZones: on.has('killzones') }) : [],
+        levels: daily ? keyLevels(daily) : [],
+        fvgs: live && on.has('fvg') ? fairValueGaps(bars) : [],
+        trades: spans.slice(0, 20), // lines for the newest 20 (the book is newest first); every trade keeps its marker
+        news: on.has('news') && bars.length
+          // The past week and the days ahead: on 4H and daily charts older releases are clutter.
+          ? newsMarks(calendarItems(), [st?.base, st?.quote].filter(Boolean), Math.max(bars[0].time, Date.now() / 1000 - 7 * 86400), last + 3 * 86400) : [],
+      });
+      const map = fpMapRef.current;
+      primRef.current?.set({
+        fpZones: map && on.has('stacked') ? stackedImbalances([...map.values()].sort((a, b) => a.time - b.time), bars) : [],
+        fpDivergences: map && on.has('divergence') ? deltaDivergences(bars, map) : [],
+      });
+    };
+    refreshRef.current = refresh;
+    refresh();
+    const id = setInterval(refresh, 10_000);
+    let seen = engine.tradesVersion;
+    const unsub = engine.subscribe(() => {
+      if (engine.tradesVersion === seen) return;
+      seen = engine.tradesVersion;
+      refresh();
+    });
+    return () => { clearInterval(id); unsub(); refreshRef.current = () => {}; };
+  }, [symbol, tf, layers, pushMarkers]);
+
+  // Linked crosshair: the user's own hover is passed on; a position set from
+  // another chart has no sourceEvent, so it is not passed back.
+  useEffect(() => {
+    const chart = chartRef.current;
+    const cs = candleRef.current;
+    if (!linkGroup || !chart || !cs) return undefined;
+    if (!crossLinks.has(linkGroup)) crossLinks.set(linkGroup, new Set());
+    const peers = crossLinks.get(linkGroup);
+    const follow = (time) => {
+      const bars = cs.data();
+      const b = time == null ? null : barAt(bars, time);
+      const step = tfPeriodMs(tfRef.current) / 1000;
+      if (!b || time >= bars[bars.length - 1].time + step) { chart.clearCrosshairPosition(); return; }
+      chart.setCrosshairPosition(b.close, b.time, cs);
+    };
+    peers.add(follow);
+    const onMove = (param) => {
+      if (!param.sourceEvent) return;
+      for (const f of peers) if (f !== follow) f(param.time ?? null);
+    };
+    chart.subscribeCrosshairMove(onMove);
+    const onLeave = () => { for (const f of peers) if (f !== follow) f(null); };
+    const el = containerRef.current;
+    el?.addEventListener('mouseleave', onLeave);
+    return () => {
+      chart.unsubscribeCrosshairMove(onMove);
+      el?.removeEventListener('mouseleave', onLeave);
+      peers.delete(follow);
+    };
+  }, [linkGroup, chartId]);
+
+  // Close the Overlays menu on a click anywhere else.
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onDown = (e) => { if (!e.target?.closest?.('.overlay-pick')) setMenuOpen(false); };
+    window.addEventListener('pointerdown', onDown);
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, [menuOpen]);
+
+  const toggleLayer = (key) => {
+    const next = new Set(layers);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    saveSettings({ chartLayers: [...next] });
+  };
+
+  // The chart as a PNG: overlays and drawings included (not the HTML notes),
+  // on the chart's own background, with the instrument and time on top.
+  const screenshot = () => {
+    const chart = chartRef.current;
+    const el = containerRef.current;
+    if (!chart || !el) return;
+    const shot = chart.takeScreenshot(true);
+    const ratio = shot.width / Math.max(1, el.clientWidth);
+    const head = Math.round(26 * ratio);
+    const out = document.createElement('canvas');
+    out.width = shot.width;
+    out.height = shot.height + head;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = SHOT_BG[chartTheme] ?? SHOT_BG.dark;
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(shot, 0, head);
+    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    ctx.fillStyle = chartTheme === 'light' ? '#0f172a' : '#e9effc';
+    ctx.font = `${Math.round(12 * ratio)}px 'JetBrains Mono', monospace`;
+    ctx.fillText(`${symbol} · ${tf} · ${stamp} UTC · FX Orbit paper trading`, Math.round(10 * ratio), Math.round(17 * ratio));
+    out.toBlob((blob) => {
+      if (!blob) { setMessage('The screenshot could not be made in this browser.'); return; }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `fxorbit-${symbol.replace(/[^A-Za-z0-9]/g, '')}-${tf}-${stamp.replace(/[^0-9]/g, '')}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage(`Saved ${a.download}.`);
+    }, 'image/png');
+  };
 
   // active trade-signal levels: entry / SL / TP as dashed price lines with
   // axis labels, removed as soon as the signal closes or the pair switches
@@ -984,6 +1162,22 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
           onClick={() => setVwapOn((v) => !v)} title={`${VWAP_NOTE} (A)`}>
           <Waves size={13} />{!compact && <span className="draw-lbl">VWAP</span>}
         </button>
+        <span className="overlay-pick">
+          <button type="button" className={`draw-btn${menuOpen ? ' on' : ''}`} aria-expanded={menuOpen} aria-label="Overlays"
+            onClick={() => setMenuOpen((v) => !v)} title="Sessions, kill zones, levels, news, fair value gaps, your trades">
+            <Layers size={13} />{!compact && <span className="draw-lbl">Overlays</span>}
+          </button>
+          {menuOpen && (
+            <div className="overlay-menu" role="group" aria-label="Chart overlays">
+              {LAYERS.map((l) => (
+                <label key={l.key} title={l.title}>
+                  <input type="checkbox" checked={layers.has(l.key)} onChange={() => toggleLayer(l.key)} /> {l.label}
+                </label>
+              ))}
+              <p className="dim">{OVERLAY_NOTE}</p>
+            </div>
+          )}
+        </span>
         <span className="draw-sep" />
         <button type="button" className="draw-btn" onClick={undo} disabled={!drawings.length} title="Remove the last drawing (Ctrl+Z)" aria-label="Undo">
           <Undo2 size={13} />{!compact && <span className="draw-lbl">Undo</span>}
@@ -995,6 +1189,14 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
           title={chartTheme === 'light' ? 'Switch the chart to a dark background' : 'Switch the chart to a white background'}
           onClick={() => saveSettings({ chartTheme: chartTheme === 'light' ? 'dark' : 'light' })}>
           {chartTheme === 'light' ? <Moon size={13} /> : <Sun size={13} />}
+        </button>
+        <button type="button" className={`draw-btn${listOpen ? ' on' : ''}`} aria-pressed={listOpen} aria-label="Drawings list"
+          onClick={() => setListOpen((v) => !v)} title="Every drawing on this instrument: show, hide, lock, copy, delete">
+          <List size={13} />
+        </button>
+        <button type="button" className="draw-btn" aria-label="Screenshot" onClick={screenshot}
+          title="Save the chart as a PNG image (drawings and overlays included)">
+          <Camera size={13} />
         </button>
         <button type="button" className={`draw-btn${showKeys ? ' on' : ''}`} aria-pressed={showKeys} aria-label="Keyboard shortcuts"
           onClick={() => setShowKeys((v) => !v)} title="Keyboard shortcuts (?)">
@@ -1093,7 +1295,46 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
               title="Delete this drawing (Del)">
               <Trash2 size={13} /> Delete
             </button>
-            <span className="dim">Drag it, or its handles, to move it</span>
+            <span className="dim">{selected.locked ? 'Locked: unlock it in the drawings list to move it' : 'Drag it, or its handles, to move it'}</span>
+          </div>
+        )}
+        {listOpen && (
+          <div className="draw-list" role="region" aria-label={`Drawings on ${symbol}`}>
+            <div className="draw-list-head">
+              <b>Drawings · {drawings.length}</b>
+              <button type="button" className="draw-btn" aria-label="Close drawings list" onClick={() => setListOpen(false)}><X size={12} /></button>
+            </div>
+            {!drawings.length && <p className="dim">No drawings on {symbol} yet. Pick a tool above and click the chart.</p>}
+            <ul>
+              {[...drawings].reverse().map((d) => (
+                <li key={d.id} className={`${d.id === selectedId ? 'on' : ''}${d.hidden ? ' off' : ''}`}>
+                  <button type="button" className="dl-name" onClick={() => { setTool(null); setSelectedId(d.id); }} title="Select it">
+                    <i className="dl-swatch" style={{ background: d.color ?? toolColor(d.type, chartTheme) }} />
+                    {TOOLS[d.type].label}
+                    <span className="dim">{d.type === 'text' ? (d.text || 'Note').slice(0, 18) : fmt(d.points[0].price, pair.decimals)}</span>
+                    {d.alert?.armed && <Bell size={11} aria-label="alert armed" />}
+                  </button>
+                  <button type="button" className="draw-btn" aria-label={d.hidden ? `Show ${TOOLS[d.type].label}` : `Hide ${TOOLS[d.type].label}`}
+                    title={d.hidden ? 'Show it on the chart' : 'Hide it from the chart (an armed alert still fires)'}
+                    onClick={() => updateDrawing(symbol, d.id, { hidden: !d.hidden })}>
+                    {d.hidden ? <EyeOff size={12} /> : <Eye size={12} />}
+                  </button>
+                  <button type="button" className={`draw-btn${d.locked ? ' on' : ''}`} aria-label={d.locked ? `Unlock ${TOOLS[d.type].label}` : `Lock ${TOOLS[d.type].label}`}
+                    title={d.locked ? 'Unlock: it can be dragged again' : 'Lock: it cannot be dragged by accident'}
+                    onClick={() => updateDrawing(symbol, d.id, { locked: !d.locked })}>
+                    {d.locked ? <Lock size={12} /> : <LockOpen size={12} />}
+                  </button>
+                  <button type="button" className="draw-btn" aria-label={`Copy ${TOOLS[d.type].label}`} title="Copy it (on top of the original, without its alert)"
+                    onClick={() => { const c = cloneDrawing(symbol, d.id); if (c) { setTool(null); setSelectedId(c.id); } }}>
+                    <Copy size={12} />
+                  </button>
+                  <button type="button" className="draw-btn" aria-label={`Delete ${TOOLS[d.type].label}`} title="Delete it"
+                    onClick={() => { removeDrawing(symbol, d.id); if (selectedId === d.id) setSelectedId(null); }}>
+                    <Trash2 size={12} />
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
         <div style={{

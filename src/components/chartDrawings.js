@@ -65,6 +65,8 @@ export class DrawingsPrimitive {
     this.preview = null;
     this.selectedId = null;
     this.footprint = null; // Map(candle time -> footprintCandle result)
+    this.fpZones = []; // stacked imbalances (utils/overlays.js), drawn with the footprint
+    this.fpDivergences = []; // delta divergences, likewise
     this.theme = 'dark';
     this.geoms = new Map(); // drawing id -> on-screen shape, from the last draw
     this.view = { zOrder: () => 'top', renderer: () => ({ draw: (target) => this.draw(target) }) };
@@ -93,7 +95,7 @@ export class DrawingsPrimitive {
     const series = this.series;
     const bars = this.getVolumeBars?.() ?? [];
     const color = this.pal.colors.avwap;
-    return this.drawings.filter((d) => d.type === 'avwap').map((d) => {
+    return this.drawings.filter((d) => d.type === 'avwap' && !d.hidden).map((d) => {
       const last = anchoredVwap(bars, d.points[0].time).at(-1);
       if (!last) return null;
       return {
@@ -134,6 +136,7 @@ export class DrawingsPrimitive {
       ctx.font = FONT;
       if (this.footprint) this.drawFootprint(ctx, data, ts, y, mediaSize);
       for (const d of this.preview ? [...this.drawings, this.preview] : this.drawings) {
+        if (d.hidden) continue; // not drawn, so not in geoms: cannot be clicked either
         const pts = d.points.map((p) => ({ x: x(p.time), y: y(p.price) }));
         if (pts.some((p) => p.x == null || p.y == null || !Number.isFinite(p.x) || !Number.isFinite(p.y))) continue;
         const [p1, p2 = p1] = pts;
@@ -431,6 +434,18 @@ export class DrawingsPrimitive {
     const half = Math.min((spacing * 0.9) / 2, 80); // cells stay compact when zoomed far in
     const cellW = half - 3;
     const table = [];
+    const tx = (time) => ts.logicalToCoordinate(timeToLogical(data, time));
+    // Stacked imbalances first, so the opaque cells cover them inside the candle
+    // and they run out to the right until price came back.
+    for (const z of this.fpZones) {
+      const [x1, y1, y2] = [tx(z.from), y(z.hi), y(z.lo)];
+      const x2 = z.until != null ? tx(z.until) : size.width;
+      if ([x1, x2, y1, y2].some((v) => v == null) || x2 < 0) continue;
+      ctx.fillStyle = z.side === 'buy' ? this.pal.buyImb : '#fb4b6a';
+      ctx.globalAlpha = z.until != null ? 0.1 : 0.2;
+      ctx.fillRect(x1, y1, x2 - x1, Math.max(1, y2 - y1));
+      ctx.globalAlpha = 1;
+    }
     for (let i = from; i <= to; i++) {
       const fp = this.footprint.get(data[i].time);
       const cx = ts.logicalToCoordinate(i);
@@ -454,6 +469,24 @@ export class DrawingsPrimitive {
         ctx.fillStyle = fp.delta >= 0 ? '#2dd4a7' : '#fb4b6a';
         ctx.fillText(`${fp.delta >= 0 ? '+' : ''}${compactVolume(fp.delta)}`, cx, below + 13);
       }
+    }
+    ctx.textAlign = 'left';
+    // Delta divergence: a new high that sellers won (red, above) or a new low
+    // that buyers won (green, below).
+    ctx.textAlign = 'center';
+    for (const dv of this.fpDivergences) {
+      const [dx, dy] = [tx(dv.time), y(dv.price)];
+      if (dx == null || dy == null) continue;
+      const bear = dv.side === 'bear';
+      const yy = bear ? dy - 8 : dy + 8;
+      ctx.fillStyle = bear ? '#fb4b6a' : '#2dd4a7';
+      ctx.beginPath();
+      ctx.moveTo(dx - 4, yy + (bear ? -4 : 4));
+      ctx.lineTo(dx + 4, yy + (bear ? -4 : 4));
+      ctx.lineTo(dx, yy + (bear ? 2 : -2));
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillText('Δ÷', dx, bear ? yy - 7 : yy + 15);
     }
     ctx.textAlign = 'left';
     if (table.length) this.footprintTable(ctx, table, half, size);

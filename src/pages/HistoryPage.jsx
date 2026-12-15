@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { timeAgo } from '../utils/time';
-import { TrendingUp, Percent, Layers, Activity, Sigma, Lightbulb, BarChart3, Crosshair } from 'lucide-react';
+import { TrendingUp, Percent, Layers, Activity, Sigma, Lightbulb, BarChart3, Crosshair, CalendarDays, Clock } from 'lucide-react';
 import { GROUPINGS, breakdown, equitySeries, journalStats, rBuckets, tradeR } from '../utils/tradeStats';
 import { EquityChart, ExcursionScatter, RHistogram } from '../components/TradeCharts';
+import { HourGrid, PnlCalendar } from '../components/Heatmaps';
 import { engine, fmt } from '../data/marketEngine';
 import { ArchiveNotice, Badges } from '../components/shared';
 import { EXTERNAL_SOURCES, UNIVERSE, loadSettings } from '../data/settings';
@@ -257,6 +258,23 @@ export default function HistoryPage() {
             <span className="panel-sub">is the stop too tight, are winners cut early?</span>
           </div>
           <ExcursionScatter dots={excursionDots(trades)} />
+        </section>
+      </div>
+
+      <div className="tc-row">
+        <section className="panel eq-panel rise">
+          <div className="panel-head">
+            <span className="panel-title"><CalendarDays size={14} /> P&amp;L calendar</span>
+            <span className="panel-sub">the paper account's closed trades by UTC day (imports and replay left out)</span>
+          </div>
+          <PnlCalendar trades={trades.filter((t) => !EXTERNAL_SOURCES.has(t.source))} />
+        </section>
+        <section className="panel eq-panel rise">
+          <div className="panel-head">
+            <span className="panel-title"><Clock size={14} /> When you trade best</span>
+            <span className="panel-sub">average R by the weekday and hour a trade opened, UTC, closed trades (replay left out)</span>
+          </div>
+          <HourGrid trades={trades.filter((t) => t.source !== 'Replay')} />
         </section>
       </div>
 

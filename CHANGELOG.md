@@ -4,6 +4,21 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-15 (night) — Chart overlays, journal heatmaps, risk panels
+
+### Added
+
+- Chart Overlays menu: your trades, high-impact news lines, session and kill-zone
+  boxes, previous day/week levels and fair value gaps; with the footprint,
+  stacked imbalances and delta divergence. Saved in Settings (`chartLayers`).
+- Linked crosshair across a two or four chart layout.
+- Drawings list: select, hide, lock, copy and delete; `hidden` and `locked`
+  are stored and shared with each drawing. Chart screenshot as PNG.
+- History: P&L calendar (UTC days) and average R by weekday and hour.
+- Dashboard: currency exposure (risk at the stop per currency), pair
+  correlation with a same-bet warning, and currency strength over 24 hours.
+- Sessions: average range per UTC hour for an instrument.
+
 ## 2026-12-15 (evening) — Chart tools, alerts, strength meter, installable app
 
 ### Added

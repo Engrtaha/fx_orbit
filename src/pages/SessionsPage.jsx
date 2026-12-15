@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Moon } from 'lucide-react';
 import { KILL_ZONES, SESSIONS, SESSION_INFO, hourLabel, killZoneUtc, marketClosed, reopenLabel } from '../data/marketEngine';
+import HourlyVolatility from '../components/HourlyVolatility';
 
 const inWindow = ([a, b], h) => (a < b ? h >= a && h < b : h >= a || h < b);
 
@@ -102,6 +103,8 @@ export default function SessionsPage() {
           ))}
         </div>
       </section>
+
+      <HourlyVolatility />
     </div>
   );
 }

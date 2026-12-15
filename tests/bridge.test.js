@@ -98,6 +98,10 @@ describe.skipIf(!vendorBuilt)('bridge process', () => {
     const next = await req(`/api/drawings?since=${cursor}`); // a pull from the last cursor sees the delete
     expect(next.body.drawings).toEqual([expect.objectContaining({ id: 'D-BRIDGE', deleted: true, updatedAt: 200 })]);
     expect(next.body.more).toBe(false);
+    // Hidden and locked travel with the row.
+    await post([{ ...line, id: 'D-HIDDEN', updatedAt: 300, hidden: true, locked: true }]);
+    const hid = (await req(`/api/drawings?since=${cursor}`)).body.drawings.find((d) => d.id === 'D-HIDDEN');
+    expect(hid).toMatchObject({ hidden: true, locked: true });
     expect((await req('/api/drawings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(400);
   });
 
