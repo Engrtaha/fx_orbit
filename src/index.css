@@ -1668,3 +1668,87 @@ select.inp { appearance: none; cursor: pointer; }
 .btn.buy { background: rgba(45, 212, 167, 0.16); border: 1px solid rgba(45, 212, 167, 0.45); color: var(--green); }
 .btn.sell { background: rgba(251, 75, 106, 0.14); border: 1px solid rgba(251, 75, 106, 0.45); color: var(--red); }
 .td-replay { margin-top: 10px; align-self: flex-start; }
+
+/* ── Chart drawing tools ─────────────────────────────────────────────────── */
+.draw-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 6px 0; }
+.draw-btn {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 7px; font-size: 11px;
+  color: var(--muted); background: rgba(148, 163, 184, 0.06); border: 1px solid var(--border-strong); cursor: pointer;
+}
+.draw-btn:hover:not(:disabled) { color: var(--ink); }
+.draw-btn.on { color: var(--cyan); border-color: rgba(34, 211, 238, 0.55); background: rgba(34, 211, 238, 0.1); }
+.draw-btn:disabled { opacity: 0.4; cursor: default; }
+.draw-sep { width: 1px; height: 18px; background: var(--border-strong); margin: 0 4px; }
+.draw-note { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.chart-wrap.drawing { cursor: crosshair; }
+.draw-edit {
+  position: absolute; left: 10px; bottom: 34px; z-index: 5; max-width: calc(100% - 90px);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; font-size: 11px;
+  border: 1px solid rgba(34, 211, 238, 0.35); border-radius: 8px;
+  background: linear-gradient(160deg, rgba(17, 26, 45, 0.96), rgba(9, 14, 26, 0.97));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+}
+.draw-edit .dim { color: var(--muted); }
+.draw-text {
+  min-width: 220px; flex: 1; max-width: 420px; font: 12px var(--ui); color: var(--ink); resize: vertical;
+  background: rgba(3, 6, 12, 0.6); border: 1px solid var(--border-strong); border-radius: 6px; padding: 4px 6px;
+}
+.draw-rr { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+.draw-rr input {
+  width: 64px; font: 11px var(--mono); color: var(--ink); background: rgba(3, 6, 12, 0.6);
+  border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 5px;
+}
+.draw-btn:focus-visible, .draw-text:focus-visible, .draw-rr input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+
+/* Pre-trade checklist (ChecklistDialog.jsx) */
+.checklist-modal { width: min(520px, 96vw); }
+.checklist-plan { font-size: 12px; color: var(--muted); line-height: 1.5; margin: 12px 0; }
+.checklist-rules { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.checklist-rules label { display: flex; align-items: flex-start; gap: 9px; font-size: 13px; cursor: pointer; }
+.checklist-rules input { margin-top: 2px; accent-color: var(--cyan); }
+.checklist-refusal { font-size: 12px; color: var(--red); margin: 0 0 12px; }
+.checklist-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Multi-chart layout (ChartsPage.jsx) */
+.chart-grid { display: grid; gap: 12px; }
+.chart-grid.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.chart-grid.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.charts-page .chart-grid.n2 .chart-wrap, .charts-page .chart-grid.n4 .chart-wrap { min-height: 380px; }
+.chart-panel.compact .chart-head { padding: 10px 12px 4px; }
+.chart-panel.compact .draw-bar { margin-left: 10px; margin-right: 10px; }
+.chart-panel.compact .tf-tab { padding: 3px 7px; }
+.chart-panel.active-chart { border-color: rgba(34, 211, 238, 0.45); }
+.layout-pick { display: inline-flex; gap: 4px; margin-left: auto; }
+.chart-slot-pick {
+  font: 11px var(--mono); color: var(--ink); background: rgba(3, 6, 12, 0.6);
+  border: 1px solid var(--border-strong); border-radius: 6px; padding: 2px 4px;
+}
+@media (max-width: 1100px) { .chart-grid.n2, .chart-grid.n4 { grid-template-columns: 1fr; } }
+
+/* ── Drawing alerts that fired (App.jsx) ─────────────────────────────────── */
+.draw-alerts {
+  position: fixed; right: 18px; bottom: 18px; z-index: 60;
+  display: flex; flex-direction: column; gap: 8px; max-width: min(460px, calc(100vw - 36px));
+}
+.draw-alert {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  background: linear-gradient(160deg, rgba(17, 26, 45, 0.97), rgba(9, 14, 26, 0.98)); border: 1px solid rgba(251, 191, 36, 0.45);
+  border-radius: 10px; color: var(--text); font-size: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+.draw-alert svg { color: #fbbf24; flex: none; }
+.draw-alert span { flex: 1; }
+
+/* ── Currency strength (StrengthMeter.jsx) ─────────────────────────────── */
+.strength-bars { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.strength-bars li { display: grid; grid-template-columns: 44px 1fr 68px 56px; align-items: center; gap: 10px; font-size: 12px; }
+.sb-ccy { font-family: var(--mono); font-weight: 600; color: var(--ink); }
+.sb-track { position: relative; height: 10px; }
+.sb-zero { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--border-strong); }
+.sb-bar { position: absolute; top: 0; height: 10px; }
+.sb-bar.up { background: var(--green); border-radius: 0 4px 4px 0; }
+.sb-bar.dn { background: var(--red); border-radius: 4px 0 0 4px; }
+.sb-val { text-align: right; color: var(--text); }
+.sb-n { font-size: 11px; color: var(--muted); }
+.strength-pick { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
+.strength-pick b { color: var(--ink); }
+.strength-pick a { color: var(--cyan); }

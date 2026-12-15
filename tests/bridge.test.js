@@ -83,6 +83,24 @@ describe.skipIf(!vendorBuilt)('bridge process', () => {
     expect((await post('shots', { data: 'data:image/jpeg;base64,AAAA' })).status).toBe(409); // three per trade
   });
 
+  it('shares drawings: newer rows win, deletes travel, bad rows are dropped', async () => {
+    const post = (drawings) => req('/api/drawings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ drawings }) });
+    const line = { id: 'D-BRIDGE', symbol: 'EUR/USD', type: 'trendline', points: [{ time: 1, price: 1.1 }, { time: 2, price: 1.2 }], createdAt: 1, updatedAt: 100 };
+    const r = await post([line, { id: 'D-BAD', symbol: 'EUR/USD', type: 'nope', points: [] }]);
+    expect(r.body).toMatchObject({ ok: true, stored: 1, accepted: 1, received: 2 });
+    expect((await post([{ ...line, updatedAt: 50, points: [line.points[1], line.points[0]] }])).body.stored).toBe(0); // older
+    expect((await post([{ ...line, updatedAt: 100 }])).body.stored).toBe(0); // a resend changes nothing
+    const first = await req('/api/drawings?since=0');
+    const cursor = first.body.drawings[0].storedAt;
+    expect(cursor).toBeGreaterThan(1e12); // the archive's own clock, not the editor's
+    expect((await req(`/api/drawings?since=${cursor}`)).body.drawings).toEqual([]);
+    await post([{ ...line, updatedAt: 200, deleted: true }]);
+    const next = await req(`/api/drawings?since=${cursor}`); // a pull from the last cursor sees the delete
+    expect(next.body.drawings).toEqual([expect.objectContaining({ id: 'D-BRIDGE', deleted: true, updatedAt: 200 })]);
+    expect(next.body.more).toBe(false);
+    expect((await req('/api/drawings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status).toBe(400);
+  });
+
   it('forwards an alert to a local webhook receiver and refuses other targets', async () => {
     const got = [];
     const receiver = http.createServer((rq, rs) => {

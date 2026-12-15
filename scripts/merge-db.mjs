@@ -9,6 +9,8 @@
 //   - news_items: every headline from either side (same id = same item);
 //   - deleted_trades: tombstones from either side, and their trades removed;
 //   - trade_comments, trade_shots: every row from either side;
+//   - chart_drawings: every drawing; one on both sides keeps the newer row
+//     (a delete is a row too, so it is never undone by the merge);
 //   - trade_history: every trade from either side; a trade on both keeps the
 //     closed copy over an open one, else the more recently updated one.
 // Columns only one side has (an older checkout) are matched by name.
@@ -73,6 +75,19 @@ export function mergeDb(ours, theirs) {
         WHERE m.id IS NULL
            OR (t.status = 'closed' AND m.status <> 'closed')
            OR (t.status = m.status AND t.updated_at > m.updated_at)`);
+    }
+    // Drawings move and get deleted: the newer row wins, a delete included
+    // (it is a row with deleted = 1), so neither side's delete comes back.
+    if (has('chart_drawings')) {
+      db.exec(`CREATE TABLE IF NOT EXISTS main.chart_drawings (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, data TEXT NOT NULL,
+        updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, stored_at INTEGER NOT NULL DEFAULT 0)`);
+      // stored_at = now for every row taken: the browser pulls by it, and the
+      // collaborator's rows keep their own, older, updated_at.
+      db.prepare(`INSERT INTO main.chart_drawings (id, symbol, data, updated_at, deleted, stored_at)
+        SELECT id, symbol, data, updated_at, deleted, ? FROM theirs.chart_drawings WHERE true
+        ON CONFLICT(id) DO UPDATE SET symbol = excluded.symbol, data = excluded.data, updated_at = excluded.updated_at,
+          deleted = excluded.deleted, stored_at = excluded.stored_at
+        WHERE excluded.updated_at > chart_drawings.updated_at`).run(Date.now());
     }
     db.exec('DELETE FROM main.trade_history WHERE id IN (SELECT id FROM main.deleted_trades)');
     db.exec('COMMIT');

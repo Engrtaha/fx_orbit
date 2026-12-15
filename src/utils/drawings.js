@@ -1,0 +1,333 @@
+// ── Chart drawing tools: the math (pure) ─────────────────────────────────────
+// Drawings are anchored to {time, price}, so they stay on the same bars and
+// prices across zoom, scroll and timeframe changes. The chart draws in
+// "logical" bar indexes; these helpers convert between the two over the bars
+// the series holds (weekend gaps included).
+
+import { nyCloseOn } from '../data/costs.js';
+
+// points: clicks to place it. key: its keyboard shortcut. alert: a price
+// crossing it can raise an alert.
+export const TOOLS = {
+  trendline: { label: 'Trendline', points: 2, key: 't', alert: true },
+  ray: { label: 'Ray', points: 2, key: 'y', alert: true },
+  hline: { label: 'Horizontal line', points: 1, key: 'h', alert: true },
+  rectangle: { label: 'Rectangle', points: 2, key: 'r' },
+  fibCircle: { label: 'Fib circle', points: 2, key: 'c' },
+  volumeProfile: { label: 'Volume profile', points: 2, key: 'v' },
+  text: { label: 'Text note', points: 1, key: 'n' },
+  long: { label: 'Long position', points: 2, key: 'l' },
+  short: { label: 'Short position', points: 2, key: 's' },
+  avwap: { label: 'Anchored VWAP', points: 1, key: 'w' },
+};
+
+// The position tools' reward-to-risk when first placed; dragging the target changes it.
+export const POSITION_RR = 2;
+export const MAX_TEXT = 280;
+
+const finite = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+
+// A drawing as stored and shared: checked field by field, so a hand-edited
+// localStorage record or a bad row from the bridge can never break the chart.
+// Returns null for anything that is not a drawing.
+export function cleanDrawing(d, symbol = null) {
+  const tool = TOOLS[d?.type];
+  if (!tool || !Array.isArray(d.points) || d.points.length !== tool.points) return null;
+  if (!d.points.every((p) => Number.isFinite(p?.time) && Number.isFinite(p?.price))) return null;
+  const id = String(d.id ?? '');
+  const sym = String(d.symbol ?? symbol ?? '').slice(0, 24);
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || !sym) return null;
+  const out = {
+    id, symbol: sym, type: d.type,
+    points: d.points.map((p) => ({ time: Number(p.time), price: Number(p.price) })),
+    createdAt: finite(d.createdAt), updatedAt: finite(d.updatedAt),
+  };
+  if (d.type === 'text') out.text = String(d.text ?? '').slice(0, MAX_TEXT);
+  if (d.type === 'long' || d.type === 'short') {
+    const rr = Number(d.rr);
+    out.rr = Number.isFinite(rr) && rr >= 0.1 && rr <= 50 ? rr : POSITION_RR;
+  }
+  if (tool.alert && d.alert && typeof d.alert === 'object') {
+    out.alert = { armed: !!d.alert.armed };
+    if (Number.isFinite(d.alert.firedAt)) out.alert.firedAt = d.alert.firedAt;
+    if (Number.isFinite(d.alert.firedPrice)) out.alert.firedPrice = d.alert.firedPrice;
+  }
+  if (d.deleted) out.deleted = true;
+  return out;
+}
+
+// ── Position tool ───────────────────────────────────────────────────────────
+// The first click is the entry, the second sets the stop distance; the stop
+// always sits on the losing side, so a long's stop is below the entry however
+// it was clicked. The target is rr times the risk on the other side.
+export function positionLevels(d) {
+  const entry = d.points[0].price;
+  const risk = Math.abs(entry - d.points[1].price);
+  const dir = d.type === 'short' ? -1 : 1;
+  const rr = d.rr ?? POSITION_RR;
+  return { entry, stop: entry - dir * risk, target: entry + dir * risk * rr, risk, rr, dir };
+}
+
+// The reward-to-risk a dragged target price makes (never below 0.1).
+export function rrForTarget(d, price) {
+  const { entry, risk, dir } = positionLevels(d);
+  if (!(risk > 0)) return d.rr ?? POSITION_RR;
+  return Math.min(50, Math.max(0.1, +(((price - entry) * dir) / risk).toFixed(2)));
+}
+
+// A drawing dragged from `from` to `to` ({logical, price}: the pointer at
+// press and now) by one of its parts: 'body' moves it whole, 'p0'/'p1' move
+// that point, 'target' sets a position's reward-to-risk. A position's entry
+// handle moves the whole box, and a horizontal line only moves up and down.
+export function dragDrawing(d, part, from, to, bars) {
+  const dl = to.logical - from.logical;
+  const dp = to.price - from.price;
+  const shift = (p) => ({
+    time: d.type === 'hline' ? p.time : logicalToTime(bars, timeToLogical(bars, p.time) + dl) ?? p.time,
+    price: p.price + dp,
+  });
+  if (part === 'target') return { ...d, rr: rrForTarget(d, to.price) };
+  const whole = part === 'body' || (part === 'p0' && (d.type === 'long' || d.type === 'short'));
+  if (whole) return { ...d, points: d.points.map(shift) };
+  const k = part === 'p1' ? 1 : 0;
+  if (!d.points[k]) return d;
+  const time = d.type === 'hline' ? d.points[k].time : logicalToTime(bars, to.logical) ?? d.points[k].time;
+  return { ...d, points: d.points.map((p, i) => (i === k ? { time, price: to.price } : p)) };
+}
+
+// ── Hit testing (screen pixels) ─────────────────────────────────────────────
+// The renderer records each drawing's shape as plain geometry; a click is
+// tested against it here. Handles (the points you drag) win over the body.
+export function distToSegment(p, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+// geom: { handles: [{x, y, part}], segments: [[a, b]], circles: [{x, y, r}],
+// boxes: [{x1, y1, x2, y2}], hlines: [y] }. Returns the part hit or null.
+export function hitTest(geom, p, tol = 6) {
+  if (!geom) return null;
+  for (const h of geom.handles ?? []) if (Math.hypot(p.x - h.x, p.y - h.y) <= tol + 1) return h.part;
+  for (const [a, b] of geom.segments ?? []) if (distToSegment(p, a, b) <= tol) return 'body';
+  for (const c of geom.circles ?? []) if (Math.abs(Math.hypot(p.x - c.x, p.y - c.y) - c.r) <= tol) return 'body';
+  for (const y of geom.hlines ?? []) if (Math.abs(p.y - y) <= tol) return 'body';
+  for (const bx of geom.boxes ?? []) {
+    if (p.x >= Math.min(bx.x1, bx.x2) - tol && p.x <= Math.max(bx.x1, bx.x2) + tol
+      && p.y >= Math.min(bx.y1, bx.y2) - tol && p.y <= Math.max(bx.y1, bx.y2) + tol) return 'body';
+  }
+  return null;
+}
+
+// ── Alerts on lines ─────────────────────────────────────────────────────────
+// The chart draws a line straight in bar steps, and bars skip the weekend, so
+// the alert measures time the same way: a clock that stands still from Friday
+// 22:00 to Sunday 22:00 UTC (FX, metals, indices). Crypto runs every hour.
+const WEEK = 7 * 86400;
+const TRADING_WEEK = 5 * 86400;
+const SUNDAY_2200 = 3 * 86400 + 22 * 3600; // 1970-01-04 22:00 UTC, a Sunday
+
+export function tradingClock(t, skipWeekends = true) {
+  if (!skipWeekends) return t;
+  const since = t - SUNDAY_2200;
+  const weeks = Math.floor(since / WEEK);
+  return weeks * TRADING_WEEK + Math.min(since - weeks * WEEK, TRADING_WEEK);
+}
+
+// The price a line sits at, at time t (unix seconds), or null where it does
+// not reach: a trendline is taken as extended both ways, a ray only forward.
+export function linePriceAt(d, t, skipWeekends = true) {
+  if (d.type === 'hline') return d.points[0].price;
+  if (d.type !== 'trendline' && d.type !== 'ray') return null;
+  const [a, b] = d.points;
+  const c0 = tradingClock(a.time, skipWeekends);
+  const c1 = tradingClock(b.time, skipWeekends);
+  const ct = tradingClock(t, skipWeekends);
+  if (c1 === c0) return null;
+  if (d.type === 'ray' && (ct - c0) * (c1 - c0) < 0) return null; // behind the ray's start
+  return a.price + ((b.price - a.price) * (ct - c0)) / (c1 - c0);
+}
+
+// Which side of a level a price is on: 1 above, -1 below, 0 on it.
+export const sideOf = (price, level) => Math.sign(price - level);
+
+// The ratios a Fib circle draws, as multiples of the first-to-second-point radius.
+export const FIB_CIRCLE_LEVELS = [0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618];
+
+// The bar spacing in seconds: the smallest gap among the last bars.
+function stepOf(bars) {
+  let step = Infinity;
+  for (let k = Math.max(1, bars.length - 20); k < bars.length; k++) step = Math.min(step, bars[k].time - bars[k - 1].time);
+  return Number.isFinite(step) && step > 0 ? step : 60;
+}
+
+// A time (unix seconds) as a fractional bar index; extrapolated past either end.
+export function timeToLogical(bars, time) {
+  const n = bars.length;
+  if (!n) return null;
+  const step = stepOf(bars);
+  if (time <= bars[0].time) return (time - bars[0].time) / step;
+  if (time >= bars[n - 1].time) return n - 1 + (time - bars[n - 1].time) / step;
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (bars[m].time <= time) lo = m; else hi = m; }
+  return lo + (time - bars[lo].time) / (bars[hi].time - bars[lo].time);
+}
+
+// The inverse: a fractional bar index as a time.
+export function logicalToTime(bars, logical) {
+  const n = bars.length;
+  if (!n || !Number.isFinite(logical)) return null;
+  const step = stepOf(bars);
+  if (logical <= 0) return Math.round(bars[0].time + logical * step);
+  if (logical >= n - 1) return Math.round(bars[n - 1].time + (logical - (n - 1)) * step);
+  const i = Math.floor(logical);
+  return Math.round(bars[i].time + (logical - i) * (bars[i + 1].time - bars[i].time));
+}
+
+// How one bar's volume splits into buying and selling: by where it closed in
+// its range (a close at the high is all buying, at the low all selling). An
+// estimate: bars carry no record of who hit the bid or lifted the offer.
+export function splitVolume(bar) {
+  const vol = Number(bar.volume) || 0;
+  const range = bar.high - bar.low;
+  const buyShare = range > 0 ? (bar.close - bar.low) / range : bar.close >= bar.open ? 1 : 0;
+  return { buy: vol * buyShare, sell: vol * (1 - buyShare) };
+}
+
+// Spread a bar's buy/sell volume evenly over the rows its high-low range covers.
+function addToRows(rows, lo, size, bar) {
+  const { buy, sell } = splitVolume(bar);
+  const a = Math.max(0, Math.floor((bar.low - lo) / size));
+  const b = Math.min(rows.length - 1, Math.floor((bar.high - lo) / size));
+  if (b < a) return;
+  const n = b - a + 1;
+  for (let r = a; r <= b; r++) { rows[r].buy += buy / n; rows[r].sell += sell / n; }
+}
+
+// Fixed range volume profile over the bars from `from` to `to` (unix seconds,
+// either order): volume per price row, the point of control (the busiest row)
+// and the value area (the rows around it holding 70% of the volume).
+export function volumeProfile(bars, from, to, rowCount = 24) {
+  const [a, b] = from <= to ? [from, to] : [to, from];
+  const inRange = bars.filter((x) => x.time >= a && x.time <= b && x.high >= x.low);
+  if (!inRange.length) return null;
+  const lo = Math.min(...inRange.map((x) => x.low));
+  const hi = Math.max(...inRange.map((x) => x.high));
+  const size = (hi - lo) / rowCount || hi * 1e-6 || 1e-6;
+  const rows = Array.from({ length: rowCount }, (_, k) => ({ lo: lo + k * size, hi: lo + (k + 1) * size, buy: 0, sell: 0 }));
+  for (const bar of inRange) addToRows(rows, lo, size, bar);
+  const total = rows.reduce((s, r) => s + r.buy + r.sell, 0);
+  let poc = 0;
+  rows.forEach((r, k) => { if (r.buy + r.sell > rows[poc].buy + rows[poc].sell) poc = k; });
+  // Grow the value area from the POC, taking the busier neighbour each time.
+  let up = poc;
+  let down = poc;
+  let held = rows[poc].buy + rows[poc].sell;
+  while (held < total * 0.7 && (up < rowCount - 1 || down > 0)) {
+    const above = up < rowCount - 1 ? rows[up + 1].buy + rows[up + 1].sell : -1;
+    const below = down > 0 ? rows[down - 1].buy + rows[down - 1].sell : -1;
+    if (above >= below) { up += 1; held += above; } else { down -= 1; held += below; }
+  }
+  return { rows, poc, vah: rows[up].hi, val: rows[down].lo, total, bars: inRange.length };
+}
+
+// Footprint of one candle from the lower-timeframe bars inside it: buy and sell
+// volume per price row, and the delta (buy minus sell). Positive delta: buyers
+// were the more aggressive side over the candle; negative: sellers.
+export function footprintCandle(candle, periodSec, minuteBars, rowCount = 8) {
+  const end = candle.time + periodSec;
+  // first minute bar at or after the candle open
+  let i = 0;
+  let j = minuteBars.length;
+  while (i < j) { const m = (i + j) >> 1; if (minuteBars[m].time < candle.time) i = m + 1; else j = m; }
+  const inside = [];
+  for (let k = i; k < minuteBars.length && minuteBars[k].time < end; k++) inside.push(minuteBars[k]);
+  if (!inside.length) return null;
+  const lo = Math.min(candle.low, ...inside.map((x) => x.low));
+  const hi = Math.max(candle.high, ...inside.map((x) => x.high));
+  const size = (hi - lo) / rowCount || hi * 1e-6 || 1e-6;
+  const rows = Array.from({ length: rowCount }, (_, k) => ({ lo: lo + k * size, hi: lo + (k + 1) * size, buy: 0, sell: 0 }));
+  for (const bar of inside) addToRows(rows, lo, size, bar);
+  markImbalances(rows);
+  const buy = rows.reduce((s, r) => s + r.buy, 0);
+  const sell = rows.reduce((s, r) => s + r.sell, 0);
+  return { time: candle.time, rows, buy, sell, delta: buy - sell, bars: inside.length };
+}
+
+// A row where one side traded IMBALANCE_RATIO times the other, among the
+// candle's busier rows (a near-empty row at 3:0 says nothing). An estimate
+// built on the estimated split above, so read it as a hint.
+export const IMBALANCE_RATIO = 3;
+const IMBALANCE_MIN_SHARE = 0.25; // of the candle's busiest row
+
+export function markImbalances(rows) {
+  const max = Math.max(0, ...rows.map((r) => r.buy + r.sell));
+  for (const r of rows) {
+    const v = r.buy + r.sell;
+    r.imb = null;
+    if (!(v > 0) || v < max * IMBALANCE_MIN_SHARE) continue;
+    if (r.buy >= IMBALANCE_RATIO * r.sell) r.imb = 'buy';
+    else if (r.sell >= IMBALANCE_RATIO * r.buy) r.imb = 'sell';
+  }
+  return rows;
+}
+
+// ── Sessions, cumulative delta and VWAP ─────────────────────────────────────
+// The FX trading day starts at 17:00 New York (the rollover); every running
+// total below resets there.
+export function sessionStart(t) {
+  const day = Math.floor(t / 86400) * 86400;
+  const close = nyCloseOn(day);
+  return t >= close ? close : nyCloseOn(day - 86400);
+}
+
+// Running sum of each candle's delta, from the session's first candle.
+// footprints: [{time, delta}] in time order.
+export function cumulativeDelta(footprints) {
+  let session = null;
+  let sum = 0;
+  return footprints.map((f) => {
+    const s = sessionStart(f.time);
+    if (s !== session) { session = s; sum = 0; }
+    sum += f.delta;
+    return { time: f.time, value: sum };
+  });
+}
+
+// Volume-weighted average of the typical price (high + low + close) / 3, from
+// `from` (unix seconds; null resets every session) to each bar. Bars with no
+// volume carry the line on; none before the first volume.
+function vwapLine(bars, from) {
+  const out = [];
+  let session = null;
+  let pv = 0;
+  let vol = 0;
+  for (const b of bars) {
+    if (from != null && b.time < from) continue;
+    if (from == null) {
+      const s = sessionStart(b.time);
+      if (s !== session) { session = s; pv = 0; vol = 0; }
+    }
+    const v = Number(b.volume) || 0;
+    pv += ((b.high + b.low + b.close) / 3) * v;
+    vol += v;
+    if (vol > 0) out.push({ time: b.time, value: pv / vol });
+  }
+  return out;
+}
+
+export const sessionVwap = (bars) => vwapLine(bars, null);
+export const anchoredVwap = (bars, from) => vwapLine(bars, from);
+
+// 1234 → "1.2k", 0.0042 → "0.004": short enough to sit inside a candle.
+export function compactVolume(v) {
+  const a = Math.abs(v);
+  if (a >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+  if (a >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
+  if (a >= 10) return String(Math.round(v));
+  if (a >= 1) return v.toFixed(1);
+  return v.toPrecision(2).replace(/\.?0+$/, '');
+}

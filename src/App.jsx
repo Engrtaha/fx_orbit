@@ -2,6 +2,7 @@ import { Component, Suspense, lazy, useEffect, useState } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
+import { BellRing } from 'lucide-react';
 
 // Each page is its own chunk, loaded when first opened: the charting library
 // only ships with the pages that draw charts, and the first paint no longer
@@ -25,6 +26,8 @@ import { tickSignals, syncSignalOutcomes } from './data/signalEngine';
 import { startTradeSync } from './data/persistence';
 import { startNewsWatch } from './data/newsWatch';
 import { sendAlert } from './data/alerts';
+import { startDrawingSync } from './data/drawingSync';
+import { DRAWING_ALERT_EVENT, startDrawingAlerts } from './data/drawingAlerts';
 
 const TITLES = {
   '/': { eyebrow: 'Overview', title: 'Dashboard' },
@@ -85,7 +88,11 @@ function startTrading() {
   engine.onTradeEvent = (event, t) => { void sendAlert(event, t); };
   const stopTradeSync = startTradeSync();
   const stopNewsWatch = startNewsWatch();
+  const stopDrawingSync = startDrawingSync();
+  const stopDrawingAlerts = startDrawingAlerts();
   return () => {
+    stopDrawingSync();
+    stopDrawingAlerts();
     engine.afterCandle = null;
     engine.onTradeEvent = null;
     unsubSettings();
@@ -135,6 +142,27 @@ function useEngineLock() {
   return role;
 }
 
+// Drawing alerts that fired, on every page, until dismissed.
+function DrawingAlertNotices() {
+  const [items, setItems] = useState([]);
+  useEffect(() => {
+    const on = (e) => setItems((list) => [...list, { id: `${Date.now()}${Math.random()}`, text: e.detail.text }].slice(-4));
+    window.addEventListener(DRAWING_ALERT_EVENT, on);
+    return () => window.removeEventListener(DRAWING_ALERT_EVENT, on);
+  }, []);
+  if (!items.length) return null;
+  return (
+    <div className="draw-alerts" role="alert">
+      {items.map((a) => (
+        <div key={a.id} className="draw-alert">
+          <BellRing size={14} /> <span>{a.text}</span>
+          <button type="button" className="btn ghost sm" onClick={() => setItems((l) => l.filter((x) => x.id !== a.id))}>Dismiss</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Layout() {
   const location = useLocation();
   const role = useEngineLock();
@@ -143,6 +171,7 @@ function Layout() {
   return (
     <div className="app">
       <Sidebar />
+      <DrawingAlertNotices />
       <div className="main">
         <TopBar eyebrow={t.eyebrow} title={t.title} />
         {/* keyed by route so navigating away from a failed page clears its error */}

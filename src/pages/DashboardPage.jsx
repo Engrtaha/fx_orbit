@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { money, signed } from '../utils/format';
 import { ArchiveNotice } from '../components/shared';
+import StrengthMeter from '../components/StrengthMeter';
 import { Link } from 'react-router-dom';
 import { DollarSign, TrendingUp, Percent, Target } from 'lucide-react';
 import { KILL_ZONES, SESSIONS, SESSION_INFO, engine, fmt, hourLabel, killZoneUtc } from '../data/marketEngine';
@@ -166,6 +167,8 @@ export default function DashboardPage() {
           </div>
         </section>
       </div>
+
+      <StrengthMeter />
 
       <section className="panel rise">
         <div className="panel-head">

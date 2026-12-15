@@ -1,0 +1,62 @@
+import { useEffect, useRef, useState } from 'react';
+import { ClipboardCheck, X } from 'lucide-react';
+import { engine, fmt } from '../data/marketEngine';
+import { loadSettings } from '../data/settings';
+
+// Pre-trade checklist: the trader's own rules (Settings → Trading Preferences),
+// each ticked before a paper trade from the chart's position tool opens. Only
+// hand-placed trades pass through here; signals and armed strategies do not.
+export default function ChecklistDialog({ symbol, side, plan, onCancel, onConfirm }) {
+  const [rules] = useState(() => loadSettings().checklist ?? []);
+  const [ticked, setTicked] = useState(() => rules.map(() => false));
+  const first = useRef(null);
+  const refusal = engine.entryRefusal(symbol, side, 'Manual');
+  const ready = ticked.every(Boolean) && !refusal;
+
+  useEffect(() => {
+    first.current?.focus();
+    const onKey = (e) => { if (e.key === 'Escape') onCancel(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCancel]);
+
+  return (
+    <div className="td-overlay" onClick={onCancel} role="presentation">
+      <div className="td-modal panel checklist-modal" onClick={(e) => e.stopPropagation()}
+        role="dialog" aria-modal="true" aria-label="Pre-trade checklist">
+        <div className="td-head">
+          <div className="td-title"><ClipboardCheck size={16} /> <b>Before this trade</b></div>
+          <button type="button" className="td-close" onClick={onCancel} aria-label="Close"><X size={16} /></button>
+        </div>
+        <p className="checklist-plan">
+          Paper {side} {symbol} at the market price now · stop {fmt(plan.slPips, 1)} pips · target {fmt(plan.tpPips, 1)} pips
+          (1:{fmt(plan.rr, 2)}) · {fmt(plan.lots, 3)} lots from your risk per trade.
+          The box's distances are used; the fill is the live price, not the drawn entry.
+        </p>
+        {rules.length ? (
+          <ul className="checklist-rules">
+            {rules.map((r, k) => (
+              <li key={k}>
+                <label>
+                  <input ref={k === 0 ? first : null} type="checkbox" checked={ticked[k]}
+                    onChange={(e) => setTicked((t) => t.map((v, i) => (i === k ? e.target.checked : v)))} />
+                  {r}
+                </label>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="dim">No checklist yet. Add your rules in Settings → Trading Preferences, one per line.</p>
+        )}
+        {refusal && <p className="checklist-refusal" role="status">Cannot open now: {refusal}.</p>}
+        <div className="checklist-actions">
+          <button type="button" className="btn ghost sm" onClick={onCancel}>Cancel</button>
+          <button type="button" className="btn primary sm" disabled={!ready} onClick={onConfirm}
+            ref={rules.length ? null : first}>
+            Open paper trade
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

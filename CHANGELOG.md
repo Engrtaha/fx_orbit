@@ -4,6 +4,28 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-15 (evening) — Chart tools, alerts, strength meter, installable app
+
+### Added
+
+- Chart drawing tools: trendline, ray, horizontal line, rectangle, Fib circle,
+  fixed range volume profile, text note, long/short position and anchored VWAP.
+  Drawings can be selected, dragged by their body or handles, edited and
+  deleted one by one.
+- Volume footprint with imbalance marks and a cumulative-delta pane; session
+  VWAP. All from tick volume and the 1-minute bars inside each candle: an
+  estimate, not exchange order flow.
+- Alerts on horizontal lines, trendlines and rays: fire once on a live
+  crossing, in the app, on Telegram when set up and to the webhook.
+- Drawings shared through the bridge's database (`chart_drawings`), with the
+  newest edit winning in sync and in the git merge driver.
+- Position tool with lots and dollar risk from your risk per trade, and a
+  pre-trade checklist (Settings) before a paper trade from it.
+- Keyboard shortcuts on the chart; a one, two or four chart layout.
+- Currency strength meter on the Dashboard (live prices only).
+- Installable app: manifest, icons and a service worker that caches this site's
+  own files only.
+
 ## 2026-12-15 (later) — Audit fixes and journal tools
 
 Re-run the backtest of every armed strategy: BACKTEST_VERSION is now 4

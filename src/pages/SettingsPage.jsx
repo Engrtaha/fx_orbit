@@ -6,7 +6,7 @@ import {
   Save, RotateCcw, Check, Activity, Download,
 } from 'lucide-react';
 import { engine } from '../data/marketEngine';
-import { UNIVERSE, GROUPS, AI_PROVIDERS, DEFAULT_ENABLED, loadSettings, saveSettings, resetSettings } from '../data/settings';
+import { UNIVERSE, GROUPS, AI_PROVIDERS, DEFAULT_ENABLED, loadSettings, saveSettings, resetSettings, checklistRules } from '../data/settings';
 import { readNumber, MAX_RISK_PCT } from '../utils/fields';
 import { testTvConnection, subscribeTvStatus, getTvStatus } from '../data/tvClient';
 import {
@@ -66,6 +66,8 @@ export default function SettingsPage() {
   }, [query]);
 
   const setField = (k) => (e) => setSettings({ ...settings, [k]: e.target.value });
+  // Edited as text, one rule per line; saved as a list.
+  const [checklistText, setChecklistText] = useState(() => (loadSettings().checklist ?? []).join('\n'));
 
   const togglePair = (sym) => {
     setSelected((prev) => {
@@ -113,6 +115,7 @@ export default function SettingsPage() {
       policyRates: Object.fromEntries(Object.entries(settings.policyRates ?? {}).map(([c, v]) => [c, v === '' || v == null || !Number.isFinite(+v) ? null : +v])),
       swapMarkupPct: markup, slippageSpreads: slip,
       dailyLossLimitPct: dailyLoss, maxSameCurrency: perCcy,
+      checklist: checklistRules(checklistText),
     };
     saveSettings(patch);
     setSettings((s) => ({ ...s, ...patch }));
@@ -297,6 +300,12 @@ export default function SettingsPage() {
           <label htmlFor="daily-loss">Daily loss limit (% of balance, 0 = off) — stops new entries for the day</label>
           <input id="daily-loss" className="inp" type="number" min="0" max="50" step="0.5"
             value={settings.dailyLossLimitPct} onChange={setField('dailyLossLimitPct')} />
+        </div>
+        <div className="field">
+          <label htmlFor="checklist">Pre-trade checklist — one rule per line, each ticked before a paper trade from the chart's position tool</label>
+          <textarea id="checklist" className="inp" rows={4} maxLength={2000} value={checklistText}
+            placeholder={'e.g. Trading with the higher-timeframe trend\nNo high-impact news in the next 30 minutes\nStop beyond structure, not a round number'}
+            onChange={(e) => setChecklistText(e.target.value)} />
         </div>
         <div className="field">
           <label htmlFor="same-ccy">Max open positions leaning the same way on one currency</label>

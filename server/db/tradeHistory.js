@@ -163,3 +163,32 @@ export async function shotCount(tradeId) {
     : await query('SELECT count(*)::int AS n FROM trade_shots WHERE trade_id = $1', [String(tradeId)]);
   return res?.rows?.[0]?.n ?? 0;
 }
+
+// ── Chart drawings (see server/db/sqlite.js) ────────────────────────────────
+let lastStored = 0; // stored_at strictly increasing within this process
+export async function saveDrawings(rows) {
+  if (!rows?.length) return 0;
+  let n = 0;
+  for (const r of rows) {
+    lastStored = Math.max(Date.now(), lastStored + 1);
+    const res = await query(`INSERT INTO chart_drawings (id, symbol, data, updated_at, deleted, stored_at) VALUES ($1, $2, $3, $4, $5, $6)
+      ON CONFLICT (id) DO UPDATE SET symbol = EXCLUDED.symbol, data = EXCLUDED.data, updated_at = EXCLUDED.updated_at,
+        deleted = EXCLUDED.deleted, stored_at = EXCLUDED.stored_at
+      WHERE EXCLUDED.updated_at > chart_drawings.updated_at`, [r.id, r.symbol, r.data, r.updatedAt, !!r.deleted, lastStored]);
+    if (!res) return n || null;
+    n += res.rowCount ?? 0;
+  }
+  return n;
+}
+
+export async function loadDrawings({ since = 0, limit = 5000 } = {}) {
+  const res = await query('SELECT * FROM chart_drawings WHERE stored_at > $1 ORDER BY stored_at, id LIMIT $2', [Number(since) || 0, limit]);
+  return res ? res.rows.map((r) => ({
+    id: r.id, symbol: r.symbol, data: r.data, updatedAt: Number(r.updated_at), deleted: !!r.deleted, storedAt: Number(r.stored_at),
+  })) : null;
+}
+
+export async function drawingCount() {
+  const res = await query('SELECT count(*)::int AS n FROM chart_drawings');
+  return res?.rows?.[0]?.n ?? 0;
+}

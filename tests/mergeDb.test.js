@@ -126,4 +126,27 @@ describe('database merge driver', () => {
     git('merge', '-q', '--no-edit', 'student');
     expect(read(db).news).toEqual(['N-BASE', 'N-STUDENT', 'N-TEACHER']);
   });
+
+  it('keeps the newer copy of each drawing, so a delete on either side stays deleted', () => {
+    const ours = path.join(dir, 'draw-ours.db');
+    const theirs = path.join(dir, 'draw-theirs.db');
+    fs.copyFileSync(base, ours);
+    fs.copyFileSync(base, theirs);
+    const row = (id, updated, deleted = 0) => `INSERT INTO chart_drawings (id, symbol, data, updated_at, deleted, stored_at) VALUES ('${id}', 'EUR/USD', '{"v":${updated}}', ${updated}, ${deleted}, 1);`;
+    sql(ours, row('D-MOVED', 10) + row('D-DELETED', 30, 1) + row('D-OURS', 5));
+    sql(theirs, row('D-MOVED', 20) + row('D-DELETED', 25) + row('D-THEIRS', 7));
+    mergeDb(ours, theirs);
+    const d = new DatabaseSync(ours, { readOnly: true });
+    const all = d.prepare('SELECT id, updated_at, deleted, stored_at FROM chart_drawings').all();
+    d.close();
+    const rows = Object.fromEntries(all.map((r) => [r.id, [r.updated_at, r.deleted]]));
+    expect(rows).toEqual({ 'D-MOVED': [20, 0], 'D-DELETED': [30, 1], 'D-OURS': [5, 0], 'D-THEIRS': [7, 0] });
+    // Rows taken from theirs are stamped now, so a running app pulls them even
+    // though their edit times are older than what it has already seen.
+    const stored = Object.fromEntries(all.map((r) => [r.id, r.stored_at]));
+    expect(stored['D-MOVED']).toBeGreaterThan(1e12);
+    expect(stored['D-THEIRS']).toBeGreaterThan(1e12);
+    expect(stored['D-OURS']).toBe(1);
+    expect(stored['D-DELETED']).toBe(1);
+  });
 });

@@ -1,0 +1,155 @@
+// ── Chart drawings: one store for every chart, alert and the bridge sync ────
+// Drawings live here, not inside a chart: two charts on one symbol see the same
+// drawings, the alert watcher reads them with no chart open, and the bridge
+// sync (drawingSync.js) shares them through the archive. A delete is kept as a
+// tombstone ({deleted: true}) so the sync can pass it on instead of the other
+// side bringing the drawing back. `synced: true` marks a row the archive
+// already has; any local edit drops it (cleanDrawing does not keep it), which
+// is how the sync knows what to push, whatever the clocks say.
+
+import { cleanDrawing } from '../utils/drawings';
+
+export const DRAWINGS_KEY = 'fxorbit-drawings';
+const MAX_PER_SYMBOL = 200;
+const TOMBSTONE_MS = 30 * 86400_000;
+
+let all = null; // { symbol: [drawing, tombstones included] }
+const listeners = new Set();
+
+function read() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DRAWINGS_KEY)) ?? {};
+    const out = {};
+    for (const [sym, list] of Object.entries(raw)) {
+      if (!Array.isArray(list)) continue;
+      out[sym] = list.map((d) => {
+        const c = cleanDrawing(d, sym);
+        if (c && d.synced) c.synced = true;
+        return c;
+      }).filter(Boolean);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+const store = () => (all ??= read());
+
+function write() {
+  const cutoff = Date.now() - TOMBSTONE_MS;
+  for (const sym of Object.keys(all)) {
+    const kept = all[sym].filter((d) => !d.deleted || d.updatedAt > cutoff);
+    const live = kept.filter((d) => !d.deleted);
+    // The cap counts drawings, not tombstones; the oldest drawings go first.
+    const drop = new Set(live.slice(0, Math.max(0, live.length - MAX_PER_SYMBOL)).map((d) => d.id));
+    all[sym] = kept.filter((d) => !drop.has(d.id));
+  }
+  try {
+    localStorage.setItem(DRAWINGS_KEY, JSON.stringify(all));
+  } catch { /* storage full or blocked: drawings stay for this session */ }
+  for (const fn of listeners) fn();
+}
+
+// Another tab changed them.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== DRAWINGS_KEY) return;
+    all = null;
+    for (const fn of listeners) fn();
+  });
+}
+
+export function subscribeDrawings(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+// The drawings on one symbol, oldest first (tombstones left out).
+export const getDrawings = (symbol) => (store()[symbol] ?? []).filter((d) => !d.deleted);
+
+// Every drawing on every symbol (tombstones left out).
+export const allDrawings = () => Object.values(store()).flat().filter((d) => !d.deleted);
+
+export const newDrawingId = () => `D-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+export function addDrawing(symbol, d) {
+  const now = Date.now();
+  const clean = cleanDrawing({ ...d, id: d.id ?? newDrawingId(), symbol, createdAt: now, updatedAt: now }, symbol);
+  if (!clean) return null;
+  const s = store();
+  s[symbol] = [...(s[symbol] ?? []), clean];
+  write();
+  return clean;
+}
+
+export function updateDrawing(symbol, id, patch) {
+  const s = store();
+  const list = s[symbol] ?? [];
+  const k = list.findIndex((d) => d.id === id && !d.deleted);
+  if (k < 0) return null;
+  const next = cleanDrawing({ ...list[k], ...patch, id, symbol, updatedAt: Date.now() }, symbol);
+  if (!next) return null;
+  s[symbol] = list.map((d, i) => (i === k ? next : d));
+  write();
+  return next;
+}
+
+export const removeDrawing = (symbol, id) => updateDrawing(symbol, id, { deleted: true, alert: null });
+
+// Removes the newest drawing on the symbol.
+export function undoDrawing(symbol) {
+  const live = getDrawings(symbol);
+  const last = live.reduce((a, d) => (!a || d.createdAt >= a.createdAt ? d : a), null);
+  return last ? removeDrawing(symbol, last.id) : null;
+}
+
+export function clearDrawings(symbol) {
+  const now = Date.now();
+  const s = store();
+  s[symbol] = (s[symbol] ?? []).map((d) => (d.deleted ? d : { ...d, deleted: true, alert: undefined, updatedAt: now }));
+  write();
+}
+
+// ── For the bridge sync ─────────────────────────────────────────────────────
+// Rows the archive does not have yet: edits, new drawings and deletes made here.
+export const unsynced = () => Object.values(store()).flat().filter((d) => !d.synced);
+
+// The archive took these rows. One edited again during the push keeps its new
+// version unsynced (its updatedAt no longer matches).
+export function markSynced(rows) {
+  const s = store();
+  const sent = new Map(rows.map((r) => [r.id, r.updatedAt]));
+  let n = 0;
+  for (const sym of Object.keys(s)) {
+    s[sym] = s[sym].map((d) => {
+      if (d.synced || sent.get(d.id) !== d.updatedAt) return d;
+      n += 1;
+      return { ...d, synced: true };
+    });
+  }
+  if (n) write();
+}
+
+// Rows from the archive: each replaces the local copy only when it is newer, so
+// an edit made here while the bridge was down is not overwritten. Returns how
+// many changed.
+export function mergeRemote(rows) {
+  const s = store();
+  let changed = 0;
+  for (const row of rows ?? []) {
+    const d = cleanDrawing(row);
+    if (!d) continue;
+    d.synced = true;
+    const list = s[d.symbol] ?? [];
+    const k = list.findIndex((x) => x.id === d.id);
+    if (k >= 0 && list[k].updatedAt >= d.updatedAt) continue;
+    s[d.symbol] = k >= 0 ? list.map((x, i) => (i === k ? d : x)) : [...list, d];
+    changed += 1;
+  }
+  if (changed) write();
+  return changed;
+}
+
+// Tests only: forget the in-memory copy so the next read comes from storage.
+export const resetDrawingsCache = () => { all = null; };

@@ -122,6 +122,9 @@ const defaults = {
   // Outgoing webhook (alerts.js): URL and which events it gets.
   webhookUrl: '',
   webhookEvents: ['signal_opened', 'trade_opened', 'trade_closed'],
+  // The trader's own pre-trade rules, ticked before a paper trade opens from
+  // the chart's position tool (ChecklistDialog.jsx). Empty: no checklist.
+  checklist: [],
   pairs: [...DEFAULT_ENABLED],
   autoTrade: [],
   tradingPausedUntil: 0,
@@ -331,3 +334,6 @@ export const AI_PROVIDERS = {
     ],
   },
 };
+
+// Checklist text as rules: trimmed, blank lines dropped, at most 12 of 160 characters.
+export const checklistRules = (text) => String(text ?? '').split('\n').map((l) => l.trim().slice(0, 160)).filter(Boolean).slice(0, 12);

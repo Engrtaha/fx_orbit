@@ -16,6 +16,14 @@ export const ALERT_EVENTS = {
 
 // One line a person reads in Discord or Slack, plus the fields a script reads.
 export function alertPayload(event, x) {
+  // A price crossing a chart line: no side, entry or levels to report.
+  if (event === 'drawing_alert') {
+    const text = `FX Orbit · Drawing alert: ${x.text}`;
+    return {
+      text, content: text, event, symbol: x.symbol, price: x.price ?? null, level: x.level ?? null,
+      direction: x.direction ?? null, at: Date.now(),
+    };
+  }
   const side = x.side === 'LONG' || x.side === 'BUY' ? 'BUY' : 'SELL';
   const bits = [`${ALERT_EVENTS[event] ?? event}: ${side} ${x.symbol}`];
   if (Number.isFinite(x.entry)) bits.push(`entry ${x.entry}`);
@@ -32,7 +40,8 @@ export function alertPayload(event, x) {
 
 export async function sendAlert(event, x, settings = loadSettings()) {
   const url = String(settings.webhookUrl ?? '').trim();
-  if (!url || !settings.webhookEvents?.includes(event)) return null;
+  // A drawing alert is armed by hand on each line, so it needs no event switch.
+  if (!url || (event !== 'drawing_alert' && !settings.webhookEvents?.includes(event))) return null;
   const base = (settings.tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
   try {
     return await fetchJson(`${base}/api/alert`, {

@@ -65,6 +65,61 @@ server-side.
 
 ## Practice and review tools
 
+- **Chart drawing tools** (Charts page, above the chart): Trendline, Ray,
+  Horizontal line, Rectangle, Fib circle, Fixed range volume profile (buy/sell
+  volume per price row, POC and 70% value area), Text note, Long/Short position
+  and Anchored VWAP. Pick a tool and click one or two points. Click a drawing to
+  select it: drag it or its handles to move it, Delete removes it, and the bar
+  that opens over the chart edits it (note text, a position's R:R). Undo
+  (Ctrl+Z) and Clear work per instrument.
+- **Keyboard shortcuts** on the chart last clicked: T trendline, Y ray,
+  H horizontal line, R rectangle, C fib circle, V volume profile, N note,
+  L long, S short, W anchored VWAP, F footprint, A VWAP, Del delete, Ctrl+Z undo,
+  Esc cancel, ? list them. Keys are ignored while typing in a field.
+- **Shared drawings**: kept in the browser and, through the bridge, in the
+  shared database (`chart_drawings`), so a collaborator gets them after a git
+  pull. Every 10 s the app pulls the rows the database took since its last
+  pull (a git pull's rows included) and pushes the edits it has not sent; the
+  newest edit wins, and a delete travels as a row too, including through the
+  database merge driver.
+- **Alerts on lines**: select a horizontal line, trendline or ray and press
+  *Alert off* to arm it. When the live price crosses the line the alert fires
+  once and disarms: a note in the app, a Telegram message when Telegram is set
+  up, and your webhook when one is set. A trendline counts as extended both ways
+  and is measured in trading time with weekends skipped, close to how the chart
+  draws it. Stocks alert on horizontal lines only (their bars skip each night).
+  Alerts run in the tab that trades, only while it is open, and only on live
+  prices.
+- **Position tool and pre-trade checklist**: the Long/Short box shows the stop
+  and target in pips, the lots your risk per trade gives and the dollar risk.
+  *Paper trade…* opens your checklist (Settings → Trading Preferences, one rule
+  per line); with every rule ticked it opens a paper trade **at the market price
+  now** with the box's stop and target distances. Signals and armed strategies
+  do not go through the checklist.
+- **Volume footprint** (same toolbar): inside each candle, sell (left) and buy
+  (right) volume per price row, and the delta (buy − sell) under it: positive
+  means buyers were more aggressive over the candle, negative sellers. Amber
+  marks an imbalance row (one side traded 3x the other). A pane under the chart
+  shows the cumulative delta, reset at 17:00 New York. Built from the 1-minute
+  bars inside each candle by where each minute closed in its range, an
+  estimate: FX/CFD volume is tick volume, not exchange order flow. Needs the
+  bridge (real bars) and a timeframe above 1m; covers the last ~3.5 days; zoom
+  in for numbers.
+- **VWAP**: session VWAP (resets at 17:00 New York) from the toolbar, and
+  anchored VWAP as a drawing. Tick volume again. VWAP, anchored VWAP and the
+  volume profile draw nothing on simulated bars (their volume is made up).
+- **Multi-chart layout**: one, two or four charts on the Charts page, each with
+  its own instrument and timeframe; the layout is remembered.
+- **Currency strength** (Dashboard): each currency's average 24 h change across
+  your enabled FX pairs, live prices only, and the pair you have that is
+  furthest apart. It describes the day so far; it is not a forecast. With
+  mostly USD pairs enabled, other currencies are each ranked from one pair.
+- **Install as an app**: Chrome or Edge offer *Install* in the address bar on a
+  production build served from this machine (`npm run build && npm run preview`;
+  the bridge answers local pages only). The installed app opens its shell
+  offline; prices, trades and alerts always come from the network. On a phone
+  the bridge is not reachable (it accepts this machine only), so the app shows
+  simulated prices there and no paper book.
 - **Bar Replay** (sidebar): load a pair's history from a date and step through it
   bar by bar; Buy/Sell at the latest close with a stop in ATR and a target in R.
   Practice trades stay in the browser and never touch the paper account. A

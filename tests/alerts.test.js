@@ -52,4 +52,20 @@ describe('webhook alerts', () => {
     expect(p.text).toContain('P&L +4.20');
     expect(p.reason).toBe('TP Hit');
   });
+
+  it('a drawing alert has its own text, and goes out without an event switch', async () => {
+    const p = alertPayload('drawing_alert', { symbol: 'EUR/USD', text: 'EUR/USD crossed above the horizontal line at 1.10000', price: 1.1001, level: 1.1, direction: 'above' });
+    expect(p.text).toBe('FX Orbit · Drawing alert: EUR/USD crossed above the horizontal line at 1.10000');
+    expect(p).toMatchObject({ event: 'drawing_alert', symbol: 'EUR/USD', level: 1.1, direction: 'above' });
+    expect(p.side).toBeUndefined(); // never mislabelled SELL
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => { calls.push(JSON.parse(init.body)); return new Response('{"ok":true}', { status: 200 }); }));
+    try {
+      await sendAlert('drawing_alert', { symbol: 'EUR/USD', text: 'x' }, { webhookUrl: 'https://hooks.example/x', webhookEvents: [] });
+      expect(calls).toHaveLength(1);
+      expect(await sendAlert('drawing_alert', { symbol: 'EUR/USD', text: 'x' }, { webhookUrl: '', webhookEvents: [] })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

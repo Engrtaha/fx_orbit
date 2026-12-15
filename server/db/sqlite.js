@@ -103,6 +103,22 @@ CREATE TABLE IF NOT EXISTS deleted_trades (
   deleted_at INTEGER NOT NULL,
   reason     TEXT
 );
+
+-- Chart drawings shared between collaborators (JSON in data). A delete stays as
+-- a row with deleted = 1 so it travels like an edit; the newest updated_at
+-- (ms, the editor's clock) wins, here and in scripts/merge-db.mjs. stored_at is
+-- when this file took the row (this machine's clock, set by the bridge and the
+-- merge driver): the browser pulls by it, so rows a git pull brings in, which
+-- keep the collaborator's older updated_at, are still picked up.
+CREATE TABLE IF NOT EXISTS chart_drawings (
+  id         TEXT PRIMARY KEY,
+  symbol     TEXT NOT NULL,
+  data       TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted    INTEGER NOT NULL DEFAULT 0,
+  stored_at  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS chart_drawings_stored_idx ON chart_drawings (stored_at);
 `;
 
 // Upserts skip rows whose values did not change. The browser re-sends the whole
@@ -317,4 +333,44 @@ export async function shotCount(tradeId) {
   return withDb((d) => (tradeId == null
     ? d.prepare('SELECT count(*) AS n FROM trade_shots').get().n
     : d.prepare('SELECT count(*) AS n FROM trade_shots WHERE trade_id = ?').get(String(tradeId)).n)) ?? 0;
+}
+
+// ── Chart drawings (shared between collaborators) ───────────────────────────
+// rows: [{id, symbol, data (JSON text), updatedAt, deleted}], checked by the
+// bridge. Only a newer row replaces a stored one, so a resend changes nothing
+// (and leaves the committed file alone). Returns rows written, or null.
+export async function saveDrawings(rows) {
+  if (!rows?.length) return 0;
+  return withDb((d) => inTransaction(d, () => {
+    const st = d.prepare(`INSERT INTO chart_drawings (id, symbol, data, updated_at, deleted, stored_at) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET symbol = excluded.symbol, data = excluded.data, updated_at = excluded.updated_at,
+        deleted = excluded.deleted, stored_at = excluded.stored_at
+      WHERE excluded.updated_at > chart_drawings.updated_at`);
+    let n = 0;
+    const now = storedNow();
+    for (const r of rows) n += Number(st.run(r.id, r.symbol, r.data, r.updatedAt, r.deleted ? 1 : 0, now).changes);
+    return n;
+  }));
+}
+
+// Rows this file took after `since` (stored_at, ms), in that order, so a
+// capped page continues from its last row; null when the file is unusable.
+export async function loadDrawings({ since = 0, limit = 5000 } = {}) {
+  const rows = withDb((d) => d.prepare('SELECT * FROM chart_drawings WHERE stored_at > ? ORDER BY stored_at, id LIMIT ?')
+    .all(Number(since) || 0, limit));
+  return rows?.map((r) => ({
+    id: r.id, symbol: r.symbol, data: r.data, updatedAt: Number(r.updated_at), deleted: !!r.deleted, storedAt: Number(r.stored_at),
+  })) ?? null;
+}
+
+// Strictly increasing within this process: two saves in one millisecond must
+// not share a stored_at, or a pull that ends between them would skip one.
+let lastStored = 0;
+function storedNow() {
+  lastStored = Math.max(Date.now(), lastStored + 1);
+  return lastStored;
+}
+
+export async function drawingCount() {
+  return withDb((d) => d.prepare('SELECT count(*) AS n FROM chart_drawings').get().n) ?? 0;
 }

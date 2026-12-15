@@ -80,6 +80,11 @@ CREATE TABLE IF NOT EXISTS trade_shots (
   id TEXT PRIMARY KEY, trade_id TEXT NOT NULL, data TEXT NOT NULL, caption TEXT, created_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS trade_shots_trade_idx ON trade_shots (trade_id);
+CREATE TABLE IF NOT EXISTS chart_drawings (
+  id TEXT PRIMARY KEY, symbol TEXT NOT NULL, data TEXT NOT NULL, updated_at BIGINT NOT NULL, deleted BOOLEAN NOT NULL DEFAULT false,
+  stored_at BIGINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS chart_drawings_stored_idx ON chart_drawings (stored_at);
 
 CREATE TABLE IF NOT EXISTS news_items (
   id         TEXT PRIMARY KEY,

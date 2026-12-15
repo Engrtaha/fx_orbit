@@ -24,8 +24,9 @@ import { brokerStatus, placeOrder } from './broker.js';
 import {
   backend, initDb, closeDb, dbStatus,
   saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades,
-  loadComments, saveComment, loadShots, saveShot, shotCount,
+  loadComments, saveComment, loadShots, saveShot, shotCount, saveDrawings, loadDrawings, drawingCount,
 } from './db/store.js';
+import { cleanDrawing } from '../src/utils/drawings.js';
 
 const PORT = Number(process.env.TV_PORT || 5178);
 // '::' = dual-stack, so ws://localhost and ws://127.0.0.1 both resolve
@@ -537,6 +538,9 @@ const REFUSED = (res, why) => json(res, 403, { ok: false, error: why });
 
 // One browser push is the whole visible book; anything bigger is not the app.
 const MAX_SYNC_ROWS = 5000;
+// Drawings are small JSON rows in the committed file.
+const MAX_DRAWING_PUSH = 1000;
+const MAX_DRAWINGS_TOTAL = 20_000;
 // Screenshots live in the committed database: small and few.
 const MAX_SHOT_CHARS = 200 * 1024;
 const MAX_SHOTS_PER_TRADE = 3;
@@ -716,6 +720,34 @@ async function handle(req, res) {
       const sh = { id, tradeId, data, caption: String(b?.caption ?? '').slice(0, 200) || null, createdAt: Date.now() };
       return json(res, (await saveShot(sh)) == null ? 503 : 200, { ok: true, item: sh });
     }
+  }
+
+  // Chart drawings shared through the archive. GET ?since=<storedAt> returns
+  // rows the archive took after it (a git pull's rows included); POST {drawings: [...]} stores the newer ones. A delete
+  // arrives as a row with deleted: true (POST only: the preflight allows no DELETE).
+  if (url.pathname === '/api/drawings' && req.method === 'GET') {
+    const rows = await loadDrawings({ since: Number(url.searchParams.get('since')) || 0 });
+    if (rows == null) return json(res, 503, { ok: false, db: dbStatus(), drawings: [] });
+    const drawings = [];
+    for (const r of rows) {
+      try { drawings.push({ ...JSON.parse(r.data), deleted: r.deleted || undefined, updatedAt: r.updatedAt, storedAt: r.storedAt }); } catch { /* bad row */ }
+    }
+    // A full page means more rows wait: the client asks again from the last storedAt.
+    return json(res, 200, { ok: true, db: dbStatus(), drawings, more: rows.length >= 5000 });
+  }
+  if (url.pathname === '/api/drawings' && req.method === 'POST') {
+    const b = await readJson(req);
+    if (!Array.isArray(b?.drawings)) return json(res, 400, { ok: false, error: 'expected { drawings: [...] }' });
+    if (b.drawings.length > MAX_DRAWING_PUSH) return json(res, 413, { ok: false, error: `too many drawings in one push (max ${MAX_DRAWING_PUSH})` });
+    const rows = b.drawings.map((d) => cleanDrawing(d)).filter(Boolean).map((d) => {
+      const { deleted, updatedAt, ...rest } = d;
+      return { id: d.id, symbol: d.symbol, data: JSON.stringify(rest), updatedAt: Math.min(updatedAt, Date.now() + 60_000), deleted: !!deleted };
+    });
+    if ((await drawingCount()) >= MAX_DRAWINGS_TOTAL && rows.some((r) => !r.deleted)) {
+      return json(res, 409, { ok: false, error: `the archive holds its maximum of ${MAX_DRAWINGS_TOTAL} drawings` });
+    }
+    const stored = await saveDrawings(rows);
+    return json(res, stored == null ? 503 : 200, { ok: stored != null, stored: stored ?? 0, received: b.drawings.length, accepted: rows.length });
   }
 
   if (url.pathname === '/api/trades' && req.method === 'POST') {

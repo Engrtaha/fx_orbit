@@ -10,6 +10,12 @@ const watchErrors = (page) => {
   return errors;
 };
 
+// These tests run on the simulated feed. A bridge left running on this machine
+// would sync its archived trades and drawings into the test browser.
+test.beforeEach(async ({ context }) => {
+  await context.route(/^https?:\/\/(localhost|127\.0\.0\.1):5178\//, (r) => r.abort());
+});
+
 for (const path of PAGES) {
   test(`renders ${path}`, async ({ page }) => {
     const errors = watchErrors(page);
@@ -221,4 +227,170 @@ test('what-if exits replays imported trades on the following bars', async ({ pag
   await page.getByRole('button', { name: /Replay \d+ closed trade/ }).click();
   await expect(page.locator('.panel', { hasText: 'What-if exits' }).locator('.sweep-grid td')).toHaveCount(25, { timeout: 30_000 });
   await expect(page.locator('.panel', { hasText: 'What-if exits' })).toContainText(`over ${rows.length} trades`);
+});
+
+test('chart drawing tools: each places with two clicks, saves per symbol, undoes and survives a reload', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1280, height: 1300 }); // the whole chart on screen
+  await page.goto('/#/charts');
+  const chart = page.locator('.chart-wrap');
+  await expect(chart).toBeVisible();
+  await page.waitForTimeout(1500); // first bars painted
+  const box = await chart.boundingBox();
+  const at = (fx, fy) => ({ x: box.x + box.width * fx, y: box.y + box.height * fy });
+  const tools = ['Trendline', 'Ray', 'Rectangle', 'Fib circle', 'Volume profile'];
+  for (const [k, name] of tools.entries()) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.locator('.draw-note')).toContainText(`${name}: click the first point`);
+    const a = at(0.2 + k * 0.08, 0.3);
+    const b = at(0.35 + k * 0.08, 0.5);
+    await page.mouse.click(a.x, a.y);
+    await page.mouse.move(b.x, b.y, { steps: 4 });
+    await page.mouse.click(b.x, b.y);
+    await expect(page.locator('.draw-note')).toContainText(`${k + 1} drawing`);
+  }
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('fxorbit-drawings')));
+  const [sym] = Object.keys(saved);
+  expect(saved[sym].map((d) => d.type)).toEqual(['trendline', 'ray', 'rectangle', 'fibCircle', 'volumeProfile']);
+  for (const d of saved[sym]) expect(d.points[1].time).toBeGreaterThan(d.points[0].time);
+  await chart.screenshot({ path: 'test-results/drawings.png' });
+
+  // Esc drops a half-placed drawing.
+  await page.getByRole('button', { name: 'Trendline', exact: true }).click();
+  await page.mouse.click(at(0.5, 0.5).x, at(0.5, 0.5).y);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.draw-note')).toContainText('5 drawings');
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('.draw-note')).toContainText('4 drawings');
+  await page.reload();
+  await expect(page.locator('.draw-note')).toContainText('4 drawings');
+
+  // Footprint on simulated bars says what it needs instead of inventing order flow.
+  await page.getByRole('button', { name: 'Footprint' }).click();
+  await expect(page.locator('.draw-note')).toContainText(/Footprint needs/, { timeout: 15_000 });
+  expect(errors).toEqual([]);
+});
+
+test('drawings: select, drag, delete, notes, alerts and the position tool, by mouse and keys', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1280, height: 1300 });
+  await page.goto('/#/charts');
+  // A checklist to tick before a paper trade.
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('fxorbit-settings') || '{}');
+    localStorage.setItem('fxorbit-settings', JSON.stringify({ ...s, checklist: ['With the trend', 'No news soon'] }));
+  });
+  await page.reload();
+  const chart = page.locator('.chart-wrap');
+  await expect(chart).toBeVisible();
+  await page.waitForTimeout(1500);
+  const box = await chart.boundingBox();
+  const at = (fx, fy) => ({ x: box.x + box.width * fx, y: box.y + box.height * fy });
+  const saved = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('fxorbit-drawings')) ?? {}).flat().filter((d) => !d.deleted));
+  const note = page.locator('.draw-note');
+
+  // H, then one click: a horizontal line.
+  await page.keyboard.press('h');
+  await expect(note).toContainText('Horizontal line: click a point');
+  await page.mouse.click(at(0.5, 0.4).x, at(0.5, 0.4).y);
+  await expect(note).toContainText('1 drawing');
+  const [line] = await saved();
+  expect(line.type).toBe('hline');
+
+  // Click it elsewhere along its length: selected. Drag it down: it moves, keeps its time.
+  await page.mouse.click(at(0.3, 0.4).x, at(0.3, 0.4).y);
+  const edit = page.locator('.draw-edit');
+  await expect(edit).toContainText('Horizontal line');
+  await page.mouse.move(at(0.3, 0.4).x, at(0.3, 0.4).y);
+  await page.mouse.down();
+  await page.mouse.move(at(0.3, 0.55).x, at(0.3, 0.55).y, { steps: 6 });
+  await page.mouse.up();
+  const [moved] = await saved();
+  expect(moved.points[0].price).toBeLessThan(line.points[0].price);
+  expect(moved.points[0].time).toBe(line.points[0].time);
+
+  // Arm its alert; Delete removes it.
+  await edit.getByRole('button', { name: 'Alert off' }).click();
+  await expect(edit.getByRole('button', { name: 'Alert armed' })).toHaveAttribute('aria-pressed', 'true');
+  expect((await saved())[0].alert).toEqual({ armed: true });
+  await page.keyboard.press('Delete');
+  await expect(note).toContainText('0 drawings');
+
+  // N: a text note, selected with its text box focused. Typing there is text, not shortcuts.
+  await page.keyboard.press('n');
+  await page.mouse.click(at(0.4, 0.3).x, at(0.4, 0.3).y);
+  const text = page.getByRole('textbox', { name: 'Note text' });
+  await expect(text).toBeFocused();
+  await text.fill('Breakout retest');
+  await expect(note).not.toContainText('Trendline');
+  expect((await saved())[0].text).toBe('Breakout retest');
+  await page.keyboard.press('Escape'); // in the text box: nothing
+  await chart.click({ position: { x: box.width * 0.9, y: box.height * 0.15 } }); // empty chart: deselects
+  await expect(edit).toHaveCount(0);
+
+  // L: a long position from two clicks; select it and open the checklist.
+  await page.keyboard.press('l');
+  await page.mouse.click(at(0.55, 0.5).x, at(0.55, 0.5).y);
+  await page.mouse.click(at(0.7, 0.58).x, at(0.7, 0.58).y);
+  await expect(note).toContainText('2 drawings');
+  const pos = (await saved()).find((d) => d.type === 'long');
+  expect(pos.rr).toBe(2);
+  await page.mouse.click(at(0.62, 0.54).x, at(0.62, 0.54).y); // inside the stop zone
+  await expect(edit).toContainText('Long position');
+  await chart.screenshot({ path: 'test-results/drawings-edit.png' });
+  await edit.getByRole('button', { name: /Paper trade/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Pre-trade checklist' });
+  await expect(dialog).toContainText('With the trend');
+  await expect(dialog).toContainText('No news soon');
+  const open = dialog.getByRole('button', { name: 'Open paper trade' });
+  await expect(open).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: 'With the trend' }).check();
+  await dialog.getByRole('checkbox', { name: 'No news soon' }).check();
+  // No bridge here: the engine has no live price, so it still refuses, and says why.
+  await expect(dialog).toContainText('Cannot open now');
+  await expect(open).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  // Ctrl+Z removes the newest drawing (the position).
+  await page.keyboard.press('Control+z');
+  await expect(note).toContainText('1 drawing');
+  expect(errors).toEqual([]);
+});
+
+test('charts page: four charts, each with its own instrument, keys go to the chart last used', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1400, height: 1400 });
+  await page.goto('/#/charts');
+  await page.getByRole('button', { name: 'Four charts' }).click();
+  const panels = page.locator('.chart-panel');
+  await expect(panels).toHaveCount(4);
+  const second = panels.nth(1);
+  const pick = second.getByRole('combobox', { name: 'Instrument for chart 2' });
+  const options = await pick.locator('option').allTextContents();
+  await pick.selectOption(options[options.length - 1]);
+  await expect(second.locator('.chart-head')).toContainText(options[options.length - 1]);
+  await second.locator('.chart-wrap').click({ position: { x: 40, y: 60 } });
+  await page.keyboard.press('t');
+  await expect(second.locator('.draw-note')).toContainText('Trendline: click the first point');
+  await expect(panels.nth(0).locator('.draw-note')).not.toContainText('Trendline:');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(page.locator('.chart-panel')).toHaveCount(4);
+  await expect(page.locator('.chart-panel').nth(1).locator('.chart-head')).toContainText(options[options.length - 1]);
+  await page.getByRole('button', { name: 'One chart' }).click();
+  await expect(page.locator('.chart-panel')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('dashboard strength meter waits for live prices; the app is installable', async ({ page }) => {
+  await page.goto('/#/');
+  await expect(page.locator('.strength')).toContainText('Currency Strength');
+  await expect(page.locator('.strength')).toContainText('Needs live prices'); // no bridge: no made-up ranking
+  const manifest = await (await page.request.get('/manifest.webmanifest')).json();
+  expect(manifest).toMatchObject({ display: 'standalone', start_url: '/' });
+  for (const icon of manifest.icons) expect((await page.request.get(icon.src)).status()).toBe(200);
+  expect((await page.request.get('/sw.js')).status()).toBe(200);
+  expect(await page.locator('link[rel="manifest"]').getAttribute('href')).toBe('/manifest.webmanifest');
 });
