@@ -400,3 +400,49 @@ test('dashboard strength meter waits for live prices; the app is installable', a
   expect((await page.request.get('/sw.js')).status()).toBe(200);
   expect(await page.locator('link[rel="manifest"]').getAttribute('href')).toBe('/manifest.webmanifest');
 });
+
+test('the chart switches to a white background and back, and remembers it', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/#/charts');
+  const wrap = page.locator('.chart-wrap');
+  await expect(wrap).not.toHaveClass(/light/);
+  await page.getByRole('button', { name: 'White chart' }).click();
+  await expect(wrap).toHaveClass(/light/);
+  await page.reload();
+  await expect(page.locator('.chart-wrap')).toHaveClass(/light/);
+  await page.getByRole('button', { name: 'Dark chart' }).click();
+  await expect(page.locator('.chart-wrap')).not.toHaveClass(/light/);
+  expect(errors).toEqual([]);
+});
+
+test('Fibonacci tools: place a retracement, edit its levels, make them the default', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1280, height: 1300 });
+  await page.goto('/#/charts');
+  const chart = page.locator('.chart-wrap');
+  await expect(chart).toBeVisible();
+  await page.waitForTimeout(1500);
+  const box = await chart.boundingBox();
+  const at = (fx, fy) => ({ x: box.x + box.width * fx, y: box.y + box.height * fy });
+  await page.getByRole('button', { name: 'Fib retracement', exact: true }).click();
+  await page.mouse.click(at(0.3, 0.6).x, at(0.3, 0.6).y);
+  await page.mouse.click(at(0.6, 0.3).x, at(0.6, 0.3).y);
+  await expect(page.locator('.draw-note')).toContainText('1 drawing');
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.mouse.click(at(0.3, 0.6).x, at(0.3, 0.6).y); // its 1 line, at the first point
+  const levels = page.getByRole('textbox', { name: 'Fibonacci levels' });
+  await expect(levels).toHaveValue('0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618');
+  await levels.fill('0, 50%, 0.618, 1, 2.618');
+  await levels.press('Enter');
+  const saved = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('fxorbit-drawings'))).flat().filter((d) => !d.deleted));
+  await expect.poll(async () => (await saved())[0].levels).toEqual([0, 0.5, 0.618, 1, 2.618]);
+  await page.getByRole('button', { name: 'Set as default' }).click();
+  await chart.screenshot({ path: 'test-results/fib.png' });
+  // A new Fib circle keeps its own standard levels; a new retracement starts on the saved ones.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('g');
+  await page.mouse.click(at(0.7, 0.6).x, at(0.7, 0.6).y);
+  await page.mouse.click(at(0.8, 0.4).x, at(0.8, 0.4).y);
+  await expect.poll(async () => (await saved()).at(-1).levels).toEqual([0, 0.5, 0.618, 1, 2.618]);
+  expect(errors).toEqual([]);
+});

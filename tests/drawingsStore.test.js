@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { seedStorage } from './setup.js';
 import {
   DRAWINGS_KEY, addDrawing, allDrawings, clearDrawings, getDrawings, markSynced, mergeRemote, removeDrawing,
-  resetDrawingsCache, subscribeDrawings, undoDrawing, unsynced, updateDrawing,
+  resetDrawingsCache, setFibDefaults, subscribeDrawings, undoDrawing, unsynced, updateDrawing,
 } from '../src/data/drawingsStore.js';
 
 const pts = [{ time: 1, price: 2 }, { time: 3, price: 4 }];
@@ -83,5 +83,13 @@ describe('drawings store', () => {
     const newer = getDrawings('EUR/USD')[0];
     markSynced(inFlight.map((d) => ({ ...d, updatedAt: newer.updatedAt - 1 })));
     expect(unsynced().map((d) => d.id)).toEqual(['D-old']);
+  });
+
+  it('starts new Fib drawings on the saved default levels', () => {
+    expect(addDrawing('EUR/USD', { type: 'fib', points: pts }).levels).toContain(0.618);
+    setFibDefaults('fib', [0, 0.5, 1]);
+    expect(addDrawing('EUR/USD', { type: 'fib', points: pts }).levels).toEqual([0, 0.5, 1]);
+    expect(addDrawing('EUR/USD', { type: 'fibCircle', points: pts }).levels).toContain(2.618); // the other tool keeps its own
+    expect(addDrawing('EUR/USD', { type: 'fib', points: pts, levels: [0.25] }).levels).toEqual([0.25]);
   });
 });

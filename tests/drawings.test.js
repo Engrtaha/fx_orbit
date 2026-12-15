@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   anchoredVwap, cleanDrawing, compactVolume, cumulativeDelta, distToSegment, dragDrawing, footprintCandle, hitTest,
-  linePriceAt, logicalToTime, markImbalances, positionLevels, rrForTarget, sessionStart, sessionVwap, splitVolume,
+  linePriceAt, logicalToTime, markImbalances, niceStep, snapToBar, parseLevels, cleanLevels, fibPrice, FIB_LEVELS, FIB_CIRCLE_LEVELS, positionLevels, rrForTarget, sessionStart, sessionVwap, splitVolume,
   timeToLogical, tradingClock, volumeProfile,
 } from '../src/utils/drawings.js';
 
@@ -70,6 +70,24 @@ describe('footprint', () => {
     expect(footprintCandle(bar(5000, 1, 1, 1, 1), 900, minutes)).toBeNull();
   });
 
+  it('puts rows on shared price steps, boxes the busiest and tracks the delta inside the candle', () => {
+    const candle = bar(900, 1.1013, 1.1047, 1.1013, 1.1041);
+    const minutes = [
+      bar(900, 1.1013, 1.1020, 1.1013, 1.1013, 50), // closed at its low: -50
+      bar(960, 1.1013, 1.1030, 1.1013, 1.1030, 30), // at its high: +30 (running -20)
+      bar(1020, 1.1030, 1.1047, 1.1030, 1.1047, 100), // +100 (running +80)
+    ];
+    const fp = footprintCandle(candle, 900, minutes, 8, 0.001);
+    expect(fp.rows[0].lo).toBeCloseTo(1.101, 9); // floored to the step
+    expect(fp.rows.at(-1).hi).toBeGreaterThan(1.1047);
+    expect(fp.rows).toHaveLength(4); // 1.101-1.102 … 1.104-1.105
+    expect(fp.rows[1].hi - fp.rows[1].lo).toBeCloseTo(0.001, 9);
+    expect(fp).toMatchObject({ minDelta: -50, maxDelta: 80, delta: 80, volume: 180 });
+    const totals = fp.rows.map((r) => r.buy + r.sell);
+    expect(totals[fp.poc]).toBe(Math.max(...totals)); // the boxed row is the busiest
+    expect([niceStep(0.00037), niceStep(0.0021), niceStep(0.024), niceStep(7), niceStep(0)]).toEqual([0.0005, 0.0025, 0.025, 10, null]);
+  });
+
   it('prints volumes short', () => {
     expect(compactVolume(1234)).toBe('1.2k');
     expect(compactVolume(-2500000)).toBe('-2.5M');
@@ -102,6 +120,29 @@ describe('drawing records', () => {
     expect(cleanDrawing({ ...line, alert: { armed: 1, firedAt: 5 } }, 'X').alert).toEqual({ armed: true, firedAt: 5 });
     expect(cleanDrawing({ id: 'r', type: 'rectangle', points: line.points, alert: { armed: true } }, 'X').alert).toBeUndefined();
     expect(cleanDrawing({ ...line, deleted: 1 }, 'X').deleted).toBe(true);
+  });
+});
+
+describe('Fibonacci levels', () => {
+  it('reads typed levels: commas or spaces, percents, sorted, no repeats', () => {
+    expect(parseLevels('0.618, 0, 0.5 0.5; 61.8%  1.618')).toEqual([0, 0.5, 0.618, 1.618]);
+    expect(parseLevels('abc, , 99')).toBeNull(); // nothing usable (99 is out of range)
+    expect(cleanLevels([0.5, 'x', NaN, -11])).toEqual([0.5]);
+    expect(cleanLevels(Array.from({ length: 40 }, (_, k) => k / 10))).toHaveLength(24);
+  });
+
+  it('gives each Fib drawing levels: its own, else the standard set', () => {
+    const pts = [{ time: 1, price: 100 }, { time: 2, price: 200 }];
+    expect(cleanDrawing({ id: 'f', type: 'fib', points: pts }, 'X').levels).toEqual(FIB_LEVELS);
+    expect(cleanDrawing({ id: 'c', type: 'fibCircle', points: pts }, 'X').levels).toEqual(FIB_CIRCLE_LEVELS); // older drawings
+    expect(cleanDrawing({ id: 'f', type: 'fib', points: pts, levels: [0.5, 0] }, 'X').levels).toEqual([0, 0.5]);
+    expect(cleanDrawing({ id: 't', type: 'trendline', points: pts, levels: [1] }, 'X').levels).toBeUndefined();
+  });
+
+  it('puts 1 at the first point and 0 at the second, as TradingView does', () => {
+    const d = { points: [{ time: 1, price: 100 }, { time: 2, price: 200 }] }; // drawn low to high
+    expect([fibPrice(d, 0), fibPrice(d, 1), fibPrice(d, 0.618), fibPrice(d, 1.618)].map((v) => +v.toFixed(6)))
+      .toEqual([200, 100, 138.2, 38.2]);
   });
 });
 
@@ -217,5 +258,19 @@ describe('order-flow extras', () => {
     expect(sessionVwap(bs).map((v) => v.value)).toEqual([10, 20, 27.5, 27.5]);
     expect(anchoredVwap(bs, close - 900).map((v) => v.value)).toEqual([10, 15, 24, 24]);
     expect(anchoredVwap(bs, close + 3600)).toEqual([]);
+  });
+
+  it('gives the anchored VWAP its volume-weighted standard deviation, for the bands', () => {
+    // Typical prices 10 and 30, equal volume: VWAP 20, sd 10.
+    const line = anchoredVwap([bar(0, 0, 12, 9, 9, 5), bar(60, 0, 32, 29, 29, 5)], 0);
+    expect(line[0]).toMatchObject({ value: 10, sd: 0 });
+    expect(line[1].value).toBe(20);
+    expect(line[1].sd).toBeCloseTo(10, 9);
+  });
+
+  it('snaps an anchor to the nearest bar', () => {
+    const bs = [0, 60, 120].map((t) => bar(t, 1, 1, 1, 1));
+    expect([snapToBar(bs, 20), snapToBar(bs, 40), snapToBar(bs, 999), snapToBar(bs, -50), snapToBar([], 5)])
+      .toEqual([0, 60, 120, 0, null]);
   });
 });

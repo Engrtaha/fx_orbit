@@ -6,19 +6,19 @@ import {
 import { wheelScrollsPage } from '../utils/chartWheel';
 import {
   Activity, Timer, TrendingUp, MoveUpRight, Minus, Square, CircleDot, ChartBarBig, Type, ArrowBigUp, ArrowBigDown,
-  Anchor, Footprints, Waves, Undo2, Trash2, Bell, BellOff, Keyboard, ClipboardCheck,
+  Anchor, Footprints, Waves, Undo2, Trash2, Bell, BellOff, Keyboard, ClipboardCheck, Sun, Moon, Rows3,
 } from 'lucide-react';
 import {
   TIMEFRAMES, backtestReversals, barCloseIn, engine, findReversals, fmt, symbolMarketClosed, tfPeriodMs, volatilityPips,
 } from '../data/marketEngine';
-import { loadSettings } from '../data/settings';
+import { loadSettings, saveSettings, subscribeSettings } from '../data/settings';
 import { isReversalBook, rrLabel, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 import { fetchBacktestBars, fetchTvHistory } from '../data/tvClient';
 import {
-  MAX_TEXT, TOOLS, cumulativeDelta, dragDrawing, footprintCandle, logicalToTime, positionLevels, sessionVwap,
+  FIB_DEFAULTS, MAX_TEXT, TOOLS, parseLevels, cumulativeDelta, dragDrawing, footprintCandle, logicalToTime, niceStep, positionLevels, sessionVwap, snapToBar,
 } from '../utils/drawings';
 import {
-  addDrawing, clearDrawings, getDrawings, removeDrawing, subscribeDrawings, undoDrawing, updateDrawing,
+  addDrawing, clearDrawings, getDrawings, removeDrawing, setFibDefaults, subscribeDrawings, undoDrawing, updateDrawing,
 } from '../data/drawingsStore';
 import { alertClock } from '../data/drawingAlerts';
 import { DrawingsPrimitive } from './chartDrawings';
@@ -26,14 +26,15 @@ import ChecklistDialog from './ChecklistDialog';
 import { Badges, Delta } from './shared';
 
 const TOOL_ICONS = {
-  trendline: TrendingUp, ray: MoveUpRight, hline: Minus, rectangle: Square, fibCircle: CircleDot,
+  trendline: TrendingUp, ray: MoveUpRight, hline: Minus, rectangle: Square, fib: Rows3, fibCircle: CircleDot,
   volumeProfile: ChartBarBig, text: Type, long: ArrowBigUp, short: ArrowBigDown, avwap: Anchor,
 };
-// Candles fade while the footprint is on, so its rows and numbers read.
+// Candle colours. With a footprint on screen the series is hidden (CANDLE_HIDDEN)
+// and the footprint layer draws each candle beside its cells.
 const CANDLE_SOLID = { upColor: '#2dd4a7', downColor: '#fb4b6a', wickUpColor: '#2dd4a7', wickDownColor: '#fb4b6a' };
-const CANDLE_FADED = {
-  upColor: 'rgba(45, 212, 167, 0.28)', downColor: 'rgba(251, 75, 106, 0.28)',
-  wickUpColor: 'rgba(45, 212, 167, 0.4)', wickDownColor: 'rgba(251, 75, 106, 0.4)',
+// Hidden while the footprint draws the candles itself (beside its cells).
+const CANDLE_HIDDEN = {
+  upColor: 'rgba(0, 0, 0, 0)', downColor: 'rgba(0, 0, 0, 0)', wickUpColor: 'rgba(0, 0, 0, 0)', wickDownColor: 'rgba(0, 0, 0, 0)',
 };
 const FOOTPRINT_NOTE = 'Buy and sell volume are estimated from the 1-minute bars inside each candle, by where each '
   + 'minute closed in its range. FX and CFD volume is tick volume (price changes), not exchange order flow. '
@@ -46,6 +47,19 @@ const NO_SLOPED_ALERT = 'Stock bars skip each night, so an alert on a sloped lin
   + 'Use a horizontal line for an alert here.';
 const KEYS_HELP = `Keys: ${Object.values(TOOLS).map((t) => `${t.key.toUpperCase()} ${t.label}`).join(' · ')}`
   + ' · F Footprint · A VWAP · Del delete selected · Ctrl+Z undo · Esc cancel';
+
+// The chart's own colours per theme (the sun/moon button; saved in Settings).
+const chartThemeOptions = (theme) => {
+  const light = theme === 'light';
+  const border = light ? 'rgba(15, 23, 42, 0.15)' : 'rgba(148, 163, 184, 0.12)';
+  const grid = light ? 'rgba(15, 23, 42, 0.07)' : 'rgba(148, 163, 184, 0.055)';
+  return {
+    layout: { background: { type: ColorType.Solid, color: light ? '#ffffff' : 'transparent' }, textColor: light ? '#334155' : '#7584a0' },
+    grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+    rightPriceScale: { borderColor: border },
+    timeScale: { borderColor: border },
+  };
+};
 
 const UP = 'rgba(45, 212, 167, 0.32)';
 const DOWN = 'rgba(251, 75, 106, 0.32)';
@@ -210,6 +224,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
   const [vwapStatus, setVwapStatus] = useState('');
   const [message, setMessage] = useState('');
   const [showKeys, setShowKeys] = useState(false);
+  const [chartTheme, setChartTheme] = useState(() => (loadSettings().chartTheme === 'light' ? 'light' : 'dark'));
+  useEffect(() => subscribeSettings((next) => setChartTheme(next.chartTheme === 'light' ? 'light' : 'dark')), []);
   const [trading, setTrading] = useState(null); // the position drawing in the checklist dialog
   const primRef = useRef(null);
   const cvdRef = useRef(null);
@@ -408,7 +424,9 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         prim.set({ preview: { type, symbol: symRef.current, points: [pt, pt] } });
         return;
       }
-      const points = need > 1 ? [pendingRef.current, pt] : [pt];
+      // An anchored VWAP starts on a bar, as on TradingView.
+      const points = (need > 1 ? [pendingRef.current, pt] : [pt])
+        .map((q) => (type === 'avwap' ? { ...q, time: snapToBar(candles.data(), q.time) ?? q.time } : q));
       pendingRef.current = null;
       prim.set({ preview: null });
       const d = addDrawing(symRef.current, { type, points, ...(type === 'text' ? { text: 'Note' } : {}) });
@@ -422,6 +440,9 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         const to = logicalPoint(local(e));
         if (!to) return;
         drag.moved = dragDrawing(drag.orig, drag.part, drag.from, to, candles.data());
+        if (drag.orig.type === 'avwap') {
+          drag.moved.points = drag.moved.points.map((q) => ({ ...q, time: snapToBar(candles.data(), q.time) ?? q.time }));
+        }
         prim.set({ drawings: drawingsRef.current.map((d) => (d.id === drag.id ? drag.moved : d)) });
         return;
       }
@@ -574,6 +595,11 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     primRef.current?.set({ drawings });
   }, [drawings]);
 
+  useEffect(() => {
+    chartRef.current?.applyOptions(chartThemeOptions(chartTheme));
+    primRef.current?.set({ theme: chartTheme });
+  }, [chartTheme, chartId]);
+
   // A new tool (or none, or another symbol) drops a half-placed drawing.
   useEffect(() => {
     toolRef.current = tool;
@@ -654,9 +680,9 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       prim.set({ footprint: null });
       showCvd(null);
       cs.applyOptions(CANDLE_SOLID);
+      volRef.current?.applyOptions({ visible: true });
       return undefined;
     }
-    cs.applyOptions(CANDLE_FADED);
     let cancelled = false;
     let minutes = [];
     let source = '';
@@ -667,6 +693,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       if (!isLiveTf(symbol, tf)) {
         prim.set({ footprint: null });
         showCvd(null);
+        cs.applyOptions(CANDLE_SOLID);
+        volRef.current?.applyOptions({ visible: true });
         setFpStatus('Footprint needs real bars — connect the TradingView bridge (Settings).');
         return;
       }
@@ -674,12 +702,19 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       for (const b of engine.liveCandles(symbol, '1m') ?? []) merged.set(b.time, b);
       const mins = [...merged.values()].sort((a, b) => a.time - b.time);
       const period = tfPeriodMs(tf) / 1000;
+      // One row size for every candle (about 14 rows in a typical one), so
+      // rows sit on the same prices across candles.
+      const candles = cs.data();
+      const ranges = candles.slice(-300).map((c) => c.high - c.low).filter((r) => r > 0).sort((a, b) => a - b);
+      const step = niceStep((ranges[Math.floor(ranges.length / 2)] ?? 0) / 14);
       const map = new Map();
-      for (const c of cs.data()) {
-        const fp = footprintCandle(c, period, mins);
+      for (const c of candles) {
+        const fp = footprintCandle(c, period, mins, 8, step);
         if (fp) map.set(c.time, fp);
       }
       prim.set({ footprint: map });
+      cs.applyOptions(CANDLE_HIDDEN);
+      volRef.current?.applyOptions({ visible: false }); // the statistics table takes the volume strip
       showCvd(cumulativeDelta([...map.values()].sort((a, b) => a.time - b.time)));
       setFpStatus(`Footprint: ${map.size} candles from ${mins.length.toLocaleString()} one-minute bars (${source}) · `
         + 'CVD below covers the same candles · zoom in to see the rows');
@@ -874,6 +909,11 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         <button type="button" className="draw-btn" onClick={clearAll} disabled={!drawings.length} title="Remove every drawing on this instrument" aria-label="Clear">
           <Trash2 size={13} />{!compact && <span className="draw-lbl">Clear</span>}
         </button>
+        <button type="button" className="draw-btn" aria-label={chartTheme === 'light' ? 'Dark chart' : 'White chart'}
+          title={chartTheme === 'light' ? 'Switch the chart to a dark background' : 'Switch the chart to a white background'}
+          onClick={() => saveSettings({ chartTheme: chartTheme === 'light' ? 'dark' : 'light' })}>
+          {chartTheme === 'light' ? <Moon size={13} /> : <Sun size={13} />}
+        </button>
         <button type="button" className={`draw-btn${showKeys ? ' on' : ''}`} aria-pressed={showKeys} aria-label="Keyboard shortcuts"
           onClick={() => setShowKeys((v) => !v)} title="Keyboard shortcuts (?)">
           <Keyboard size={13} />
@@ -881,11 +921,32 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         <span className="draw-note" role="status">{note}</span>
       </div>
 
-      <div className={`chart-wrap${tool ? ' drawing' : ''}`} ref={containerRef}>
+      <div className={`chart-wrap${tool ? ' drawing' : ''}${chartTheme === 'light' ? ' light' : ''}`} ref={containerRef}>
         {/* Floats over the chart: above it, it pushed the chart down mid-click. */}
         {selected && !tool && (
           <div className="draw-edit" role="group" aria-label={`Selected ${TOOLS[selected.type].label}`}>
             <b>{TOOLS[selected.type].label}</b>
+            {FIB_DEFAULTS[selected.type] && (
+              <>
+                <label className="draw-levels">
+                  Levels
+                  <input key={`${selected.id}:${selected.levels.join()}`} defaultValue={selected.levels.join(', ')}
+                    aria-label="Fibonacci levels" title="Levels separated by commas, e.g. 0, 0.382, 0.5, 0.618, 1, 1.618 (61.8% also works). Enter applies."
+                    onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                    onBlur={(e) => {
+                      const levels = parseLevels(e.target.value);
+                      if (levels) updateDrawing(symbol, selected.id, { levels });
+                      else { setMessage('Levels need at least one number between -10 and 10.'); e.target.value = selected.levels.join(', '); }
+                    }} />
+                </label>
+                <button type="button" className="draw-btn" title="Back to the standard levels"
+                  onClick={() => updateDrawing(symbol, selected.id, { levels: FIB_DEFAULTS[selected.type] })}>Reset</button>
+                <button type="button" className="draw-btn" title={`New ${TOOLS[selected.type].label.toLowerCase()}s start with these levels`}
+                  onClick={() => { setFibDefaults(selected.type, selected.levels); setMessage(`New ${TOOLS[selected.type].label.toLowerCase()}s use these levels.`); }}>
+                  Set as default
+                </button>
+              </>
+            )}
             {selected.type === 'text' && (
               <textarea className="draw-text" aria-label="Note text" maxLength={MAX_TEXT} rows={2} autoFocus
                 defaultValue={selected.text} key={selected.id}

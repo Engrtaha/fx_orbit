@@ -13,6 +13,7 @@ export const TOOLS = {
   ray: { label: 'Ray', points: 2, key: 'y', alert: true },
   hline: { label: 'Horizontal line', points: 1, key: 'h', alert: true },
   rectangle: { label: 'Rectangle', points: 2, key: 'r' },
+  fib: { label: 'Fib retracement', points: 2, key: 'g' },
   fibCircle: { label: 'Fib circle', points: 2, key: 'c' },
   volumeProfile: { label: 'Volume profile', points: 2, key: 'v' },
   text: { label: 'Text note', points: 1, key: 'n' },
@@ -43,6 +44,7 @@ export function cleanDrawing(d, symbol = null) {
     createdAt: finite(d.createdAt), updatedAt: finite(d.updatedAt),
   };
   if (d.type === 'text') out.text = String(d.text ?? '').slice(0, MAX_TEXT);
+  if (FIB_DEFAULTS[d.type]) out.levels = cleanLevels(d.levels) ?? FIB_DEFAULTS[d.type];
   if (d.type === 'long' || d.type === 'short') {
     const rr = Number(d.rr);
     out.rr = Number.isFinite(rr) && rr >= 0.1 && rr <= 50 ? rr : POSITION_RR;
@@ -155,6 +157,30 @@ export const sideOf = (price, level) => Math.sign(price - level);
 
 // The ratios a Fib circle draws, as multiples of the first-to-second-point radius.
 export const FIB_CIRCLE_LEVELS = [0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618];
+// Fib retracement: 1 at the first point, 0 at the second (TradingView's way:
+// drawn low to high, 0 sits at the high and 0.618 is the 61.8% pullback).
+export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618];
+export const FIB_DEFAULTS = { fib: FIB_LEVELS, fibCircle: FIB_CIRCLE_LEVELS };
+const MAX_LEVELS = 24;
+
+// A list of levels as stored: finite numbers from -10 to 10, no repeats,
+// ascending, at most 24. Null when none are usable.
+export function cleanLevels(levels) {
+  if (!Array.isArray(levels)) return null;
+  const out = [...new Set(levels.map(Number).filter((v) => Number.isFinite(v) && v >= -10 && v <= 10)
+    .map((v) => +v.toFixed(4)))].sort((a, b) => a - b).slice(0, MAX_LEVELS);
+  return out.length ? out : null;
+}
+
+// Levels typed by the trader: "0, 0.236, 0.5" (commas, spaces or semicolons;
+// "61.8%" counts as 0.618). Null when nothing usable was typed.
+export function parseLevels(text) {
+  return cleanLevels(String(text ?? '').split(/[\s,;]+/).filter(Boolean)
+    .map((t) => (t.endsWith('%') ? Number(t.slice(0, -1)) / 100 : Number(t))));
+}
+
+// The price of a retracement level between the two points.
+export const fibPrice = (d, level) => d.points[1].price + (d.points[0].price - d.points[1].price) * level;
 
 // The bar spacing in seconds: the smallest gap among the last bars.
 function stepOf(bars) {
@@ -237,7 +263,12 @@ export function volumeProfile(bars, from, to, rowCount = 24) {
 // Footprint of one candle from the lower-timeframe bars inside it: buy and sell
 // volume per price row, and the delta (buy minus sell). Positive delta: buyers
 // were the more aggressive side over the candle; negative: sellers.
-export function footprintCandle(candle, periodSec, minuteBars, rowCount = 8) {
+// step (price units): rows sit on multiples of it, so they line up across
+// candles the way an exchange footprint's tick rows do; without it the candle
+// is cut into rowCount equal rows. Also returns poc (the busiest row's index)
+// and the highest and lowest the running delta reached inside the candle.
+const MAX_ROWS = 60;
+export function footprintCandle(candle, periodSec, minuteBars, rowCount = 8, step = null) {
   const end = candle.time + periodSec;
   // first minute bar at or after the candle open
   let i = 0;
@@ -246,15 +277,43 @@ export function footprintCandle(candle, periodSec, minuteBars, rowCount = 8) {
   const inside = [];
   for (let k = i; k < minuteBars.length && minuteBars[k].time < end; k++) inside.push(minuteBars[k]);
   if (!inside.length) return null;
-  const lo = Math.min(candle.low, ...inside.map((x) => x.low));
+  let lo = Math.min(candle.low, ...inside.map((x) => x.low));
   const hi = Math.max(candle.high, ...inside.map((x) => x.high));
-  const size = (hi - lo) / rowCount || hi * 1e-6 || 1e-6;
-  const rows = Array.from({ length: rowCount }, (_, k) => ({ lo: lo + k * size, hi: lo + (k + 1) * size, buy: 0, sell: 0 }));
-  for (const bar of inside) addToRows(rows, lo, size, bar);
+  let size;
+  let n = rowCount;
+  if (step > 0 && (hi - Math.floor(lo / step) * step) / step <= MAX_ROWS) {
+    lo = Math.floor(lo / step) * step;
+    size = step;
+    n = Math.max(1, Math.floor((hi - lo) / step + 1e-9) + 1); // the top row holds the high
+  } else {
+    size = (hi - lo) / rowCount || hi * 1e-6 || 1e-6;
+  }
+  const rows = Array.from({ length: n }, (_, k) => ({ lo: lo + k * size, hi: lo + (k + 1) * size, buy: 0, sell: 0 }));
+  let run = 0;
+  let maxDelta = 0;
+  let minDelta = 0;
+  for (const bar of inside) {
+    addToRows(rows, lo, size, bar);
+    const { buy, sell } = splitVolume(bar);
+    run += buy - sell;
+    maxDelta = Math.max(maxDelta, run);
+    minDelta = Math.min(minDelta, run);
+  }
   markImbalances(rows);
+  let poc = 0;
+  rows.forEach((r, k) => { if (r.buy + r.sell > rows[poc].buy + rows[poc].sell) poc = k; });
   const buy = rows.reduce((s, r) => s + r.buy, 0);
   const sell = rows.reduce((s, r) => s + r.sell, 0);
-  return { time: candle.time, rows, buy, sell, delta: buy - sell, bars: inside.length };
+  return { time: candle.time, rows, poc, buy, sell, delta: buy - sell, maxDelta, minDelta, volume: buy + sell, bars: inside.length };
+}
+
+// A round row size near `raw` (1, 2, 2.5 or 5 times a power of ten), so
+// footprint rows sit on readable prices.
+export function niceStep(raw) {
+  if (!(raw > 0)) return null;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
 }
 
 // A row where one side traded IMBALANCE_RATIO times the other, among the
@@ -298,29 +357,45 @@ export function cumulativeDelta(footprints) {
 }
 
 // Volume-weighted average of the typical price (high + low + close) / 3, from
-// `from` (unix seconds; null resets every session) to each bar. Bars with no
-// volume carry the line on; none before the first volume.
+// `from` (unix seconds; null resets every session) to each bar, with its
+// volume-weighted standard deviation (sd) for the bands, as TradingView's
+// VWAP and Anchored VWAP compute them. Bars with no volume carry the line on;
+// none before the first volume.
 function vwapLine(bars, from) {
   const out = [];
   let session = null;
   let pv = 0;
+  let pv2 = 0;
   let vol = 0;
   for (const b of bars) {
     if (from != null && b.time < from) continue;
     if (from == null) {
       const s = sessionStart(b.time);
-      if (s !== session) { session = s; pv = 0; vol = 0; }
+      if (s !== session) { session = s; pv = 0; pv2 = 0; vol = 0; }
     }
     const v = Number(b.volume) || 0;
-    pv += ((b.high + b.low + b.close) / 3) * v;
+    const tp = (b.high + b.low + b.close) / 3;
+    pv += tp * v;
+    pv2 += tp * tp * v;
     vol += v;
-    if (vol > 0) out.push({ time: b.time, value: pv / vol });
+    if (vol > 0) {
+      const value = pv / vol;
+      out.push({ time: b.time, value, sd: Math.sqrt(Math.max(0, pv2 / vol - value * value)) });
+    }
   }
   return out;
 }
 
-export const sessionVwap = (bars) => vwapLine(bars, null);
+export const sessionVwap = (bars) => vwapLine(bars, null).map(({ time, value }) => ({ time, value }));
 export const anchoredVwap = (bars, from) => vwapLine(bars, from);
+
+// The time of the bar nearest `time`: an anchored VWAP starts on a bar, as on
+// TradingView, not between two. Null without bars.
+export function snapToBar(bars, time) {
+  const l = timeToLogical(bars, time);
+  if (l == null) return null;
+  return bars[Math.min(bars.length - 1, Math.max(0, Math.round(l)))].time;
+}
 
 // 1234 → "1.2k", 0.0042 → "0.004": short enough to sit inside a candle.
 export function compactVolume(v) {

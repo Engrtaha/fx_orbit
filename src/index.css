@@ -1683,6 +1683,8 @@ select.inp { appearance: none; cursor: pointer; }
 .draw-sep { width: 1px; height: 18px; background: var(--border-strong); margin: 0 4px; }
 .draw-note { margin-left: 6px; font-size: 11px; color: var(--muted); }
 .chart-wrap.drawing { cursor: crosshair; }
+.chart-wrap.light { background: #ffffff; border-radius: 0 0 10px 10px; }
+.chart-wrap.light .chart-sim { color: #92400e; background: #fffbeb; }
 .draw-edit {
   position: absolute; left: 10px; bottom: 34px; z-index: 5; max-width: calc(100% - 90px);
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; font-size: 11px;
@@ -1696,6 +1698,12 @@ select.inp { appearance: none; cursor: pointer; }
   background: rgba(3, 6, 12, 0.6); border: 1px solid var(--border-strong); border-radius: 6px; padding: 4px 6px;
 }
 .draw-rr { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+.draw-levels { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.draw-levels input {
+  width: 260px; font: 11px var(--mono); color: var(--ink); background: rgba(3, 6, 12, 0.6);
+  border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 6px;
+}
+.draw-levels input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 .draw-rr input {
   width: 64px; font: 11px var(--mono); color: var(--ink); background: rgba(3, 6, 12, 0.6);
   border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 5px;

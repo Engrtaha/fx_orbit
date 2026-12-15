@@ -6,8 +6,12 @@
 // hit-tests to select and drag a drawing.
 
 import {
-  FIB_CIRCLE_LEVELS, anchoredVwap, compactVolume, hitTest, positionLevels, timeToLogical, volumeProfile,
+  FIB_CIRCLE_LEVELS, FIB_LEVELS, anchoredVwap, compactVolume, fibPrice, hitTest, positionLevels, timeToLogical, volumeProfile,
 } from '../utils/drawings';
+
+// Anchored VWAP bands, in standard deviations: ±1 filled, ±2 dashed (the
+// bands TradingView's Anchored VWAP draws by default).
+const AVWAP_BANDS = [1, 2];
 
 const COLORS = {
   trendline: '#22d3ee',
@@ -15,16 +19,33 @@ const COLORS = {
   hline: '#38bdf8',
   rectangle: 'rgba(34, 211, 238, 0.9)',
   fibCircle: '#fbbf24',
+  fib: '#f59e0b',
   volumeProfile: '#94a3b8',
   text: '#e9effc',
   long: '#2dd4a7',
   short: '#fb4b6a',
   avwap: '#f472b6',
 };
+// Inks per chart theme (Settings / the chart's sun-moon button).
+const THEMES = {
+  dark: {
+    colors: COLORS, ink: '#e9effc', muted: '#8291ab', tag: 'rgba(9, 14, 26, 0.92)', cell: '#0b1220',
+    grid: 'rgba(148, 163, 184, 0.28)', poc: '#e9effc', edge: '#03060c', buyImb: '#60a5fa',
+  },
+  light: {
+    colors: {
+      ...COLORS, trendline: '#0891b2', ray: '#7c3aed', hline: '#0284c7', rectangle: 'rgba(8, 145, 178, 0.9)',
+      fibCircle: '#d97706', fib: '#b45309', volumeProfile: '#64748b', text: '#0f172a', avwap: '#db2777',
+    },
+    ink: '#0f172a', muted: '#475569', tag: 'rgba(255, 255, 255, 0.95)', cell: '#ffffff',
+    grid: 'rgba(15, 23, 42, 0.22)', poc: '#111827', edge: '#ffffff', buyImb: '#2563eb',
+  },
+};
 const BUY = 'rgba(45, 212, 167, ';
 const SELL = 'rgba(251, 75, 106, ';
 const ALERT = '#fbbf24';
 const FONT = "10px 'JetBrains Mono', monospace";
+const BOLD = "bold 10px 'JetBrains Mono', monospace";
 const TEXT_FONT = "12px 'Inter', system-ui, sans-serif";
 
 export class DrawingsPrimitive {
@@ -40,6 +61,7 @@ export class DrawingsPrimitive {
     this.preview = null;
     this.selectedId = null;
     this.footprint = null; // Map(candle time -> footprintCandle result)
+    this.theme = 'dark';
     this.geoms = new Map(); // drawing id -> on-screen shape, from the last draw
     this.view = { zOrder: () => 'top', renderer: () => ({ draw: (target) => this.draw(target) }) };
     this.views = [this.view];
@@ -58,6 +80,28 @@ export class DrawingsPrimitive {
   }
 
   paneViews() { return this.views; }
+
+  get pal() { return THEMES[this.theme] ?? THEMES.dark; }
+
+  // Each anchored VWAP's current value on the price axis, as TradingView shows it.
+  priceAxisViews() {
+    if (!this.series || !this.isLive()) return [];
+    const series = this.series;
+    const bars = this.getVolumeBars?.() ?? [];
+    const color = this.pal.colors.avwap;
+    return this.drawings.filter((d) => d.type === 'avwap').map((d) => {
+      const last = anchoredVwap(bars, d.points[0].time).at(-1);
+      if (!last) return null;
+      return {
+        coordinate: () => series.priceToCoordinate(last.value) ?? -100,
+        text: () => series.priceFormatter().format(last.value),
+        textColor: () => '#ffffff',
+        backColor: () => color,
+        visible: () => true,
+        tickVisible: () => true,
+      };
+    }).filter(Boolean);
+  }
 
   set(patch) {
     Object.assign(this, patch);
@@ -84,7 +128,7 @@ export class DrawingsPrimitive {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       ctx.save();
       ctx.font = FONT;
-      if (this.footprint) this.drawFootprint(ctx, data, ts, y);
+      if (this.footprint) this.drawFootprint(ctx, data, ts, y, mediaSize);
       for (const d of this.preview ? [...this.drawings, this.preview] : this.drawings) {
         const pts = d.points.map((p) => ({ x: x(p.time), y: y(p.price) }));
         if (pts.some((p) => p.x == null || p.y == null || !Number.isFinite(p.x) || !Number.isFinite(p.y))) continue;
@@ -92,15 +136,16 @@ export class DrawingsPrimitive {
         const selected = d.id != null && d.id === this.selectedId;
         const g = { handles: pts.map((p, k) => ({ ...p, part: `p${k}` })) };
         ctx.globalAlpha = d === this.preview ? 0.6 : 1;
-        ctx.strokeStyle = COLORS[d.type];
-        ctx.fillStyle = COLORS[d.type];
+        ctx.strokeStyle = this.pal.colors[d.type];
+        ctx.fillStyle = this.pal.colors[d.type];
         ctx.lineWidth = selected ? 2.5 : 1.5;
         ctx.setLineDash([]);
         if (d.type === 'trendline') { this.line(ctx, p1, p2); g.segments = [[p1, p2]]; }
         else if (d.type === 'ray') g.segments = [this.ray(ctx, p1, p2, mediaSize)];
         else if (d.type === 'hline') this.hline(ctx, d, p1, mediaSize, g);
         else if (d.type === 'rectangle') { this.rect(ctx, p1, p2); g.boxes = [{ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }]; }
-        else if (d.type === 'fibCircle') g.circles = this.fibCircle(ctx, p1, p2);
+        else if (d.type === 'fibCircle') g.circles = this.fibCircle(ctx, d, p1, p2);
+        else if (d.type === 'fib') this.fib(ctx, d, p1, p2, y, mediaSize, g);
         else if (d.type === 'volumeProfile') g.boxes = this.profile(ctx, d, p1, p2, y);
         else if (d.type === 'text') this.text(ctx, d, p1, g);
         else if (d.type === 'long' || d.type === 'short') this.position(ctx, d, p1, p2, y, g);
@@ -108,11 +153,11 @@ export class DrawingsPrimitive {
         if (d.alert?.armed) this.bell(ctx, d.type === 'hline' ? { x: mediaSize.width - 90, y: p1.y } : p2);
         // Handles: dots normally, squares on the selected drawing.
         for (const h of g.handles) {
-          ctx.fillStyle = COLORS[d.type];
+          ctx.fillStyle = this.pal.colors[d.type];
           ctx.beginPath();
           if (selected) ctx.rect(h.x - 4, h.y - 4, 8, 8); else ctx.arc(h.x, h.y, 2.5, 0, Math.PI * 2);
           ctx.fill();
-          if (selected) { ctx.strokeStyle = '#03060c'; ctx.lineWidth = 1; ctx.stroke(); }
+          if (selected) { ctx.strokeStyle = this.pal.edge; ctx.lineWidth = 1; ctx.stroke(); }
         }
         if (d !== this.preview && d.id != null) geoms.set(d.id, g);
       }
@@ -145,7 +190,7 @@ export class DrawingsPrimitive {
     const label = String(+d.points[0].price.toPrecision(7));
     const w = ctx.measureText(label).width + 8;
     ctx.fillRect(size.width - w - 2, p.y - 8, w, 16);
-    ctx.fillStyle = '#03060c';
+    ctx.fillStyle = '#03060c'; // dark on the line's colour, in either theme
     ctx.fillText(label, size.width - w + 2, p.y + 3.5);
     g.hlines = [p.y];
   }
@@ -158,10 +203,11 @@ export class DrawingsPrimitive {
   }
 
   // Circles round the first point; the 1 circle passes through the second.
-  fibCircle(ctx, p1, p2) {
+  fibCircle(ctx, d, p1, p2) {
     const r = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const levels = d.levels ?? FIB_CIRCLE_LEVELS;
     ctx.lineWidth -= 0.5;
-    for (const level of FIB_CIRCLE_LEVELS) {
+    for (const level of levels) {
       ctx.beginPath();
       ctx.setLineDash(level === 1 ? [] : [4, 3]);
       ctx.arc(p1.x, p1.y, r * level, 0, Math.PI * 2);
@@ -169,7 +215,39 @@ export class DrawingsPrimitive {
       ctx.fillText(String(level), p1.x + r * level + 3, p1.y - 3); // on the right: the radii spread the labels out
     }
     ctx.setLineDash([]);
-    return FIB_CIRCLE_LEVELS.map((level) => ({ x: p1.x, y: p1.y, r: r * level }));
+    return levels.map((level) => ({ x: p1.x, y: p1.y, r: r * level }));
+  }
+
+  // Fib retracement: a line per level between the two points' bars, 1 at the
+  // first point and 0 at the second, each labelled with its level and price;
+  // the zones between levels lightly shaded.
+  fib(ctx, d, p1, p2, y, size, g) {
+    const levels = d.levels ?? FIB_LEVELS;
+    const left = Math.min(p1.x, p2.x);
+    const right = Math.max(p1.x, p2.x, left + 40);
+    const ys = levels.map((l) => ({ l, y: y(fibPrice(d, l)) })).filter((v) => v.y != null);
+    if (!ys.length) return;
+    const fmt = this.series?.priceFormatter();
+    const alpha = ctx.globalAlpha;
+    for (let k = 1; k < ys.length; k++) {
+      ctx.globalAlpha = alpha * (k % 2 ? 0.07 : 0.12);
+      ctx.fillRect(left, Math.min(ys[k - 1].y, ys[k].y), right - left, Math.abs(ys[k].y - ys[k - 1].y));
+    }
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = Math.max(1, ctx.lineWidth - 0.5);
+    g.segments = [];
+    for (const { l, y: ly } of ys) {
+      ctx.setLineDash(l === 0 || l === 1 ? [] : [5, 3]);
+      this.line(ctx, { x: left, y: ly }, { x: right, y: ly });
+      g.segments.push([{ x: left, y: ly }, { x: right, y: ly }]);
+      ctx.fillText(`${l} (${fmt ? fmt.format(fibPrice(d, l)) : fibPrice(d, l).toFixed(2)})`, left + 4, ly - 3);
+    }
+    ctx.setLineDash([]);
+    // The trend line from the first point to the second, as TradingView draws it.
+    ctx.globalAlpha = alpha * 0.5;
+    this.line(ctx, p1, p2);
+    ctx.globalAlpha = alpha;
+    g.segments.push([p1, p2]);
   }
 
   // Fixed range volume profile: rows of buy (green) and sell (red) volume from
@@ -226,7 +304,7 @@ export class DrawingsPrimitive {
     const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 12;
     const h = lines.length * 15 + 8;
     const ink = ctx.fillStyle;
-    ctx.fillStyle = 'rgba(9, 14, 26, 0.88)';
+    ctx.fillStyle = this.pal.tag;
     ctx.fillRect(p.x, p.y, w, h);
     ctx.strokeRect(p.x, p.y, w, h);
     ctx.fillStyle = ink;
@@ -258,35 +336,63 @@ export class DrawingsPrimitive {
     this.line(ctx, { x: x1, y: yt }, { x: x2, y: yt });
     ctx.strokeStyle = '#fb4b6a';
     this.line(ctx, { x: x1, y: ys }, { x: x2, y: ys });
-    ctx.strokeStyle = '#e9effc';
+    ctx.strokeStyle = this.pal.ink;
     this.line(ctx, { x: x1, y: ye }, { x: x2, y: ye });
     ctx.lineWidth = lw;
     // Labels inside the target zone, next to the entry line.
     const lines = this.describePosition?.(d) ?? [];
     const up = yt < ye;
-    ctx.fillStyle = '#e9effc';
+    ctx.fillStyle = this.pal.ink;
     lines.forEach((l, k) => ctx.fillText(l, x1 + 4, up ? ye - 6 - (lines.length - 1 - k) * 12 : ye + 13 + k * 12));
     g.handles = [{ x: x1, y: ye, part: 'p0' }, { x: x2, y: ys, part: 'p1' }, { x: x2, y: yt, part: 'target' }];
     g.boxes = [{ x1, y1: Math.min(ys, yt), x2, y2: Math.max(ys, yt) }];
   }
 
-  // Anchored VWAP: from the anchor bar to the last one.
+  // Anchored VWAP, as on TradingView: the volume-weighted average price from
+  // the anchor bar to the latest, with ±1σ (filled) and ±2σ (dashed) bands.
+  // The handle sits where the line starts; the value is on the price axis.
   avwap(ctx, d, x, y, g) {
     g.segments = [];
     if (!this.isLive()) {
       const a = { x: x(d.points[0].time), y: y(d.points[0].price) };
-      ctx.fillText('AVWAP: needs real bars', a.x + 6, a.y - 6);
+      ctx.fillText('AVWAP: needs real bars (connect the TradingView bridge)', a.x + 6, a.y - 6);
       return;
     }
     const line = anchoredVwap(this.getVolumeBars?.() ?? [], d.points[0].time);
-    const pts = line.map((v) => ({ x: x(v.time), y: y(v.value) })).filter((p) => p.x != null && p.y != null);
-    if (pts.length < 2) return;
+    const pts = line.map((v) => ({
+      x: x(v.time), y: y(v.value),
+      bands: AVWAP_BANDS.map((k) => [y(v.value + k * v.sd), y(v.value - k * v.sd)]),
+    })).filter((p) => p.x != null && p.y != null && p.bands.every(([u, l]) => u != null && l != null));
+    if (!pts.length) return;
+    const path = (get) => { ctx.beginPath(); pts.forEach((p, k) => (k ? ctx.lineTo(p.x, get(p)) : ctx.moveTo(p.x, get(p)))); };
+    const alpha = ctx.globalAlpha;
+    // ±1σ: a filled band.
     ctx.beginPath();
-    pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.bands[0][0]) : ctx.moveTo(p.x, p.bands[0][0])));
+    for (let k = pts.length - 1; k >= 0; k--) ctx.lineTo(pts[k].x, pts[k].bands[0][1]);
+    ctx.closePath();
+    ctx.globalAlpha = alpha * 0.1;
+    ctx.fill();
+    // Band edges: ±1σ thin, ±2σ dashed.
+    const lw = ctx.lineWidth;
+    ctx.lineWidth = 1;
+    AVWAP_BANDS.forEach((_, b) => {
+      ctx.globalAlpha = alpha * (b ? 0.5 : 0.65);
+      ctx.setLineDash(b ? [4, 4] : []);
+      for (const side of [0, 1]) { path((p) => p.bands[b][side]); ctx.stroke(); }
+    });
+    ctx.setLineDash([]);
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = lw + 0.5;
+    path((p) => p.y);
     ctx.stroke();
+    ctx.lineWidth = lw;
     for (let k = 1; k < pts.length; k++) g.segments.push([pts[k - 1], pts[k]]);
+    g.handles = [{ x: pts[0].x, y: pts[0].y, part: 'p0' }];
     const last = pts[pts.length - 1];
-    ctx.fillText('AVWAP', last.x + 4, last.y - 4);
+    ctx.textAlign = 'right'; // left of the last bar, never cut off at the edge
+    ctx.fillText('AVWAP', last.x - 6, last.y - 6);
+    ctx.textAlign = 'left';
   }
 
   // A small amber badge: this line's alert is armed.
@@ -304,56 +410,38 @@ export class DrawingsPrimitive {
     ctx.restore();
   }
 
-  // Footprint: per candle, sell (left, red) and buy (right, green) volume per
-  // price row, numbers when there is room, and the delta under the candle.
-  // Imbalance rows (one side 3x the other) get an amber outline or tick.
-  drawFootprint(ctx, data, ts, y) {
+  // Footprint, like an exchange footprint chart. Zoomed in: per candle a grid
+  // of price rows, sell (left) and buy (right) volume in each, shaded by the
+  // row's volume; the busiest row boxed; imbalance numbers bold (red: sellers
+  // 3x, blue: buyers 3x); the candle's body as a thin bar beside the cells; a
+  // boxed delta under it; and a statistics table along the bottom. Zoomed out:
+  // a two-sided histogram per candle and the delta.
+  drawFootprint(ctx, data, ts, y, size) {
     const range = ts.getVisibleLogicalRange();
     if (!range) return;
     const spacing = ts.options().barSpacing;
     const from = Math.max(0, Math.floor(range.from));
     const to = Math.min(data.length - 1, Math.ceil(range.to));
+    const half = Math.min((spacing * 0.9) / 2, 80); // cells stay compact when zoomed far in
+    const cellW = half - 3;
+    const table = [];
     for (let i = from; i <= to; i++) {
       const fp = this.footprint.get(data[i].time);
       const cx = ts.logicalToCoordinate(i);
-      if (!fp || cx == null) continue;
-      const half = (spacing * 0.86) / 2;
-      if (spacing >= 12) {
-        const rowMax = Math.max(...fp.rows.map((r) => Math.max(r.buy, r.sell))) || 1;
-        for (const r of fp.rows) {
-          const y1 = y(r.hi);
-          const y2 = y(r.lo);
-          if (y1 == null || y2 == null) continue;
-          const h = Math.max(1, y2 - y1 - 1);
-          if (spacing >= 64 && h >= 11) {
-            ctx.fillStyle = r.buy >= r.sell ? `${BUY}${0.12 + 0.4 * (r.buy / rowMax)})` : `${SELL}${0.12 + 0.4 * (r.sell / rowMax)})`;
-            ctx.fillRect(cx - half, y1, half * 2, h);
-            if (r.imb) {
-              ctx.strokeStyle = ALERT;
-              ctx.lineWidth = 1.5;
-              ctx.strokeRect(r.imb === 'buy' ? cx : cx - half, y1, half, h);
-            }
-            ctx.fillStyle = '#e9effc';
-            ctx.textAlign = 'right';
-            ctx.fillText(compactVolume(r.sell), cx - 2, y1 + h / 2 + 3.5);
-            ctx.textAlign = 'left';
-            ctx.fillText(compactVolume(r.buy), cx + 2, y1 + h / 2 + 3.5);
-          } else {
-            const w = Math.min(half, 40); // rows stay a histogram, not a wall, at mid zoom
-            ctx.fillStyle = `${SELL}0.55)`;
-            ctx.fillRect(cx - (r.sell / rowMax) * w, y1, (r.sell / rowMax) * w, h);
-            ctx.fillStyle = `${BUY}0.55)`;
-            ctx.fillRect(cx, y1, (r.buy / rowMax) * w, h);
-            if (r.imb) {
-              // A tick at the outer end of the dominant side.
-              const len = ((r.imb === 'buy' ? r.buy : r.sell) / rowMax) * w;
-              ctx.fillStyle = ALERT;
-              ctx.fillRect(r.imb === 'buy' ? cx + len : cx - len - 2, y1, 2, h);
-            }
-          }
-        }
+      if (cx == null) continue;
+      // The candle series is hidden under the footprint: this layer draws every candle.
+      if (!fp) { this.candle(ctx, data[i], cx, Math.max(1, Math.min(spacing * 0.7, 14)), y); continue; }
+      const rowH = Math.abs(y(fp.rows[0].lo) - y(fp.rows[0].hi));
+      if (cellW >= 30 && rowH >= 11) {
+        this.footprintCells(ctx, data[i], fp, cx, half, y);
+        table.push({ cx, fp });
+      } else if (spacing >= 12) {
+        this.footprintBars(ctx, fp, cx, half, y);
+        this.candle(ctx, data[i], cx, 3, y);
+      } else {
+        this.candle(ctx, data[i], cx, Math.max(1, Math.min(spacing * 0.7, 14)), y);
       }
-      if (spacing >= 22) {
+      if (spacing >= 22 && !(cellW >= 30 && rowH >= 11)) {
         const below = y(fp.rows[0].lo);
         if (below == null) continue;
         ctx.textAlign = 'center';
@@ -362,5 +450,122 @@ export class DrawingsPrimitive {
       }
     }
     ctx.textAlign = 'left';
+    if (table.length) this.footprintTable(ctx, table, half, size);
+  }
+
+  footprintCells(ctx, bar, fp, cx, half, y) {
+    const left = cx - half;
+    const x0 = left + 6; // the body bar sits in the first 6 px
+    const cellW = (cx + half - x0) / 2;
+    const maxTotal = Math.max(...fp.rows.map((r) => r.buy + r.sell)) || 1;
+    ctx.lineWidth = 1;
+    fp.rows.forEach((r, k) => {
+      const y1 = y(r.hi);
+      const y2 = y(r.lo);
+      if (y1 == null || y2 == null) return;
+      const h = y2 - y1;
+      ctx.fillStyle = this.pal.cell; // opaque: nothing under the grid shows through
+      ctx.fillRect(x0, y1, cellW * 2, h);
+      ctx.fillStyle = `rgba(196, 150, 110, ${0.08 + 0.42 * ((r.buy + r.sell) / maxTotal)})`;
+      ctx.fillRect(x0, y1, cellW * 2, h);
+      ctx.strokeStyle = this.pal.grid;
+      ctx.strokeRect(x0 + 0.5, y1 + 0.5, cellW - 1, h - 1);
+      ctx.strokeRect(x0 + cellW + 0.5, y1 + 0.5, cellW - 1, h - 1);
+      if (k === fp.poc) {
+        ctx.strokeStyle = this.pal.poc;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x0 + 0.75, y1 + 0.75, cellW * 2 - 1.5, h - 1.5);
+        ctx.lineWidth = 1;
+      }
+      const mid = y1 + h / 2 + 3.5;
+      ctx.textAlign = 'center';
+      ctx.font = r.imb === 'sell' ? BOLD : FONT;
+      ctx.fillStyle = r.imb === 'sell' ? '#fb4b6a' : this.pal.ink;
+      ctx.fillText(compactVolume(r.sell), x0 + cellW / 2, mid);
+      ctx.font = r.imb === 'buy' ? BOLD : FONT;
+      ctx.fillStyle = r.imb === 'buy' ? this.pal.buyImb : this.pal.ink;
+      ctx.fillText(compactVolume(r.buy), x0 + cellW * 1.5, mid);
+    });
+    ctx.font = FONT;
+    // The candle: wick and a thin open-close body beside the cells.
+    const up = bar.close >= bar.open;
+    const color = up ? '#2dd4a7' : '#fb4b6a';
+    const [yh, yl, yo, yc] = [y(bar.high), y(bar.low), y(bar.open), y(bar.close)];
+    if ([yh, yl, yo, yc].some((v) => v == null)) return;
+    ctx.fillStyle = color;
+    ctx.fillRect(left + 2, yh, 1, yl - yh);
+    ctx.fillRect(left, Math.min(yo, yc), 5, Math.max(1, Math.abs(yc - yo)));
+    // Delta in a box under the column.
+    const label = `D ${fp.delta >= 0 ? '' : '-'}${compactVolume(Math.abs(fp.delta))}`;
+    const by = y(fp.rows[0].lo) + 6;
+    const w = ctx.measureText(label).width + 10;
+    ctx.fillStyle = this.pal.tag;
+    ctx.fillRect(cx - w / 2, by, w, 15);
+    ctx.strokeStyle = fp.delta >= 0 ? 'rgba(45, 212, 167, 0.7)' : 'rgba(251, 75, 106, 0.7)';
+    ctx.strokeRect(cx - w / 2 + 0.5, by + 0.5, w - 1, 14);
+    ctx.fillStyle = fp.delta >= 0 ? '#2dd4a7' : '#fb4b6a';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, cx, by + 11);
+    ctx.textAlign = 'left';
+  }
+
+  // A plain candle, `w` px wide, centred on cx.
+  candle(ctx, bar, cx, w, y) {
+    const [yh, yl, yo, yc] = [y(bar.high), y(bar.low), y(bar.open), y(bar.close)];
+    if ([yh, yl, yo, yc].some((v) => v == null)) return;
+    ctx.fillStyle = bar.close >= bar.open ? '#2dd4a7' : '#fb4b6a';
+    ctx.fillRect(Math.round(cx) - 0.5, yh, 1, yl - yh);
+    ctx.fillRect(cx - w / 2, Math.min(yo, yc), w, Math.max(1, Math.abs(yc - yo)));
+  }
+
+  // Zoomed out: sell to the left, buy to the right, an amber tick on imbalances.
+  footprintBars(ctx, fp, cx, half, y) {
+    const rowMax = Math.max(...fp.rows.map((r) => Math.max(r.buy, r.sell))) || 1;
+    const w = Math.min(half, 40); // rows stay a histogram, not a wall, at mid zoom
+    for (const r of fp.rows) {
+      const y1 = y(r.hi);
+      const y2 = y(r.lo);
+      if (y1 == null || y2 == null) continue;
+      const h = Math.max(1, y2 - y1 - 1);
+      ctx.fillStyle = `${SELL}0.55)`;
+      ctx.fillRect(cx - (r.sell / rowMax) * w, y1, (r.sell / rowMax) * w, h);
+      ctx.fillStyle = `${BUY}0.55)`;
+      ctx.fillRect(cx, y1, (r.buy / rowMax) * w, h);
+      if (r.imb) {
+        const len = ((r.imb === 'buy' ? r.buy : r.sell) / rowMax) * w;
+        ctx.fillStyle = ALERT;
+        ctx.fillRect(r.imb === 'buy' ? cx + len : cx - len - 2, y1, 2, h);
+      }
+    }
+  }
+
+  // Statistics per candle along the bottom of the chart, labels on the left.
+  footprintTable(ctx, cols, half, size) {
+    const rows = [
+      ['Delta', (fp) => fp.delta, 'sign'],
+      ['Max Δ', (fp) => fp.maxDelta, 'sign'],
+      ['Min Δ', (fp) => fp.minDelta, 'sign'],
+      ['Volume', (fp) => fp.volume, 'volume'],
+      ['Δ %', (fp) => (fp.volume ? (fp.delta / fp.volume) * 100 : 0), 'pct'],
+    ];
+    const rh = 16;
+    const top = size.height - rows.length * rh - 2;
+    ctx.textAlign = 'center';
+    for (const { cx, fp } of cols) {
+      rows.forEach(([, get, kind], k) => {
+        const v = get(fp);
+        const yy = top + k * rh;
+        ctx.fillStyle = kind === 'volume' ? 'rgba(34, 211, 238, 0.16)'
+          : v >= 0 ? 'rgba(45, 212, 167, 0.2)' : 'rgba(251, 75, 106, 0.2)';
+        ctx.fillRect(cx - half, yy, half * 2, rh - 1);
+        ctx.fillStyle = this.pal.ink;
+        ctx.fillText(kind === 'pct' ? `${v >= 0 ? '+' : ''}${v.toFixed(1)}%` : compactVolume(v), cx, yy + 11.5);
+      });
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = this.pal.tag;
+    ctx.fillRect(0, top, 52, rows.length * rh);
+    ctx.fillStyle = this.pal.muted;
+    rows.forEach(([label], k) => ctx.fillText(label, 5, top + k * rh + 11.5));
   }
 }

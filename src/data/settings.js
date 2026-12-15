@@ -125,6 +125,8 @@ const defaults = {
   // The trader's own pre-trade rules, ticked before a paper trade opens from
   // the chart's position tool (ChecklistDialog.jsx). Empty: no checklist.
   checklist: [],
+  // The price chart's background: 'dark' or 'light' (white).
+  chartTheme: 'dark',
   pairs: [...DEFAULT_ENABLED],
   autoTrade: [],
   tradingPausedUntil: 0,

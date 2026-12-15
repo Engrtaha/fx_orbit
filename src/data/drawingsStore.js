@@ -7,7 +7,7 @@
 // already has; any local edit drops it (cleanDrawing does not keep it), which
 // is how the sync knows what to push, whatever the clocks say.
 
-import { cleanDrawing } from '../utils/drawings';
+import { FIB_DEFAULTS, cleanDrawing, cleanLevels } from '../utils/drawings';
 
 export const DRAWINGS_KEY = 'fxorbit-drawings';
 const MAX_PER_SYMBOL = 200;
@@ -73,9 +73,28 @@ export const allDrawings = () => Object.values(store()).flat().filter((d) => !d.
 
 export const newDrawingId = () => `D-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
+// The levels a new Fib drawing starts with: the trader's saved default, else
+// the standard set.
+const FIB_KEY = 'fxorbit-fib-defaults';
+export function getFibDefaults(type) {
+  try {
+    return cleanLevels(JSON.parse(localStorage.getItem(FIB_KEY))?.[type]) ?? FIB_DEFAULTS[type];
+  } catch {
+    return FIB_DEFAULTS[type];
+  }
+}
+export function setFibDefaults(type, levels) {
+  try {
+    const all = JSON.parse(localStorage.getItem(FIB_KEY)) ?? {};
+    all[type] = cleanLevels(levels) ?? undefined;
+    localStorage.setItem(FIB_KEY, JSON.stringify(all));
+  } catch { /* storage blocked: the standard levels stay */ }
+}
+
 export function addDrawing(symbol, d) {
   const now = Date.now();
-  const clean = cleanDrawing({ ...d, id: d.id ?? newDrawingId(), symbol, createdAt: now, updatedAt: now }, symbol);
+  const levels = FIB_DEFAULTS[d.type] && !d.levels ? { levels: getFibDefaults(d.type) } : {};
+  const clean = cleanDrawing({ ...d, ...levels, id: d.id ?? newDrawingId(), symbol, createdAt: now, updatedAt: now }, symbol);
   if (!clean) return null;
   const s = store();
   s[symbol] = [...(s[symbol] ?? []), clean];

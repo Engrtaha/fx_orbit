@@ -66,14 +66,20 @@ server-side.
 ## Practice and review tools
 
 - **Chart drawing tools** (Charts page, above the chart): Trendline, Ray,
-  Horizontal line, Rectangle, Fib circle, Fixed range volume profile (buy/sell
+  Horizontal line, Rectangle, Fib retracement, Fib circle, Fixed range volume profile (buy/sell
   volume per price row, POC and 70% value area), Text note, Long/Short position
   and Anchored VWAP. Pick a tool and click one or two points. Click a drawing to
   select it: drag it or its handles to move it, Delete removes it, and the bar
   that opens over the chart edits it (note text, a position's R:R). Undo
   (Ctrl+Z) and Clear work per instrument.
+- **Fibonacci levels**: select a Fib retracement or Fib circle and type its
+  levels (`0, 0.382, 0.5, 0.618, 1, 1.618`; `61.8%` works too). *Reset* puts the
+  standard levels back; *Set as default* makes new drawings of that tool start
+  with yours. A retracement has 1 at the first point and 0 at the second, as on
+  TradingView (drawn low to high, 0.618 is the 61.8% pullback from the high).
+- **White or dark chart**: the sun/moon button on the chart toolbar; remembered.
 - **Keyboard shortcuts** on the chart last clicked: T trendline, Y ray,
-  H horizontal line, R rectangle, C fib circle, V volume profile, N note,
+  H horizontal line, R rectangle, G fib retracement, C fib circle, V volume profile, N note,
   L long, S short, W anchored VWAP, F footprint, A VWAP, Del delete, Ctrl+Z undo,
   Esc cancel, ? list them. Keys are ignored while typing in a field.
 - **Shared drawings**: kept in the browser and, through the bridge, in the
@@ -96,17 +102,24 @@ server-side.
   per line); with every rule ticked it opens a paper trade **at the market price
   now** with the box's stop and target distances. Signals and armed strategies
   do not go through the checklist.
-- **Volume footprint** (same toolbar): inside each candle, sell (left) and buy
-  (right) volume per price row, and the delta (buy − sell) under it: positive
-  means buyers were more aggressive over the candle, negative sellers. Amber
-  marks an imbalance row (one side traded 3x the other). A pane under the chart
+- **Volume footprint** (same toolbar): zoomed in, each candle becomes a grid of
+  price rows on shared price steps, sell (left) and buy (right) volume in each,
+  shaded by volume; the busiest row is boxed, imbalance numbers are bold (red:
+  sellers traded 3x buyers, blue: the reverse), the candle body is a thin bar
+  beside the grid, a boxed "D ±x" under it is the delta (buy − sell: positive
+  means buyers were more aggressive, negative sellers), and a table along the
+  bottom gives delta, max and min delta inside the candle, volume and delta %.
+  Zoomed out it is a two-sided histogram per candle. A pane under the chart
   shows the cumulative delta, reset at 17:00 New York. Built from the 1-minute
   bars inside each candle by where each minute closed in its range, an
   estimate: FX/CFD volume is tick volume, not exchange order flow. Needs the
   bridge (real bars) and a timeframe above 1m; covers the last ~3.5 days; zoom
   in for numbers.
 - **VWAP**: session VWAP (resets at 17:00 New York) from the toolbar, and
-  anchored VWAP as a drawing. Tick volume again. VWAP, anchored VWAP and the
+  anchored VWAP as a drawing: click a bar to anchor it (it snaps to the bar,
+  drag it to move the anchor); it runs to the latest bar with ±1σ (filled) and
+  ±2σ (dashed) standard-deviation bands and its value on the price axis, as on
+  TradingView. Tick volume again. VWAP, anchored VWAP and the
   volume profile draw nothing on simulated bars (their volume is made up).
 - **Multi-chart layout**: one, two or four charts on the Charts page, each with
   its own instrument and timeframe; the layout is remembered.
