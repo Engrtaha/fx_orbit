@@ -6,7 +6,7 @@
 // hit-tests to select and drag a drawing.
 
 import {
-  FIB_CIRCLE_LEVELS, FIB_LEVELS, anchoredVwap, compactVolume, fibPrice, hitTest, positionLevels, timeToLogical, volumeProfile,
+  FIB_CIRCLE_LEVELS, FIB_LEVELS, anchoredVwap, compactVolume, fibPrice, hitTest, mergeRows, positionLevels, timeToLogical, volumeProfile,
 } from '../utils/drawings';
 
 // Anchored VWAP bands, in standard deviations: ±1 filled, ±2 dashed (the
@@ -42,6 +42,9 @@ const THEMES = {
     grid: 'rgba(15, 23, 42, 0.22)', poc: '#111827', edge: '#ffffff', buyImb: '#2563eb',
   },
 };
+// Footprint numbers: the least row height and cell width that fit them.
+const ROW_PX = 13;
+const CELL_MIN = 22;
 const BUY = 'rgba(45, 212, 167, ';
 const SELL = 'rgba(251, 75, 106, ';
 const ALERT = '#fbbf24';
@@ -64,6 +67,7 @@ export class DrawingsPrimitive {
     this.drawings = [];
     this.preview = null;
     this.selectedId = null;
+    this.selectedIds = new Set(); // further selected drawings (Shift+click)
     this.footprint = null; // Map(candle time -> footprintCandle result)
     this.fpZones = []; // stacked imbalances (utils/overlays.js), drawn with the footprint
     this.fpDivergences = []; // delta divergences, likewise
@@ -140,7 +144,7 @@ export class DrawingsPrimitive {
         const pts = d.points.map((p) => ({ x: x(p.time), y: y(p.price) }));
         if (pts.some((p) => p.x == null || p.y == null || !Number.isFinite(p.x) || !Number.isFinite(p.y))) continue;
         const [p1, p2 = p1] = pts;
-        const selected = d.id != null && d.id === this.selectedId;
+        const selected = d.id != null && (d.id === this.selectedId || this.selectedIds.has(d.id));
         const g = { handles: pts.map((p, k) => ({ ...p, part: `p${k}` })) };
         ctx.globalAlpha = d === this.preview ? 0.6 : 1;
         const color = d.color ?? this.pal.colors[d.type];
@@ -433,6 +437,8 @@ export class DrawingsPrimitive {
     const to = Math.min(data.length - 1, Math.ceil(range.to));
     const half = Math.min((spacing * 0.9) / 2, 80); // cells stay compact when zoomed far in
     const cellW = half - 3;
+    // Numbers need a row about 13 px tall: zoomed out, neighbouring rows are
+    // drawn added together (2, 3, ... at a time) instead of hiding the numbers.
     const table = [];
     const tx = (time) => ts.logicalToCoordinate(timeToLogical(data, time));
     // Stacked imbalances first, so the opaque cells cover them inside the candle
@@ -453,16 +459,17 @@ export class DrawingsPrimitive {
       // The candle series is hidden under the footprint: this layer draws every candle.
       if (!fp) { this.candle(ctx, data[i], cx, Math.max(1, Math.min(spacing * 0.7, 14)), y); continue; }
       const rowH = Math.abs(y(fp.rows[0].lo) - y(fp.rows[0].hi));
-      if (cellW >= 30 && rowH >= 11) {
-        this.footprintCells(ctx, data[i], fp, cx, half, y);
+      const shown = mergeRows(fp, Math.max(1, Math.ceil(ROW_PX / Math.max(rowH, 0.01))));
+      if (cellW >= CELL_MIN && Math.abs(y(shown.rows[0].lo) - y(shown.rows[0].hi)) >= ROW_PX - 1) {
+        this.footprintCells(ctx, data[i], shown, cx, half, y);
         table.push({ cx, fp });
       } else if (spacing >= 12) {
-        this.footprintBars(ctx, fp, cx, half, y);
+        this.footprintBars(ctx, shown, cx, half, y);
         this.candle(ctx, data[i], cx, 3, y);
       } else {
         this.candle(ctx, data[i], cx, Math.max(1, Math.min(spacing * 0.7, 14)), y);
       }
-      if (spacing >= 22 && !(cellW >= 30 && rowH >= 11)) {
+      if (spacing >= 22 && cellW < CELL_MIN) {
         const below = y(fp.rows[0].lo);
         if (below == null) continue;
         ctx.textAlign = 'center';

@@ -4,6 +4,34 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-16 — Footprint you can read, undo/redo, alerts without the browser
+
+### Added
+
+- Line alerts sent by the bridge to Telegram (`TELEGRAM_BOT_TOKEN` and
+  `TELEGRAM_CHAT_ID` in `.env`), also with the browser closed; the page then
+  only shows them. The crossing rule moved to `src/utils/lineAlerts.js`.
+- Undo and redo for every change to the drawings (Ctrl+Z, Ctrl+Y); Shift+click
+  multi-select to move, hide, lock or delete several drawings at once.
+- Clicking a trade marker on the chart opens that trade's window.
+- Fine footprint (Overlays): 1H/4H/1D from 1-minute history, volume scaled to
+  TradingView's.
+- `npm run db:export` and `npm run db:merge-file` for copies of the archive.
+- Browser tests against a stand-in bridge (`e2e/fakeBridge.js`), so the features
+  that need real bars are tested too.
+
+### Changed
+
+- The footprint opens wide enough to show its numbers, and merges rows when
+  zoomed out instead of hiding them.
+- `.FxOrbit.qoder.site` and `telegram features checking.pdf` are no longer in the
+  repository (kept on disk, listed in `.gitignore`).
+
+### Fixed
+
+- After switching timeframe with the footprint on, the chart was fitted to the
+  previous timeframe's delta and opened with its bars squeezed to one side.
+
 ## 2026-12-15 (late night) — Footprint on every timeframe, wheel on macOS
 
 ### Fixed
@@ -15,6 +43,13 @@ date and commit while it stays pre-1.0.
   candle so a closed market still shows them (`/api/footprint?end=`).
 - Mouse wheel over a chart did not scroll the page in Safari's engine on
   macOS: the page is now scrolled by the app, not left to the browser.
+
+### Removed
+
+- PostgreSQL mode: `DATABASE_URL`, the `pg` dependency, `docker-compose.yml`,
+  `docker/` and `npm run db:import` are gone. The bridge keeps only the SQLite
+  archive in `data/fxorbit.db`; the Docker snapshot's trades and news were already
+  in it.
 
 ## 2026-12-15 (night) — Chart overlays, journal heatmaps, risk panels
 

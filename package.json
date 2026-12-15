@@ -17,7 +17,8 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "preview": "vite preview",
-    "db:import": "node scripts/import-to-sqlite.mjs",
+    "db:export": "node scripts/db-export.mjs export",
+    "db:merge-file": "node scripts/db-export.mjs merge",
     "db:delete-trade": "node scripts/delete-trade.mjs",
     "db:merge-setup": "node scripts/setup-git.mjs",
     "postinstall": "node scripts/setup-git.mjs"
@@ -26,7 +27,6 @@
     "dukascopy-node": "^1.52.0",
     "lightweight-charts": "^5.2.1",
     "lucide-react": "^1.48.0",
-    "pg": "^8.23.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.18.4",

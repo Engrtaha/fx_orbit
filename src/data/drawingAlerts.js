@@ -10,50 +10,14 @@ import { allDrawings, updateDrawing } from './drawingsStore';
 import { loadSettings } from './settings';
 import { sendTelegram, telegramReady } from './telegram';
 import { sendAlert } from './alerts';
-import { TOOLS, linePriceAt, sideOf } from '../utils/drawings';
+import { fetchJson } from '../utils/http';
+import { TOOLS } from '../utils/drawings';
+import { alertClock, crossings } from '../utils/lineAlerts';
 
 export const DRAWING_ALERT_EVENT = 'fxorbit-drawing-alert';
 
-// How a symbol's line alerts measure time: true skips weekends (FX, metals,
-// indices: close to the chart's bar steps), false counts every hour (crypto),
-// null means sloped lines cannot alert. Stock bars skip each night, so a sloped
-// line's level by the clock would drift far from the line drawn; horizontal
-// lines alert everywhere.
-export function alertClock(group) {
-  if (group === 'Stock') return null;
-  return group !== 'Crypto';
-}
-
-// The drawings that fire now. lastSide (Map key -> 1 / -1) remembers which side
-// of each line the price was on; a line fires when the price is on the other
-// side (or on it) after having been on one. The key carries the drawing's
-// updatedAt, so a line re-armed or dragged starts afresh instead of firing on
-// where the price was before. Pure apart from lastSide.
-// priceOf(symbol) -> live price or null; clockOf(symbol) -> alertClock().
-export function crossings(drawings, priceOf, clockOf, t, lastSide) {
-  const fired = [];
-  const live = new Set();
-  for (const d of drawings) {
-    if (!d.alert?.armed || !TOOLS[d.type]?.alert) continue;
-    const key = `${d.id}@${d.updatedAt}`;
-    const clock = clockOf(d.symbol);
-    const price = priceOf(d.symbol);
-    const level = price == null || (clock == null && d.type !== 'hline') ? null : linePriceAt(d, t, clock ?? true);
-    if (level == null) continue;
-    const side = sideOf(price, level);
-    const before = lastSide.get(key);
-    if (before && side !== before) {
-      fired.push({ drawing: d, price, level, direction: before < 0 ? 'above' : 'below' });
-      lastSide.delete(key);
-      continue;
-    }
-    live.add(key);
-    if (side) lastSide.set(key, side);
-  }
-  // Forget lines no longer armed, moved, or without a price.
-  for (const k of [...lastSide.keys()]) if (!live.has(k)) lastSide.delete(k);
-  return fired;
-}
+// The rule itself lives in utils/lineAlerts.js, shared with the bridge.
+export { alertClock, crossings };
 
 export function alertText({ drawing, price, level, direction }) {
   const dec = engine.defs.get(drawing.symbol)?.decimals ?? 5;
@@ -61,8 +25,22 @@ export function alertText({ drawing, price, level, direction }) {
   return `${drawing.symbol} crossed ${direction} the ${name} at ${fmt(level, dec)} (price ${fmt(price, dec)})`;
 }
 
+// Whether the bridge sends line alerts itself (Telegram set in its .env): then
+// this tab only shows them, so one crossing is never sent twice.
+let bridgeSends = false;
+async function readBridge() {
+  try {
+    const base = (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
+    const body = await fetchJson(`${base}/api/status`, { timeoutMs: 5_000 });
+    bridgeSends = body?.drawingAlerts === true;
+  } catch { bridgeSends = false; }
+}
+export const bridgeSendsAlerts = () => bridgeSends;
+
 export function startDrawingAlerts() {
   const lastSide = new Map();
+  void readBridge();
+  const poll = setInterval(() => { void readBridge(); }, 60_000);
   const priceOf = (sym) => {
     const s = engine.getState(sym);
     return s?.tv ? engine.lastLivePrice(s) : null;
@@ -73,13 +51,15 @@ export function startDrawingAlerts() {
     if (!armed.length) { lastSide.clear(); return; }
     for (const hit of crossings(armed, priceOf, clockOf, Date.now() / 1000, lastSide)) {
       const { drawing, price } = hit;
-      updateDrawing(drawing.symbol, drawing.id, { alert: { armed: false, firedAt: Date.now(), firedPrice: price } });
+      updateDrawing(drawing.symbol, drawing.id, { alert: { armed: false, firedAt: Date.now(), firedPrice: price } }, { history: false });
       const text = alertText(hit);
       window.dispatchEvent(new CustomEvent(DRAWING_ALERT_EVENT, { detail: { text, symbol: drawing.symbol } }));
+      if (bridgeSends) continue; // the bridge sends Telegram for this one
       const settings = loadSettings();
       if (telegramReady(settings)) sendTelegram(settings, `FX Orbit · Drawing alert: ${text}`).catch(() => { /* Telegram down */ });
       void sendAlert('drawing_alert', { symbol: drawing.symbol, text, price, level: hit.level, direction: hit.direction }, settings);
     }
   };
-  return engine.subscribe(check);
+  const unsub = engine.subscribe(check);
+  return () => { unsub(); clearInterval(poll); };
 }

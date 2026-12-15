@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  footprintSource,
+  footprintSource, mergeRows, scaleVolumes,
   anchoredVwap, cleanDrawing, compactVolume, cumulativeDelta, distToSegment, dragDrawing, footprintCandle, hitTest,
   linePriceAt, logicalToTime, markImbalances, niceStep, snapToBar, parseLevels, footprintFromTicks, alignFootprint, cleanLevels, fibPrice, FIB_LEVELS, FIB_CIRCLE_LEVELS, positionLevels, rrForTarget, sessionStart, sessionVwap, splitVolume,
   timeToLogical, tradingClock, volumeProfile,
@@ -312,5 +312,34 @@ describe('footprintSource', () => {
     expect(footprintSource('4H')).toBe('15m');
     expect(footprintSource('1D')).toBe('1H'); // the coarsest offered
     expect(footprintSource('1H', 60)).toBe('1m'); // few candles: 1m bars are enough
+  });
+});
+
+describe('mergeRows', () => {
+  const row = (lo, buy, sell) => ({ lo, hi: lo + 1, buy, sell });
+  const fp = { time: 1, rows: [row(0, 1, 1), row(1, 9, 1), row(2, 1, 2), row(3, 0, 6), row(4, 2, 2)], poc: 1, delta: 3 };
+  it('adds neighbouring rows from the bottom and re-reads imbalance and POC', () => {
+    const m = mergeRows(fp, 2);
+    expect(m.rows.map(({ lo, hi, buy, sell }) => [lo, hi, buy, sell])).toEqual([[0, 2, 10, 2], [2, 4, 1, 8], [4, 5, 2, 2]]);
+    expect(m.rows.map((r) => r.imb)).toEqual(['buy', 'sell', null]);
+    expect(m.poc).toBe(0);
+    expect(m.delta).toBe(3); // the candle's own totals are kept
+    expect(fp.rows).toHaveLength(5); // the original is untouched
+  });
+  it('returns the footprint itself for k = 1', () => expect(mergeRows(fp, 1)).toBe(fp));
+});
+
+describe('scaleVolumes', () => {
+  it("puts another feed's volume on the reference feed's scale", () => {
+    const fine = [0, 60, 120, 300, 360].map((time) => ({ time, volume: 2 }));
+    const ref = [{ time: 0, volume: 600 }, { time: 300, volume: 400 }]; // 5-minute bars
+    const out = scaleVolumes(fine, ref, 300);
+    // 1000 reference volume over 10 fine volume where both have bars: x100.
+    expect(out.map((b) => b.volume)).toEqual([200, 200, 200, 200, 200]);
+    expect(fine[0].volume).toBe(2);
+  });
+  it('leaves bars alone when the feeds share no time', () => {
+    const fine = [{ time: 0, volume: 2 }];
+    expect(scaleVolumes(fine, [{ time: 999, volume: 5 }], 60)).toBe(fine);
   });
 });

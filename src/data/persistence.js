@@ -1,4 +1,4 @@
-// ── FxOrbit archive sync (SQLite or PostgreSQL, via the bridge) ─────────────
+// ── FxOrbit archive sync (SQLite, via the bridge) ───────────────────────────
 // Trading stays in memory in the browser; this module mirrors the trade book to
 // the bridge's archive and restores it on boot, so trade history
 // survives reloads instead of being regenerated. Every call degrades silently:

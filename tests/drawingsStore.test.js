@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { seedStorage } from './setup.js';
 import {
   DRAWINGS_KEY, addDrawing, applyTemplate, cloneDrawing, deleteTemplate, getTemplates, saveTemplate, allDrawings, clearDrawings, getDrawings, markSynced, mergeRemote, removeDrawing,
-  resetDrawingsCache, setFibDefaults, subscribeDrawings, undoDrawing, unsynced, updateDrawing,
+  redoDrawing, removeDrawings, resetDrawingsCache, setFibDefaults, subscribeDrawings, undoDrawing, unsynced, updateDrawing,
 } from '../src/data/drawingsStore.js';
 
 const pts = [{ time: 1, price: 2 }, { time: 3, price: 4 }];
@@ -40,15 +40,46 @@ describe('drawings store', () => {
     expect(saved['EUR/USD'][0]).toMatchObject({ id: a.id, deleted: true });
   });
 
-  it('undoes the newest drawing and clears a symbol', () => {
-    addDrawing('EUR/USD', { id: 'D-1', type: 'trendline', points: pts });
-    addDrawing('EUR/USD', { id: 'D-2', type: 'rectangle', points: pts });
-    updateDrawing('EUR/USD', 'D-1', { points: [pts[1], pts[0]] }); // an edit does not make it the newest
-    expect(undoDrawing('EUR/USD').id).toBe('D-2');
-    expect(getDrawings('EUR/USD').map((d) => d.id)).toEqual(['D-1']);
-    clearDrawings('EUR/USD');
-    expect(getDrawings('EUR/USD')).toEqual([]);
-    expect(undoDrawing('EUR/USD')).toBeNull();
+  it('undoes and redoes every kind of change, one step at a time', () => {
+    const sym = 'UNDO/1';
+    addDrawing(sym, { id: 'D-1', type: 'trendline', points: pts });
+    addDrawing(sym, { id: 'D-2', type: 'rectangle', points: pts });
+    updateDrawing(sym, 'D-1', { points: [pts[1], pts[0]] }); // a move is a step too
+    const ids = () => getDrawings(sym).map((d) => d.id);
+    expect(undoDrawing(sym)).toBe(true);
+    expect(getDrawings(sym)[0].points).toEqual(pts); // the move is undone
+    expect(undoDrawing(sym)).toBe(true);
+    expect(ids()).toEqual(['D-1']); // the rectangle is gone
+    expect(redoDrawing(sym)).toBe(true);
+    expect(ids()).toEqual(['D-1', 'D-2']); // and back
+    clearDrawings(sym);
+    expect(ids()).toEqual([]);
+    expect(undoDrawing(sym)).toBe(true);
+    expect(ids()).toEqual(['D-1', 'D-2']); // a clear is undone in one step
+    // A restored row is a new edit: the sync pushes it.
+    expect(unsynced().some((d) => d.id === 'D-2' && !d.deleted)).toBe(true);
+  });
+
+  it('records many quick edits to one drawing as one step; alerts firing are not recorded', () => {
+    const sym = 'UNDO/2';
+    addDrawing(sym, { id: 'N-1', type: 'text', points: [pts[0]], text: '' });
+    for (const text of ['a', 'ab', 'abc']) updateDrawing(sym, 'N-1', { text });
+    updateDrawing(sym, 'N-1', { text: 'abc' }, { history: false });
+    expect(undoDrawing(sym)).toBe(true);
+    expect(getDrawings(sym)[0].text).toBe(''); // the typing undone together
+    expect(undoDrawing(sym)).toBe(true);
+    expect(getDrawings(sym)).toEqual([]);
+    expect(undoDrawing(sym)).toBe(false);
+  });
+
+  it('moves and deletes a multi-selection in one step', () => {
+    const sym = 'UNDO/3';
+    addDrawing(sym, { id: 'M-1', type: 'hline', points: [pts[0]] });
+    addDrawing(sym, { id: 'M-2', type: 'hline', points: [pts[1]] });
+    removeDrawings(sym, ['M-1', 'M-2', 'gone']);
+    expect(getDrawings(sym)).toEqual([]);
+    expect(undoDrawing(sym)).toBe(true);
+    expect(getDrawings(sym).map((d) => d.id)).toEqual(['M-1', 'M-2']);
   });
 
   it('merges rows from the archive: the newer copy wins, deletes included', () => {

@@ -93,16 +93,3 @@ describe('trade entry context column', () => {
     expect(tradeShape({ id: 'T-3', context: '{broken' }).context).toBeNull();
   });
 });
-
-describe('PostgreSQL error triage', () => {
-  it('backs off only for an outage, not for one bad statement', async () => {
-    const { isOutage } = await import('../server/db/index.js');
-    expect(isOutage({ code: 'ECONNREFUSED' })).toBe(true);
-    expect(isOutage({ code: '08006' })).toBe(true); // connection failure
-    expect(isOutage({ code: '3D000' })).toBe(true); // database does not exist
-    expect(isOutage(new Error('timeout'))).toBe(true);
-    expect(isOutage({ code: '23505' })).toBe(false); // unique violation
-    expect(isOutage({ code: '22003' })).toBe(false); // numeric out of range
-    expect(isOutage({ code: '21000' })).toBe(false); // ON CONFLICT hit a row twice
-  });
-});

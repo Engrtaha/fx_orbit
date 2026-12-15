@@ -1,8 +1,8 @@
 // ── SQLite archive (data/fxorbit.db, committed with the repo) ────────────────
-// The default store: the database is one file in the working tree, so every
+// The bridge's only store: the database is one file in the working tree, so every
 // collaborator gets the same trade history and news archive through git — no
-// database server to install or share. Same exports as the PostgreSQL modules;
-// ./store.js picks one. Uses Node's built-in node:sqlite (Node >= 22.13).
+// database server to install or share. ./store.js re-exports it. Uses Node's
+// built-in node:sqlite (Node >= 22.13).
 //
 // Git cannot merge a binary file. Two people who both trade and both commit get
 // a conflict on data/fxorbit.db, and taking either side drops the other side's
@@ -168,7 +168,7 @@ export const dbStatus = () => status;
 // orphaned one. Closed between calls, the bridge always sees what git checked
 // out. Opening a local SQLite file takes about a millisecond.
 // Returns fn's result, or null when the database cannot be used — callers treat
-// null as "not persisted", the same contract as the PostgreSQL store.
+// null as "not persisted", so the bridge never 500s over the archive.
 function withDb(fn) {
   let db = null;
   try {

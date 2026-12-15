@@ -19,6 +19,7 @@ import {
 } from './feed.js';
 import { deepCandles, deepInstrument } from './history.js';
 import { recentTicks } from './ticks.js';
+import { alertsConfig, createBridgeAlerts, telegramSender } from './alerts.js';
 import { decodeEntities, orderFeed, utcUnix } from './newsParse.js';
 import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
 import { brokerStatus, placeOrder } from './broker.js';
@@ -588,6 +589,8 @@ async function handle(req, res) {
       db: dbStatus(),
       dbBackend: backend,
       sentiment: sentimentStatus(),
+      // The bridge sends line alerts itself (server/alerts.js): the page then does not.
+      drawingAlerts: !!bridgeAlerts,
     });
   }
 
@@ -644,7 +647,7 @@ async function handle(req, res) {
     };
     try {
       const feed = await newsFeed(params);
-      // Archive every pulled item into PostgreSQL; the response never blocks on it.
+      // Archive every pulled item into SQLite; the response never blocks on it.
       void saveNewsItems(feed.items)
         .then(() => {
           // ForexFactory ids carry the time, so a rescheduled event arrives as a
@@ -692,7 +695,7 @@ async function handle(req, res) {
     }
   }
 
-  // ── PostgreSQL archives: trade history + saved news ────────────────────────
+  // ── SQLite archives: trade history + saved news ────────────────────────────
 
   if (url.pathname === '/api/trades' && req.method === 'GET') {
     const limit = Math.min(5000, Math.max(1, Number(url.searchParams.get('limit')) || 500));
@@ -1033,7 +1036,37 @@ server.on('listening', () => {
   console.log(`[tv-bridge] Access: ${ALLOW_LAN ? 'LAN enabled (TV_ALLOW_LAN=1)' : 'loopback clients and the terminal page only'}`);
   void initDb();
   if (sentimentEnabled()) void scoreHeadlines([]); // start loading the model now, not on the first news request
+  startBridgeAlerts();
 });
+
+// Line alerts from the bridge when Telegram is set in .env (server/alerts.js).
+let bridgeAlerts = null;
+function startBridgeAlerts() {
+  const cfg = alertsConfig(process.env, new URL('../.env', import.meta.url));
+  if (!cfg) return;
+  bridgeAlerts = createBridgeAlerts({
+    loadArmed: async () => (await loadDrawings({ since: 0, limit: MAX_DRAWINGS_TOTAL }) ?? [])
+      .filter((r) => !r.deleted)
+      .map((r) => { try { return cleanDrawing(JSON.parse(r.data), r.symbol); } catch { return null; } })
+      .filter((d) => d?.alert?.armed),
+    saveFired: (d) => saveDrawings([{ id: d.id, symbol: d.symbol, data: JSON.stringify(d), updatedAt: d.updatedAt, deleted: false }]),
+    watch: async (symbols, onPrice, onLost) => {
+      let w = null;
+      w = await watchQuotes({ symbols: symbols.map(toTvSymbol), fields: 'price' }, {
+        onData: (tvSymbol, quote) => {
+          const symbol = symbols.find((s) => toTvSymbol(s) === tvSymbol);
+          if (symbol) onPrice(symbol, Number(normQuote(quote).price));
+        },
+        onError: () => { if (w && !w.isActive) onLost(); },
+      });
+      return w;
+    },
+    send: telegramSender(cfg),
+    log: (m) => console.log(m),
+  });
+  bridgeAlerts.start();
+  console.log('[tv-bridge] Line alerts: sent from the bridge to Telegram (set in .env), also with the browser closed');
+}
 
 // Release the port and the socket pool on the way out, so restarting the dev
 // stack does not leave a half-open bridge holding :5178.
@@ -1045,6 +1078,7 @@ function shutdown(signal) {
   for (const socket of wss.clients) {
     try { socket.close(1001, 'bridge shutting down'); } catch { /* already gone */ }
   }
+  void bridgeAlerts?.stop();
   server.close(() => { void closeDb().finally(() => process.exit(0)); });
   setTimeout(() => process.exit(0), 3000).unref();
 }

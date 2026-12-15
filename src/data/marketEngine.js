@@ -758,7 +758,7 @@ class MarketEngine {
   }
 
   // ── Trade manager ──────────────────────────────────────────────────────────
-  // The book starts empty and is restored from PostgreSQL on boot (see
+  // The book starts empty and is restored from the archive on boot (see
   // src/data/persistence.js); there is no generated demo history.
   //
   // Every numeric column in trade_history is nullable — an open trade has no

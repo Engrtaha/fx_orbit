@@ -545,3 +545,39 @@ test('history shows the P&L calendar and the hour grid; sessions shows when it m
   await expect(page.getByText('Currency exposure')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('undo and redo every change; shift+click selects several and deletes them together', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1280, height: 1300 });
+  await page.goto('/#/charts');
+  const chart = page.locator('.chart-wrap');
+  await expect(chart).toBeVisible();
+  await page.waitForTimeout(1500);
+  const box = await chart.boundingBox();
+  const at = (fx, fy) => ({ x: box.x + box.width * fx, y: box.y + box.height * fy });
+  const painted = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const live = () => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('fxorbit-drawings') ?? '{}')).flat().filter((d) => !d.deleted).length);
+  for (const fy of [0.3, 0.5]) {
+    await page.keyboard.press('h');
+    await page.mouse.click(at(0.4, fy).x, at(0.4, fy).y);
+    await painted();
+  }
+  await expect.poll(live).toBe(2);
+  await page.mouse.click(at(0.6, 0.3).x, at(0.6, 0.3).y);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(at(0.6, 0.5).x, at(0.6, 0.5).y);
+  await page.keyboard.up('Shift');
+  await expect(page.getByRole('group', { name: '2 drawings selected' })).toBeVisible();
+  await page.keyboard.press('Delete');
+  await expect.poll(live).toBe(0);
+  await page.keyboard.press('Control+z'); // both back in one step
+  await expect.poll(live).toBe(2);
+  await page.keyboard.press('Control+y');
+  await expect.poll(live).toBe(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(live).toBe(2);
+  await page.getByRole('button', { name: 'Undo' }).click(); // the second line's placing
+  await expect.poll(live).toBe(1);
+  await expect(page.getByRole('button', { name: 'Redo' })).toBeEnabled();
+  expect(errors).toEqual([]);
+});

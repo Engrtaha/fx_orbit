@@ -132,11 +132,69 @@ export function applyTemplate(symbol, id, settings) {
   return updateDrawing(symbol, id, { color: undefined, width: undefined, dash: undefined, ...settings });
 }
 
+// ── Undo / redo ─────────────────────────────────────────────────────────────
+// Per symbol, the drawings as they were before each change made here (adding,
+// moving, styling, deleting, clearing). Undo puts them back by writing them
+// again with a new updatedAt, so the bridge sync carries an undo to the
+// archive like any other edit. An alert firing is not a change of yours and is
+// not recorded. Quick repeats of the same edit (typing a note, nudging the same
+// line) count as one step. Memory only: a reload starts a new history.
+const HISTORY_STEPS = 50;
+const COALESCE_MS = 1500;
+const past = new Map(); // symbol -> [snapshot]
+const future = new Map();
+let lastStep = { key: '', at: 0 };
+
+const snapshot = (symbol) => (store()[symbol] ?? []).filter((d) => !d.deleted);
+const same = (a, b) => JSON.stringify({ ...a, updatedAt: 0, synced: 0 }) === JSON.stringify({ ...b, updatedAt: 0, synced: 0 });
+
+function remember(symbol, key = '') {
+  const now = Date.now();
+  if (key && key === lastStep.key && now - lastStep.at < COALESCE_MS) { lastStep.at = now; return; }
+  lastStep = { key, at: now };
+  const steps = past.get(symbol) ?? [];
+  steps.push(snapshot(symbol));
+  if (steps.length > HISTORY_STEPS) steps.shift();
+  past.set(symbol, steps);
+  future.set(symbol, []);
+}
+
+// Make the symbol's drawings what they were in `snap`.
+function restore(symbol, snap) {
+  const now = Date.now();
+  const s = store();
+  const want = new Map(snap.map((d) => [d.id, d]));
+  const out = (s[symbol] ?? []).map((d) => {
+    const w = want.get(d.id);
+    want.delete(d.id);
+    if (w) return !d.deleted && same(d, w) ? d : cleanDrawing({ ...w, updatedAt: now }, symbol);
+    return d.deleted ? d : { ...d, deleted: true, alert: undefined, updatedAt: now, synced: undefined };
+  });
+  for (const w of want.values()) out.push(cleanDrawing({ ...w, updatedAt: now }, symbol));
+  s[symbol] = out.filter(Boolean);
+  write();
+}
+
+const step = (from, to) => (symbol) => {
+  const steps = from.get(symbol);
+  if (!steps?.length) return false;
+  to.set(symbol, [...(to.get(symbol) ?? []), snapshot(symbol)]);
+  restore(symbol, steps.pop());
+  lastStep = { key: '', at: 0 };
+  return true;
+};
+// Undo the last change on the symbol / redo the last undo. false when none.
+export const undoDrawing = step(past, future);
+export const redoDrawing = step(future, past);
+export const canUndo = (symbol) => !!past.get(symbol)?.length;
+export const canRedo = (symbol) => !!future.get(symbol)?.length;
+
 export function addDrawing(symbol, d) {
   const now = Date.now();
   const levels = FIB_DEFAULTS[d.type] && !d.levels ? { levels: getFibDefaults(d.type) } : {};
   const clean = cleanDrawing({ ...d, ...levels, id: d.id ?? newDrawingId(), symbol, createdAt: now, updatedAt: now }, symbol);
   if (!clean) return null;
+  remember(symbol);
   const s = store();
   s[symbol] = [...(s[symbol] ?? []), clean];
   write();
@@ -152,29 +210,37 @@ export function cloneDrawing(symbol, id) {
   return addDrawing(symbol, rest);
 }
 
-export function updateDrawing(symbol, id, patch) {
+// history: false for changes that are not the user's (an alert firing).
+export function updateDrawing(symbol, id, patch, { history = true } = {}) {
+  return updateDrawings(symbol, [{ id, patch }], { history })[0] ?? null;
+}
+
+// Several drawings in one step (moving or deleting a multi-selection).
+// Returns the updated drawings; ids that are gone or edits that would break a
+// drawing are skipped.
+export function updateDrawings(symbol, edits, { history = true } = {}) {
   const s = store();
   const list = s[symbol] ?? [];
-  const k = list.findIndex((d) => d.id === id && !d.deleted);
-  if (k < 0) return null;
-  const next = cleanDrawing({ ...list[k], ...patch, id, symbol, updatedAt: Date.now() }, symbol);
-  if (!next) return null;
-  s[symbol] = list.map((d, i) => (i === k ? next : d));
+  const now = Date.now();
+  const next = new Map();
+  for (const { id, patch } of edits) {
+    const d = list.find((x) => x.id === id && !x.deleted);
+    const c = d ? cleanDrawing({ ...d, ...patch, id, symbol, updatedAt: now }, symbol) : null;
+    if (c) next.set(id, c);
+  }
+  if (!next.size) return [];
+  if (history) remember(symbol, edits.length === 1 ? `${edits[0].id}:${Object.keys(edits[0].patch).sort().join()}` : '');
+  s[symbol] = list.map((d) => next.get(d.id) ?? d);
   write();
-  return next;
+  return [...next.values()];
 }
 
 export const removeDrawing = (symbol, id) => updateDrawing(symbol, id, { deleted: true, alert: null });
-
-// Removes the newest drawing on the symbol.
-export function undoDrawing(symbol) {
-  const live = getDrawings(symbol);
-  const last = live.reduce((a, d) => (!a || d.createdAt >= a.createdAt ? d : a), null);
-  return last ? removeDrawing(symbol, last.id) : null;
-}
+export const removeDrawings = (symbol, ids) => updateDrawings(symbol, ids.map((id) => ({ id, patch: { deleted: true, alert: null } })));
 
 export function clearDrawings(symbol) {
   const now = Date.now();
+  if (snapshot(symbol).length) remember(symbol);
   const s = store();
   s[symbol] = (s[symbol] ?? []).map((d) => (d.deleted ? d : { ...d, deleted: true, alert: undefined, updatedAt: now }));
   write();

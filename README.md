@@ -101,6 +101,11 @@ server-side.
   draws it. Stocks alert on horizontal lines only (their bars skip each night).
   Alerts run in the tab that trades, only while it is open, and only on live
   prices.
+  With `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in `.env` (your bot, as on
+  the Telegram page), the bridge watches the armed lines itself and sends the
+  Telegram message, so an alert fires with the browser closed; the line is
+  disarmed in the archive and the page shows it fired after its next sync. The
+  page then sends nothing for line alerts, so one crossing is sent once.
 - **Position tool and pre-trade checklist**: the Long/Short box shows the stop
   and target in pips, the lots your risk per trade gives and the dollar risk.
   *Paper trade…* opens your checklist (Settings → Trading Preferences, one rule
@@ -126,6 +131,12 @@ server-side.
   tick one unit of volume, buy or sell by the tick rule (uptick buy, downtick
   sell), shifted by whole rows onto the chart's candles because the two feeds
   sit a few cents apart.
+  Switching it on spaces the candles so the sell × buy numbers show at once, as
+  a footprint chart opens on TradingView; when zoomed out, neighbouring rows are
+  drawn added together so every row stays tall enough for its numbers. Overlays
+  → *Fine footprint (1-minute)* builds 1H, 4H and 1D footprints from Dukascopy's
+  1-minute history (FX and metals, about the last 40 days; the first download
+  can take a few minutes), its volume scaled to TradingView's.
 - **VWAP**: session VWAP (resets at 17:00 New York) from the toolbar, and
   anchored VWAP as a drawing: click a bar to anchor it (it snaps to the bar,
   drag it to move the anchor); it runs to the latest bar with ±1σ (filled) and
@@ -149,6 +160,14 @@ server-side.
   hide (an armed alert on a hidden line still fires), lock (it cannot be
   dragged), copy or delete it. Hidden and locked travel with shared drawings;
   restart the bridge after updating so it keeps them.
+- **Undo, redo and several at once**: Undo (Ctrl+Z) and Redo (Ctrl+Y or
+  Ctrl+Shift+Z) step back and forward through every change to an instrument's
+  drawings: adding, moving, styling, deleting, clearing (an alert firing is not a
+  change of yours). Quick repeats of one edit, like typing a note, are one step.
+  The history lasts until the page reloads. Shift+click selects more drawings;
+  drag one of them to move them all, or hide, lock or delete them together.
+- **Trades on the chart open their window**: click just above or below a bar
+  with a trade marker to open that trade (chart, journal, screenshots).
 - **Chart screenshot** (camera button): the chart with its drawings and
   overlays as a PNG, with the instrument and time on top.
 - **Currency strength** (Dashboard): each currency's average 24 h change across
@@ -218,21 +237,17 @@ keeps its own copy of the trade book and would save that copy back over what you
 pulled. Trade ids are `T-` + time + random, so two machines never mint the same id.
 The news archive keeps the newest 5000 items.
 
-Bring in data from a PostgreSQL database (re-running is safe; rows merge by id):
-
-```bash
-npm run db:import                                                   # from docker/init/01-fxorbit.sql
-DATABASE_URL=postgres://user@%2Ftmp/fxorbit npm run db:import       # from a live database
-```
+A copy to keep or to hand over without git: `npm run db:export` writes a
+consistent copy to `backups/fxorbit-YYYYMMDD-HHMM.db` (safe while the bridge
+runs; `backups/` is not committed). `npm run db:merge-file -- <file.db>` merges
+such a copy into `data/fxorbit.db` by the same rules as `git pull`: nothing is
+lost, the newer copy of a row wins.
 
 Remove a bad trade for good (a browser tab that still holds it cannot write it back):
 
 ```bash
 npm run db:delete-trade -- T-1023 "bad price"
 ```
-
-To keep using PostgreSQL instead of the file, start the app with `DATABASE_URL`
-set: `DATABASE_URL=postgres://user:pass@localhost:5432/fxorbit npm run dev`.
 
 Run one dev stack at a time — both ports are fixed:
 
@@ -261,18 +276,11 @@ All optional. Set them before `npm run dev`.
 | `TV_PORT` | Bridge port (default `5178`). The app keeps looking at `:5178` until Settings → backend URL is changed. |
 | `TV_HOST` | Address the bridge binds (default all interfaces; only loopback clients are served unless `TV_ALLOW_LAN=1`). |
 | `TV_ALLOW_LAN` | `1` serves other machines on the network. Requests from other websites are still refused, and the OANDA routes stay local-only. |
-| `DATABASE_URL` | Use PostgreSQL instead of `data/fxorbit.db`. |
 | `FXORBIT_DB_FILE` | Use another SQLite file (tests use this). |
 | `FXORBIT_HISTORY_CACHE` | Where Dukascopy history is cached (default `~/.cache/fxorbit/dukascopy`). |
 | `FXORBIT_SENTIMENT` / `FXORBIT_SENTIMENT_MODEL` | `1` turns on the FinBERT headline model; the second picks another model id. |
 | `FXORBIT_POLL` | `1` forces Vite to poll for file changes, `0` forbids it. |
 | `OANDA_PRACTICE_TOKEN` / `OANDA_PRACTICE_ACCOUNT` | Turn on the OANDA practice mirror (see above). |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | Line alerts sent by the bridge, also with the browser closed (see *Alerts on lines*). Read from the environment or `.env` (only these keys are read from it). `FXORBIT_BRIDGE_ALERTS=off` turns it off. |
 | `OLLAMA_BIN` / `OLLAMA_HOST` | Where `npm run dev` finds and serves Ollama for local AI. |
 | `FH_BASE` / `AV_BASE` / `FF_BASE` | Override the Finnhub, Alpha Vantage and ForexFactory URLs (for a proxy or a test server). Your news API key is sent to whatever `FH_BASE`/`AV_BASE` names, so only point them at a server you trust. |
-
-## PostgreSQL in Docker (optional)
-
-`docker compose up -d` runs the project's PostgreSQL as a container (seeded
-from a snapshot of the live database, loopback-only on `:5433`), so it runs
-next to the app without touching any installed PostgreSQL. Details:
-[docker/README.md](docker/README.md).

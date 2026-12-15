@@ -283,7 +283,7 @@ describe('risk-based position sizing', () => {
   });
 });
 
-describe('PostgreSQL hydration', () => {
+describe('archive hydration', () => {
   it('starts with an empty book — no generated demo trades', () => {
     expect(engine.getTrades().every((t) => /^T-/.test(t.id))).toBe(true);
   });

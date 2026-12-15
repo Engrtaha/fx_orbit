@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { crosshairTime } from '../utils/time';
 import {
   createChart, createSeriesMarkers, CandlestickSeries, HistogramSeries, LineSeries, ColorType, CrosshairMode,
@@ -6,56 +7,43 @@ import {
 import { wheelScrollsPage } from '../utils/chartWheel';
 import {
   Activity, Timer, TrendingUp, MoveUpRight, Minus, Square, CircleDot, ChartBarBig, Type, ArrowBigUp, ArrowBigDown,
-  Anchor, Footprints, Waves, Undo2, Trash2, Bell, BellOff, Keyboard, ClipboardCheck, Sun, Moon, Rows3,
-  Layers, List, Camera, Eye, EyeOff, Lock, LockOpen, Copy, X,
+  Anchor, Footprints, Waves, Undo2, Trash2, Keyboard, Sun, Moon, Rows3, List, Camera, Redo2,
 } from 'lucide-react';
 import {
   TIMEFRAMES, backtestReversals, barCloseIn, engine, findReversals, fmt, symbolMarketClosed, tfPeriodMs, volatilityPips,
 } from '../data/marketEngine';
 import { loadSettings, saveSettings, subscribeSettings } from '../data/settings';
 import { isReversalBook, rrLabel, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
-import { fetchBacktestBars, fetchTvHistory } from '../data/tvClient';
-import { fetchJson } from '../utils/http';
+import { fetchTvHistory } from '../data/tvClient';
 import {
-  FIB_DEFAULTS, LINE_STYLES, MAX_TEXT, TOOLS, alignFootprint, footprintSource, parseLevels, cumulativeDelta, dragDrawing, footprintCandle, logicalToTime, niceStep, positionLevels, sessionVwap, snapToBar,
+  TOOLS, dragDrawing, logicalToTime, positionLevels, sessionVwap, snapToBar,
 } from '../utils/drawings';
 import {
-  addDrawing, applyTemplate, clearDrawings, cloneDrawing, deleteTemplate, getDrawings, getTemplates, removeDrawing, saveTemplate, setFibDefaults,
+  addDrawing, canRedo, canUndo, clearDrawings, redoDrawing, removeDrawings, updateDrawings, getDrawings,
   subscribeDrawings, undoDrawing, updateDrawing,
 } from '../data/drawingsStore';
-import { alertClock } from '../data/drawingAlerts';
-import { DrawingsPrimitive, toolColor } from './chartDrawings';
+import { DrawingsPrimitive } from './chartDrawings';
 import { OverlayPrimitive } from './chartOverlays';
-import {
-  barAt, deltaDivergences, fairValueGaps, keyLevels, newsMarks, sessionBoxes, stackedImbalances, tradeMarkers, tradeSpans,
-} from '../utils/overlays';
-import { calendarItems } from '../data/newsWatch';
 import ChecklistDialog from './ChecklistDialog';
+import { isLiveTf } from './chart/chartShared';
+import { FP_SPACING, useFootprint } from './chart/useFootprint';
+import { useChartLayers } from './chart/useChartLayers';
+import { DrawingEditBar, DrawingsList, OverlayMenu, SelectionBar } from './chart/ChartPanels';
+
+// A trade's own window (chart, journal, review), opened from its marker; loaded on first use.
+const TradeDetail = lazy(() => import('./TradeDetail'));
 import { Badges, Delta } from './shared';
 
 const TOOL_ICONS = {
   trendline: TrendingUp, ray: MoveUpRight, hline: Minus, rectangle: Square, fib: Rows3, fibCircle: CircleDot,
   volumeProfile: ChartBarBig, text: Type, long: ArrowBigUp, short: ArrowBigDown, avwap: Anchor,
 };
-// Candle colours. With a footprint on screen the series is hidden (CANDLE_HIDDEN)
-// and the footprint layer draws each candle beside its cells.
-const CANDLE_SOLID = { upColor: '#2dd4a7', downColor: '#fb4b6a', wickUpColor: '#2dd4a7', wickDownColor: '#fb4b6a' };
-// Hidden while the footprint draws the candles itself (beside its cells).
-const CANDLE_HIDDEN = {
-  upColor: 'rgba(0, 0, 0, 0)', downColor: 'rgba(0, 0, 0, 0)', wickUpColor: 'rgba(0, 0, 0, 0)', wickDownColor: 'rgba(0, 0, 0, 0)',
-};
-const SOURCE_LABEL = { '1m': 'one-minute', '5m': 'five-minute', '15m': '15-minute', '1H': 'hourly' };
 const FOOTPRINT_NOTE = 'Buy and sell volume are estimated from the smaller bars inside each candle (1-minute on 5m and 15m '
   + 'charts, 5-minute on 1H, 15-minute on 4H, hourly on 1D; ticks on 1m), by where each closed in its range. FX and CFD volume is tick volume (price changes), not exchange order flow. '
   + 'Amber marks a row where one side traded 3x the other. The pane below is the cumulative delta, reset at 17:00 New York.';
 const VWAP_NOTE = 'Session VWAP: the volume-weighted average price since 17:00 New York, from tick volume.';
-const ALERT_NOTE = 'Alert when the live price crosses this line: once, then it disarms. A note here, Telegram if set up, '
-  + 'and your webhook. Runs while the terminal is open. A trendline counts as extended both ways and is measured in '
-  + 'trading time with weekends skipped, close to how the chart draws it.';
-const NO_SLOPED_ALERT = 'Stock bars skip each night, so an alert on a sloped line would drift from the line drawn. '
-  + 'Use a horizontal line for an alert here.';
 const KEYS_HELP = `Keys: ${Object.values(TOOLS).map((t) => `${t.key.toUpperCase()} ${t.label}`).join(' · ')}`
-  + ' · F Footprint · A VWAP · Del delete selected · Ctrl+Z undo · Esc cancel';
+  + ' · F Footprint · A VWAP · Shift+click select several · Del delete selected · Ctrl+Z undo · Ctrl+Y redo · Esc cancel';
 
 // The chart's own colours per theme (the sun/moon button; saved in Settings).
 const chartThemeOptions = (theme) => {
@@ -70,23 +58,7 @@ const chartThemeOptions = (theme) => {
   };
 };
 
-// The Overlays menu, saved in Settings (chartLayers).
-const LAYERS = [
-  { key: 'trades', label: 'My trades', title: 'Your paper trades on this instrument: entry arrow, stop, target and exit' },
-  { key: 'news', label: 'High-impact news', title: 'A dashed line at each high-impact calendar release for this pair\'s currencies' },
-  { key: 'sessions', label: 'Session boxes', title: 'Tokyo, London and New York: each session\'s hours and range (1H and below)' },
-  { key: 'killzones', label: 'Kill zones', title: 'The kill zones from the Sessions page, on New York time (1H and below)' },
-  { key: 'levels', label: 'Day & week levels', title: 'Previous day high, low and close; previous week high and low' },
-  { key: 'fvg', label: 'Fair value gaps', title: 'Three-bar gaps; shaded until price trades back through them' },
-  { key: 'stacked', label: 'Stacked imbalances', title: 'Footprint: three or more imbalance rows in a row, extended until price returns' },
-  { key: 'divergence', label: 'Delta divergence', title: 'Footprint: a new high won by sellers, or a new low won by buyers' },
-];
-const OVERLAY_NOTE = 'News shows on any bars; the rest needs real bars from the bridge. The footprint pair shows with the footprint on.';
 const SHOT_BG = { dark: '#0b1220', light: '#ffffff' };
-
-// Charts in one layout share the crosshair: hover one and the others show the
-// same moment, on their own bar and price. group -> Set(follow(time | null)).
-const crossLinks = new Map();
 
 const UP = 'rgba(45, 212, 167, 0.32)';
 const DOWN = 'rgba(251, 75, 106, 0.32)';
@@ -121,12 +93,6 @@ const reversalMarkers = (bars) => findReversals(bars).map((r) => ({
   color: r.side === 'SHORT' ? '#fb4b6a' : '#2dd4a7',
   text: r.kind === 'sweep' ? 'SWP' : 'RSI',
 }));
-
-// The bars for (symbol, tf) are the feed's, not the simulated walk.
-const isLiveTf = (symbol, tf) => {
-  const s = engine.getState(symbol);
-  return !!s?.tv && !!s.liveTfs?.has(tf);
-};
 
 function emaSeries(candles, period) {
   const k = 2 / (period + 1);
@@ -204,37 +170,6 @@ const describePosition = (d) => {
   ];
 };
 
-// The edit bar's template controls: pick a saved template (applies it), save
-// the drawing's look and settings under a name, delete the one picked.
-function TemplateMenu({ drawing, pick, naming, onPick, onName, onSave, onDelete }) {
-  const names = Object.keys(getTemplates(drawing.type));
-  if (naming != null) {
-    return (
-      <span className="draw-tpl">
-        <input className="draw-tpl-name" aria-label="Template name" placeholder="Template name" maxLength={40} autoFocus
-          value={naming} onChange={(e) => onName(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') onSave(); if (e.key === 'Escape') onName(null); }} />
-        <button type="button" className="draw-btn on" onClick={onSave}>Save</button>
-        <button type="button" className="draw-btn" onClick={() => onName(null)}>Cancel</button>
-      </span>
-    );
-  }
-  return (
-    <span className="draw-tpl">
-      <select className="draw-select" aria-label="Templates" title="Apply a saved template"
-        value={names.includes(pick) ? pick : ''} onChange={(e) => e.target.value && onPick(e.target.value)}>
-        <option value="">{names.length ? 'Templates…' : 'No templates'}</option>
-        {names.map((n) => <option key={n} value={n}>{n}</option>)}
-      </select>
-      <button type="button" className="draw-btn" onClick={() => onName(pick && names.includes(pick) ? pick : '')}
-        title="Save this drawing's colour, width, style and settings under a name">Save as template…</button>
-      {names.includes(pick) && (
-        <button type="button" className="draw-btn" onClick={onDelete} title={`Delete the template "${pick}"`}>Delete template</button>
-      )}
-    </span>
-  );
-}
-
 // compact: a cell of the multi-chart layout (no countdown row, no stat tiles).
 export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compact = false, toolbarExtra = null, linkGroup = null }) {
   const containerRef = useRef(null);
@@ -279,13 +214,18 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
   const [drawSym, setDrawSym] = useState(symbol);
   const [drawings, setDrawings] = useState(() => getDrawings(symbol));
   const [selectedId, setSelectedId] = useState(null);
+  const [multi, setMulti] = useState([]); // more selected drawings (Shift+click), besides selectedId
+  const [tradeOpen, setTradeOpen] = useState(null); // the trade whose marker was clicked
   if (drawSym !== symbol) {
     setDrawSym(symbol);
     setDrawings(getDrawings(symbol));
     setSelectedId(null);
+    setMulti([]);
   }
   const selected = drawings.find((d) => d.id === selectedId) ?? null;
+  const selection = drawings.filter((d) => d.id === selectedId || multi.includes(d.id));
   const [footprintOn, setFootprintOn] = useState(false);
+  const footprintOnRef = useRef(false);
   const [fpStatus, setFpStatus] = useState('');
   const [vwapOn, setVwapOn] = useState(false);
   const [vwapStatus, setVwapStatus] = useState('');
@@ -301,6 +241,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
   const [layers, setLayers] = useState(() => new Set(loadSettings().chartLayers));
   const layersRef = useRef(layers);
   useEffect(() => { layersRef.current = layers; }, [layers]);
+  const fineOn = layers.has('fpfine');
   const [menuOpen, setMenuOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   useEffect(() => subscribeSettings((next) => {
@@ -320,7 +261,9 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
   const dialogRef = useRef(false);
   useEffect(() => { symRef.current = symbol; tfRef.current = tf; }, [symbol, tf]);
   useEffect(() => { selectedRef.current = selectedId; primRef.current?.set({ selectedId }); }, [selectedId]);
-  useEffect(() => { dialogRef.current = !!trading; }, [trading]);
+  const multiRef = useRef([]);
+  useEffect(() => { multiRef.current = multi; primRef.current?.set({ selectedIds: new Set(multi) }); }, [multi]);
+  useEffect(() => { dialogRef.current = !!trading || !!tradeOpen; }, [trading, tradeOpen]);
   useEffect(() => subscribeDrawings(() => setDrawings(getDrawings(symRef.current))), []);
   useEffect(() => {
     if (!message) return undefined;
@@ -472,24 +415,39 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       const p = inPane(e);
       const hit = p ? prim.hit(p) : null;
       if (!hit) return;
+      const id = hit.drawing.id;
+      const inSelection = id === selectedRef.current || multiRef.current.includes(id);
+      // Shift+click adds a drawing to the selection, or takes it out.
+      if (e.shiftKey) {
+        stop(e);
+        if (!selectedRef.current) setSelectedId(id);
+        else if (id === selectedRef.current) { const [next = null, ...rest] = multiRef.current; setSelectedId(next); setMulti(rest); }
+        else setMulti((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
+        return;
+      }
       // A locked drawing is selected but stays put: the press pans the chart.
-      if (hit.drawing.locked) { setSelectedId(hit.drawing.id); return; }
+      if (hit.drawing.locked) { if (!inSelection) { setSelectedId(id); setMulti([]); } return; }
       // A press on a drawing grabs it: the chart must not pan underneath.
       stop(e);
       const from = logicalPoint(p);
       if (!from) return;
-      drag = { id: hit.drawing.id, part: hit.part, from, orig: hit.drawing, moved: null };
+      // Pressing the body of one of several selected drawings moves them all.
+      const group = inSelection && multiRef.current.length && hit.part === 'body'
+        ? drawingsRef.current.filter((d) => !d.locked && (d.id === selectedRef.current || multiRef.current.includes(d.id)))
+        : null;
+      drag = { id, part: hit.part, from, orig: hit.drawing, moved: null, group, movedAll: null };
       chart.applyOptions({ handleScroll: false, handleScale: false });
-      setSelectedId(hit.drawing.id);
+      if (!group) { setSelectedId(id); setMulti([]); }
       try { el.setPointerCapture(e.pointerId); } catch { /* synthetic event */ }
     };
     const onUp = (e) => {
       if (drag) {
         stop(e);
-        const { id, moved } = drag;
+        const { id, moved, movedAll } = drag;
         drag = null;
         chart.applyOptions({ handleScroll: true, handleScale: true });
-        if (moved) updateDrawing(symRef.current, id, { points: moved.points, rr: moved.rr });
+        if (movedAll) updateDrawings(symRef.current, movedAll.map((d) => ({ id: d.id, patch: { points: d.points, rr: d.rr } })));
+        else if (moved) updateDrawing(symRef.current, id, { points: moved.points, rr: moved.rr });
         return;
       }
       if (onBar(e)) return;
@@ -499,7 +457,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       if (!click) return;
       const p = inPane(e);
       if (!type) {
-        if (p && !prim.hit(p)) setSelectedId(null); // a click on empty chart
+        if (p && !prim.hit(p)) { setSelectedId(null); setMulti([]); } // a click on empty chart
         return;
       }
       const pt = p ? pointAt(p) : null;
@@ -525,6 +483,13 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         stop(e);
         const to = logicalPoint(local(e));
         if (!to) return;
+        const snap = (d) => (d.type === 'avwap' ? { ...d, points: d.points.map((q) => ({ ...q, time: snapToBar(candles.data(), q.time) ?? q.time })) } : d);
+        if (drag.group) {
+          drag.movedAll = drag.group.map((d) => snap(dragDrawing(d, 'body', drag.from, to, candles.data())));
+          const byId = new Map(drag.movedAll.map((d) => [d.id, d]));
+          prim.set({ drawings: drawingsRef.current.map((d) => byId.get(d.id) ?? d) });
+          return;
+        }
         drag.moved = dragDrawing(drag.orig, drag.part, drag.from, to, candles.data());
         if (drag.orig.type === 'avwap') {
           drag.moved.points = drag.moved.points.map((q) => ({ ...q, time: snapToBar(candles.data(), q.time) ?? q.time }));
@@ -614,7 +579,11 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       setReversals(marks.length);
       setBacktest({ ...reversalBacktest(data, tf), live: !!engine.getState(symbol)?.liveTfs?.has(tf) });
       const viewKey = `${symbol}:${tf}`;
-      if (viewKeyRef.current !== viewKey) chartRef.current.timeScale().fitContent();
+      if (viewKeyRef.current !== viewKey) {
+        // With the footprint on, open wide enough for its numbers (latest bars).
+        const ts = chartRef.current.timeScale();
+        if (footprintOnRef.current) { ts.applyOptions({ barSpacing: FP_SPACING, rightOffset: 1 }); ts.scrollToRealTime(); } else ts.fitContent();
+      }
       viewKeyRef.current = viewKey;
       lastBarTimeRef.current = data.length ? data[data.length - 1].time : 0;
       drawnRef.current = true;
@@ -701,13 +670,12 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
   // Picking a tool drops the selection, so Delete cannot hit a hidden drawing.
   const pickTool = useCallback((next) => {
     setTool(next);
-    if (next) setSelectedId(null);
+    if (next) { setSelectedId(null); setMulti([]); }
   }, []);
 
-  const undo = useCallback(() => {
-    const gone = undoDrawing(symRef.current);
-    if (gone && gone.id === selectedRef.current) setSelectedId(null);
-  }, []);
+  // Undo / redo the last change to this instrument's drawings (data/drawingsStore.js).
+  const undo = useCallback(() => { undoDrawing(symRef.current); }, []);
+  const redo = useCallback(() => { redoDrawing(symRef.current); }, []);
 
   // Keyboard shortcuts, for the active chart only and never while typing.
   useEffect(() => {
@@ -717,13 +685,15 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if ((e.ctrlKey || e.metaKey) && k === 'z' && !e.shiftKey && !e.altKey) { e.preventDefault(); undo(); return; }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (k === 'Escape') { if (toolRef.current) setTool(null); else setSelectedId(null); return; }
+      if (k === 'Escape') { if (toolRef.current) setTool(null); else { setSelectedId(null); setMulti([]); } return; }
       if (k === 'Delete' || k === 'Backspace') {
         if (!selectedRef.current) return;
         e.preventDefault();
-        removeDrawing(symRef.current, selectedRef.current);
+        removeDrawings(symRef.current, [selectedRef.current, ...multiRef.current]);
         setSelectedId(null);
+        setMulti([]);
         return;
       }
       if (k === 'f') { setFootprintOn((v) => !v); return; }
@@ -734,150 +704,12 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [chartId, undo, pickTool]);
+  }, [chartId, undo, redo, pickTool]);
 
-  // Cumulative delta in its own pane under the chart (pane 1), or none.
-  const showCvd = useCallback((points) => {
-    const chart = chartRef.current;
-    if (!chart) return;
-    if (!points?.length) {
-      if (cvdRef.current) {
-        chart.removeSeries(cvdRef.current);
-        cvdRef.current = null;
-        if (chart.panes().length > 1) chart.removePane(1);
-      }
-      return;
-    }
-    if (!cvdRef.current) {
-      cvdRef.current = chart.addSeries(HistogramSeries, {
-        priceLineVisible: false, lastValueVisible: true, title: 'CVD', priceFormat: { type: 'volume' },
-      }, 1);
-      chart.panes()[1]?.setHeight(compact ? 70 : 100);
-    }
-    cvdRef.current.setData(points.map((p) => ({
-      time: p.time, value: p.value, color: p.value >= 0 ? 'rgba(45, 212, 167, 0.7)' : 'rgba(251, 75, 106, 0.7)',
-    })));
-  }, [compact]);
-
-  // Volume footprint: the 1-minute bars inside each candle (utils/drawings.js
-  // footprintCandle), fetched once from the bridge and kept current from the
-  // live 1m feed. Only over real bars: a footprint of the simulated walk would
-  // be invented.
-  useEffect(() => {
-    const prim = primRef.current;
-    const cs = candleRef.current;
-    if (!prim || !cs) return undefined;
-    if (!footprintOn) {
-      fpMapRef.current = null;
-      prim.set({ footprint: null, fpZones: [], fpDivergences: [] });
-      showCvd(null);
-      cs.applyOptions(CANDLE_SOLID);
-      volRef.current?.applyOptions({ visible: true });
-      return undefined;
-    }
-    let cancelled = false;
-    // One row size for every candle (about `rows` in a typical one), so rows
-    // sit on the same prices across candles.
-    const stepFor = (candles, rows) => {
-      const ranges = candles.slice(-300).map((c) => c.high - c.low).filter((r) => r > 0).sort((a, b) => a - b);
-      return niceStep((ranges[Math.floor(ranges.length / 2)] ?? 0) / rows);
-    };
-    const clear = (status) => {
-      fpMapRef.current = null;
-      prim.set({ footprint: null, fpZones: [], fpDivergences: [] });
-      showCvd(null);
-      cs.applyOptions(CANDLE_SOLID);
-      volRef.current?.applyOptions({ visible: true });
-      setFpStatus(status);
-    };
-    const show = (map, status) => {
-      fpMapRef.current = map;
-      prim.set({ footprint: map });
-      refreshRef.current(); // its stacked imbalances and divergences
-      cs.applyOptions(CANDLE_HIDDEN);
-      volRef.current?.applyOptions({ visible: false }); // the statistics table takes the volume strip
-      showCvd(cumulativeDelta([...map.values()].sort((a, b) => a.time - b.time)));
-      setFpStatus(status);
-    };
-    const NEEDS_BARS = 'Footprint needs real bars — connect the TradingView bridge (Settings).';
-
-    // 1m: a candle is a single 1-minute bar, so its footprint comes from the
-    // ticks inside it (the bridge's /api/footprint, Dukascopy, FX and metals),
-    // shifted onto the chart's candles (another feed, a few cents apart).
-    if (tf === '1m') {
-      let busy = false;
-      const loadTicks = async () => {
-        if (busy || cancelled) return;
-        if (!isLiveTf(symbol, tf)) { clear(NEEDS_BARS); return; }
-        const candles = cs.data();
-        const step = stepFor(candles, 10);
-        if (!step) return;
-        busy = true;
-        try {
-          const base = (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
-          // Six hours covers all 300 one-minute candles; the window ends at the
-          // last candle, so a closed market (the weekend) still shows Friday's.
-          const end = Math.min(Date.now(), (candles[candles.length - 1]?.time ?? 0) * 1000 + 60_000);
-          const r = await fetchJson(`${base}/api/footprint?symbol=${encodeURIComponent(symbol)}&step=${step}&hours=6&end=${end}`, { timeoutMs: 60_000 });
-          if (cancelled) return;
-          const byTime = new Map(r.footprints.map((f) => [f.time, f]));
-          const map = new Map();
-          for (const c of cs.data()) {
-            const fp = byTime.get(c.time);
-            if (fp) map.set(c.time, alignFootprint(fp, c, step));
-          }
-          show(map, `Footprint: ${map.size} of ${candles.length} one-minute candles from ${r.ticks.toLocaleString()} ticks (Dukascopy, 6 hours; `
-            + 'each tick counts once, buy or sell by the tick rule) · zoom in to see the rows');
-        } catch (err) {
-          if (!cancelled) clear(`1m footprint needs tick data from the bridge: ${err.message}.`);
-        } finally {
-          busy = false;
-        }
-      };
-      void loadTicks();
-      const id = setInterval(() => { void loadTicks(); }, 10_000);
-      return () => { cancelled = true; clearInterval(id); };
-    }
-
-    // The finest bars that reach back over every candle on screen (1m on 5m
-    // and 15m charts, 5m on 1H, 15m on 4H, 1H on 1D): 1m bars alone covered
-    // only the last 3.5 days, so most 1H/4H/1D candles had no footprint.
-    const src = footprintSource(tf, Math.max(300, cs.data().length));
-    let minutes = [];
-    let source = '';
-    // Re-run on a timer as well as on load: the bars can turn live (or the feed
-    // drop) after the 1-minute history arrived, and the forming candle's delta
-    // moves every minute. Each run also refreshes the status line.
-    const compute = () => {
-      if (!isLiveTf(symbol, tf)) { clear(NEEDS_BARS); return; }
-      const merged = new Map(minutes.map((b) => [b.time, b]));
-      for (const b of engine.liveCandles(symbol, src) ?? []) merged.set(b.time, b);
-      const mins = [...merged.values()].sort((a, b) => a.time - b.time);
-      const period = tfPeriodMs(tf) / 1000;
-      const candles = cs.data();
-      const step = stepFor(candles, 14);
-      const map = new Map();
-      for (const c of candles) {
-        const fp = footprintCandle(c, period, mins, 8, step);
-        if (fp) map.set(c.time, fp);
-      }
-      show(map, `Footprint: ${map.size} of ${candles.length} candles from ${mins.length.toLocaleString()} ${SOURCE_LABEL[src]} bars (${source}) · `
-        + 'CVD below covers the same candles · zoom in to see the rows');
-    };
-    fetchBacktestBars(loadSettings().tvBackendUrl, symbol, src, { deep: false, count: 5000 })
-      .then((r) => {
-        if (cancelled) return;
-        minutes = r.candles;
-        source = r.source === 'dukascopy' ? 'Dukascopy' : 'TradingView';
-        compute();
-      })
-      .catch((err) => { if (!cancelled) setFpStatus(`Footprint needs ${SOURCE_LABEL[src]} bars from the bridge (${err.message}).`); });
-    const id = setInterval(() => { if (!cancelled && minutes.length) compute(); }, 5_000);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
-  }, [footprintOn, symbol, tf, redraw, showCvd]);
+  useFootprint({
+    chartRef, candleRef, volRef, primRef, cvdRef, footprintOnRef, fpMapRef, refreshRef,
+    compact, footprintOn, fineOn, symbol, tf, redraw, setFpStatus,
+  });
 
   // Session VWAP, over real bars only (the walk's volume is made up).
   useEffect(() => {
@@ -906,82 +738,10 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     return () => clearInterval(id);
   }, [vwapOn, symbol, tf, redraw]);
 
-  // The overlay layer and the trade markers, from the bars on screen. Runs on
-  // load, on a 10 s timer (a bar closes, the calendar or daily bars arrive),
-  // when the Overlays menu changes and whenever a trade opens or closes.
-  useEffect(() => {
-    const refresh = () => {
-      const ov = ovRef.current;
-      const cs = candleRef.current;
-      if (!ov || !cs || !drawnRef.current) return;
-      const on = layersRef.current;
-      const bars = cs.data();
-      const live = isLiveTf(symbol, tf);
-      const intraday = tfPeriodMs(tf) <= 3600e3;
-      const spans = live && on.has('trades') ? tradeSpans(engine.getTrades(), symbol, bars) : [];
-      tradeMarksRef.current = tradeMarkers(spans, bars);
-      pushMarkers();
-      const daily = live && on.has('levels') ? engine.liveCandles(symbol, '1D') : null;
-      const st = engine.getState(symbol);
-      const last = bars.length ? bars[bars.length - 1].time : 0;
-      ov.set({
-        sessions: live && intraday && (on.has('sessions') || on.has('killzones'))
-          ? sessionBoxes(bars, { sessions: on.has('sessions'), killZones: on.has('killzones') }) : [],
-        levels: daily ? keyLevels(daily) : [],
-        fvgs: live && on.has('fvg') ? fairValueGaps(bars) : [],
-        trades: spans.slice(0, 20), // lines for the newest 20 (the book is newest first); every trade keeps its marker
-        news: on.has('news') && bars.length
-          // The past week and the days ahead: on 4H and daily charts older releases are clutter.
-          ? newsMarks(calendarItems(), [st?.base, st?.quote].filter(Boolean), Math.max(bars[0].time, Date.now() / 1000 - 7 * 86400), last + 3 * 86400) : [],
-      });
-      const map = fpMapRef.current;
-      primRef.current?.set({
-        fpZones: map && on.has('stacked') ? stackedImbalances([...map.values()].sort((a, b) => a.time - b.time), bars) : [],
-        fpDivergences: map && on.has('divergence') ? deltaDivergences(bars, map) : [],
-      });
-    };
-    refreshRef.current = refresh;
-    refresh();
-    const id = setInterval(refresh, 10_000);
-    let seen = engine.tradesVersion;
-    const unsub = engine.subscribe(() => {
-      if (engine.tradesVersion === seen) return;
-      seen = engine.tradesVersion;
-      refresh();
-    });
-    return () => { clearInterval(id); unsub(); refreshRef.current = () => {}; };
-  }, [symbol, tf, layers, pushMarkers]);
-
-  // Linked crosshair: the user's own hover is passed on; a position set from
-  // another chart has no sourceEvent, so it is not passed back.
-  useEffect(() => {
-    const chart = chartRef.current;
-    const cs = candleRef.current;
-    if (!linkGroup || !chart || !cs) return undefined;
-    if (!crossLinks.has(linkGroup)) crossLinks.set(linkGroup, new Set());
-    const peers = crossLinks.get(linkGroup);
-    const follow = (time) => {
-      const bars = cs.data();
-      const b = time == null ? null : barAt(bars, time);
-      const step = tfPeriodMs(tfRef.current) / 1000;
-      if (!b || time >= bars[bars.length - 1].time + step) { chart.clearCrosshairPosition(); return; }
-      chart.setCrosshairPosition(b.close, b.time, cs);
-    };
-    peers.add(follow);
-    const onMove = (param) => {
-      if (!param.sourceEvent) return;
-      for (const f of peers) if (f !== follow) f(param.time ?? null);
-    };
-    chart.subscribeCrosshairMove(onMove);
-    const onLeave = () => { for (const f of peers) if (f !== follow) f(null); };
-    const el = containerRef.current;
-    el?.addEventListener('mouseleave', onLeave);
-    return () => {
-      chart.unsubscribeCrosshairMove(onMove);
-      el?.removeEventListener('mouseleave', onLeave);
-      peers.delete(follow);
-    };
-  }, [linkGroup, chartId]);
+  useChartLayers({
+    chartRef, candleRef, containerRef, ovRef, primRef, fpMapRef, refreshRef, drawnRef, layersRef, tradeMarksRef, toolRef, tfRef,
+    pushMarkers, symbol, tf, layers, chartId, linkGroup, setTradeOpen, setMessage,
+  });
 
   // Close the Overlays menu on a click anywhere else.
   useEffect(() => {
@@ -1170,25 +930,13 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
           onClick={() => setVwapOn((v) => !v)} title={`${VWAP_NOTE} (A)`}>
           <Waves size={13} />{!compact && <span className="draw-lbl">VWAP</span>}
         </button>
-        <span className="overlay-pick">
-          <button type="button" className={`draw-btn${menuOpen ? ' on' : ''}`} aria-expanded={menuOpen} aria-label="Overlays"
-            onClick={() => setMenuOpen((v) => !v)} title="Sessions, kill zones, levels, news, fair value gaps, your trades">
-            <Layers size={13} />{!compact && <span className="draw-lbl">Overlays</span>}
-          </button>
-          {menuOpen && (
-            <div className="overlay-menu" role="group" aria-label="Chart overlays">
-              {LAYERS.map((l) => (
-                <label key={l.key} title={l.title}>
-                  <input type="checkbox" checked={layers.has(l.key)} onChange={() => toggleLayer(l.key)} /> {l.label}
-                </label>
-              ))}
-              <p className="dim">{OVERLAY_NOTE}</p>
-            </div>
-          )}
-        </span>
+        <OverlayMenu compact={compact} menuOpen={menuOpen} setMenuOpen={setMenuOpen} layers={layers} toggleLayer={toggleLayer} />
         <span className="draw-sep" />
-        <button type="button" className="draw-btn" onClick={undo} disabled={!drawings.length} title="Remove the last drawing (Ctrl+Z)" aria-label="Undo">
+        <button type="button" className="draw-btn" onClick={undo} disabled={!canUndo(symbol)} title="Undo the last change to the drawings (Ctrl+Z)" aria-label="Undo">
           <Undo2 size={13} />{!compact && <span className="draw-lbl">Undo</span>}
+        </button>
+        <button type="button" className="draw-btn" onClick={redo} disabled={!canRedo(symbol)} title="Redo (Ctrl+Y)" aria-label="Redo">
+          <Redo2 size={13} />
         </button>
         <button type="button" className="draw-btn" onClick={clearAll} disabled={!drawings.length} title="Remove every drawing on this instrument" aria-label="Clear">
           <Trash2 size={13} />{!compact && <span className="draw-lbl">Clear</span>}
@@ -1215,135 +963,18 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
 
       <div className={`chart-wrap${tool ? ' drawing' : ''}${chartTheme === 'light' ? ' light' : ''}`} ref={containerRef}>
         {/* Floats over the chart: above it, it pushed the chart down mid-click. */}
-        {selected && !tool && (
-          <div className="draw-edit" role="group" aria-label={`Selected ${TOOLS[selected.type].label}`}>
-            <b>{TOOLS[selected.type].label}</b>
-            <input type="color" className="draw-color" aria-label="Colour" title="Colour"
-              value={selected.color ?? toolColor(selected.type, chartTheme)}
-              onChange={(e) => updateDrawing(symbol, selected.id, { color: e.target.value })} />
-            <select className="draw-select" aria-label="Line width" title="Line width" value={selected.width ?? ''}
-              onChange={(e) => updateDrawing(symbol, selected.id, { width: e.target.value ? Number(e.target.value) : undefined })}>
-              <option value="">Width</option>
-              {[1, 2, 3, 4].map((w) => <option key={w} value={w}>{w} px</option>)}
-            </select>
-            <select className="draw-select" aria-label="Line style" title="Line style" value={selected.dash ?? 'solid'}
-              onChange={(e) => updateDrawing(symbol, selected.id, { dash: e.target.value })}>
-              {LINE_STYLES.map((d) => <option key={d} value={d}>{d[0].toUpperCase() + d.slice(1)}</option>)}
-            </select>
-            <TemplateMenu key={`${selected.type}:${tplVersion}`} drawing={selected} pick={tplPick} naming={tplName}
-              onPick={(name) => {
-                setTplPick(name);
-                const t = getTemplates(selected.type)[name];
-                if (t) { applyTemplate(symbol, selected.id, t); setMessage(`Template "${name}" applied.`); }
-              }}
-              onName={setTplName}
-              onSave={() => {
-                const n = saveTemplate(selected, tplName);
-                if (!n) { setMessage('Give the template a name (at most 30 templates per tool).'); return; }
-                setTplName(null); setTplPick(n); setTplVersion((v) => v + 1);
-                setMessage(`Saved "${n}" for ${TOOLS[selected.type].label.toLowerCase()}s.`);
-              }}
-              onDelete={() => {
-                deleteTemplate(selected.type, tplPick);
-                setMessage(`Template "${tplPick}" deleted.`);
-                setTplPick(''); setTplVersion((v) => v + 1);
-              }} />
-            {FIB_DEFAULTS[selected.type] && (
-              <>
-                <label className="draw-levels">
-                  Levels
-                  <input key={`${selected.id}:${selected.levels.join()}`} defaultValue={selected.levels.join(', ')}
-                    aria-label="Fibonacci levels" title="Levels separated by commas, e.g. 0, 0.382, 0.5, 0.618, 1, 1.618 (61.8% also works). Enter applies."
-                    onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-                    onBlur={(e) => {
-                      const levels = parseLevels(e.target.value);
-                      if (levels) updateDrawing(symbol, selected.id, { levels });
-                      else { setMessage('Levels need at least one number between -10 and 10.'); e.target.value = selected.levels.join(', '); }
-                    }} />
-                </label>
-                <button type="button" className="draw-btn" title="Back to the standard levels"
-                  onClick={() => updateDrawing(symbol, selected.id, { levels: FIB_DEFAULTS[selected.type] })}>Reset</button>
-                <button type="button" className="draw-btn" title={`New ${TOOLS[selected.type].label.toLowerCase()}s start with these levels`}
-                  onClick={() => { setFibDefaults(selected.type, selected.levels); setMessage(`New ${TOOLS[selected.type].label.toLowerCase()}s use these levels.`); }}>
-                  Set as default
-                </button>
-              </>
-            )}
-            {selected.type === 'text' && (
-              <textarea className="draw-text" aria-label="Note text" maxLength={MAX_TEXT} rows={2} autoFocus
-                defaultValue={selected.text} key={selected.id}
-                onChange={(e) => updateDrawing(symbol, selected.id, { text: e.target.value })} />
-            )}
-            {(selected.type === 'long' || selected.type === 'short') && (
-              <>
-                <label className="draw-rr">
-                  Target R:R 1:
-                  <input type="number" min="0.1" max="50" step="0.1" key={`${selected.id}:${selected.rr}`} defaultValue={selected.rr}
-                    onChange={(e) => { const v = Number(e.target.value); if (v >= 0.1 && v <= 50) updateDrawing(symbol, selected.id, { rr: v }); }} />
-                </label>
-                <button type="button" className="draw-btn on" onClick={() => setTrading(selected)}
-                  title="Opens a paper trade at the market price now, with this box's stop and target distances, after your checklist">
-                  <ClipboardCheck size={13} /> Paper trade…
-                </button>
-              </>
-            )}
-            {TOOLS[selected.type].alert && (selected.type === 'hline' || alertClock(pair.group) != null) && (
-              <button type="button" className={`draw-btn${selected.alert?.armed ? ' on' : ''}`} aria-pressed={!!selected.alert?.armed}
-                onClick={() => toggleAlert(selected)} title={ALERT_NOTE}>
-                {selected.alert?.armed ? <Bell size={13} /> : <BellOff size={13} />} {selected.alert?.armed ? 'Alert armed' : 'Alert off'}
-              </button>
-            )}
-            {TOOLS[selected.type].alert && selected.type !== 'hline' && alertClock(pair.group) == null && (
-              <span className="dim" title={NO_SLOPED_ALERT}>No alert on sloped lines for stocks</span>
-            )}
-            {selected.alert?.firedAt && !selected.alert.armed && (
-              <span className="dim">Fired {new Date(selected.alert.firedAt).toLocaleString()} at {fmt(selected.alert.firedPrice, pair.decimals)}</span>
-            )}
-            <button type="button" className="draw-btn" onClick={() => { removeDrawing(symbol, selected.id); setSelectedId(null); }}
-              title="Delete this drawing (Del)">
-              <Trash2 size={13} /> Delete
-            </button>
-            <span className="dim">{selected.locked ? 'Locked: unlock it in the drawings list to move it' : 'Drag it, or its handles, to move it'}</span>
-          </div>
+        {!tool && multi.length > 0 && (
+          <SelectionBar selection={selection} symbol={symbol} setSelectedId={setSelectedId} setMulti={setMulti} />
+        )}
+        {selected && !tool && !multi.length && (
+          <DrawingEditBar selected={selected} symbol={symbol} pair={pair} chartTheme={chartTheme}
+            tplPick={tplPick} setTplPick={setTplPick} tplName={tplName} setTplName={setTplName}
+            tplVersion={tplVersion} setTplVersion={setTplVersion}
+            setMessage={setMessage} setSelectedId={setSelectedId} setTrading={setTrading} toggleAlert={toggleAlert} />
         )}
         {listOpen && (
-          <div className="draw-list" role="region" aria-label={`Drawings on ${symbol}`}>
-            <div className="draw-list-head">
-              <b>Drawings · {drawings.length}</b>
-              <button type="button" className="draw-btn" aria-label="Close drawings list" onClick={() => setListOpen(false)}><X size={12} /></button>
-            </div>
-            {!drawings.length && <p className="dim">No drawings on {symbol} yet. Pick a tool above and click the chart.</p>}
-            <ul>
-              {[...drawings].reverse().map((d) => (
-                <li key={d.id} className={`${d.id === selectedId ? 'on' : ''}${d.hidden ? ' off' : ''}`}>
-                  <button type="button" className="dl-name" onClick={() => { setTool(null); setSelectedId(d.id); }} title="Select it">
-                    <i className="dl-swatch" style={{ background: d.color ?? toolColor(d.type, chartTheme) }} />
-                    {TOOLS[d.type].label}
-                    <span className="dim">{d.type === 'text' ? (d.text || 'Note').slice(0, 18) : fmt(d.points[0].price, pair.decimals)}</span>
-                    {d.alert?.armed && <Bell size={11} aria-label="alert armed" />}
-                  </button>
-                  <button type="button" className="draw-btn" aria-label={d.hidden ? `Show ${TOOLS[d.type].label}` : `Hide ${TOOLS[d.type].label}`}
-                    title={d.hidden ? 'Show it on the chart' : 'Hide it from the chart (an armed alert still fires)'}
-                    onClick={() => updateDrawing(symbol, d.id, { hidden: !d.hidden })}>
-                    {d.hidden ? <EyeOff size={12} /> : <Eye size={12} />}
-                  </button>
-                  <button type="button" className={`draw-btn${d.locked ? ' on' : ''}`} aria-label={d.locked ? `Unlock ${TOOLS[d.type].label}` : `Lock ${TOOLS[d.type].label}`}
-                    title={d.locked ? 'Unlock: it can be dragged again' : 'Lock: it cannot be dragged by accident'}
-                    onClick={() => updateDrawing(symbol, d.id, { locked: !d.locked })}>
-                    {d.locked ? <Lock size={12} /> : <LockOpen size={12} />}
-                  </button>
-                  <button type="button" className="draw-btn" aria-label={`Copy ${TOOLS[d.type].label}`} title="Copy it (on top of the original, without its alert)"
-                    onClick={() => { const c = cloneDrawing(symbol, d.id); if (c) { setTool(null); setSelectedId(c.id); } }}>
-                    <Copy size={12} />
-                  </button>
-                  <button type="button" className="draw-btn" aria-label={`Delete ${TOOLS[d.type].label}`} title="Delete it"
-                    onClick={() => { removeDrawing(symbol, d.id); if (selectedId === d.id) setSelectedId(null); }}>
-                    <Trash2 size={12} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
+          <DrawingsList drawings={drawings} symbol={symbol} pair={pair} chartTheme={chartTheme} selectedId={selectedId}
+            setTool={setTool} setSelectedId={setSelectedId} onClose={() => setListOpen(false)} />
         )}
         <div style={{
           position: 'absolute', top: 10, left: 14, zIndex: 3, pointerEvents: 'none',
@@ -1384,6 +1015,13 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         )}
       </div>
 
+      {/* On the page body: the panel's entry animation (a transform) would trap a fixed window inside it. */}
+      {tradeOpen && createPortal(
+        <Suspense fallback={null}>
+          <TradeDetail trade={tradeOpen} onClose={() => setTradeOpen(null)} />
+        </Suspense>,
+        document.body,
+      )}
       {trading && (
         <ChecklistDialog symbol={symbol} side={trading.type === 'long' ? 'BUY' : 'SELL'} plan={positionPlan(trading)}
           onCancel={() => setTrading(null)} onConfirm={openPaperTrade} />

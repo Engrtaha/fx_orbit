@@ -295,6 +295,27 @@ export function footprintSource(tf, candles = 300, cap = 5000) {
   return lower.find((s) => SOURCE_MINUTES[s] * cap >= want) ?? lower.at(-1) ?? null;
 }
 
+// Bars from another feed (Dukascopy's 1-minute history) with their volume put
+// on the scale of `ref` (TradingView's bars, `refSec` long each): the ratio of
+// the two feeds' volume over the time both cover. Without it a footprint mixing
+// the feeds read 0.4 on one candle and 10k on the next. Unchanged when they
+// share no time.
+export function scaleVolumes(bars, ref, refSec) {
+  if (!bars.length || !ref.length) return bars;
+  let sumRef = 0;
+  let sumBars = 0;
+  let j = 0;
+  for (const r of ref) {
+    while (j < bars.length && bars[j].time < r.time) j++;
+    let inside = 0;
+    for (let k = j; k < bars.length && bars[k].time < r.time + refSec; k++) inside += bars[k].volume || 0;
+    if (inside > 0 && r.volume > 0) { sumRef += r.volume; sumBars += inside; }
+  }
+  if (!(sumBars > 0)) return bars;
+  const f = sumRef / sumBars;
+  return bars.map((b) => ({ ...b, volume: (b.volume || 0) * f }));
+}
+
 export function footprintCandle(candle, periodSec, minuteBars, rowCount = 8, step = null) {
   const end = candle.time + periodSec;
   // first minute bar at or after the candle open
@@ -398,6 +419,23 @@ export function alignFootprint(fp, candle, step) {
   const shift = Math.round(((candle.high + candle.low) / 2 - (fp.high + fp.low) / 2) / step) * step;
   if (!shift) return fp;
   return { ...fp, rows: fp.rows.map((r) => ({ ...r, lo: r.lo + shift, hi: r.hi + shift })) };
+}
+
+// The footprint with every `k` neighbouring rows added together, from the
+// bottom: the chart draws coarser rows when zoomed out so each row stays tall
+// enough for its numbers (TradingView's automatic row size does the same).
+// Imbalances and the busiest row are worked out again on the merged rows.
+export function mergeRows(fp, k) {
+  if (!(k > 1) || fp.rows.length < 2) return fp;
+  const rows = [];
+  for (let i = 0; i < fp.rows.length; i += k) {
+    const g = fp.rows.slice(i, i + k);
+    rows.push({ lo: g[0].lo, hi: g[g.length - 1].hi, buy: g.reduce((s, r) => s + r.buy, 0), sell: g.reduce((s, r) => s + r.sell, 0) });
+  }
+  markImbalances(rows);
+  let poc = 0;
+  rows.forEach((r, j) => { if (r.buy + r.sell > rows[poc].buy + rows[poc].sell) poc = j; });
+  return { ...fp, rows, poc };
 }
 
 // A round row size near `raw` (1, 2, 2.5 or 5 times a power of ten), so

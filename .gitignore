@@ -30,3 +30,10 @@ data/*.db-shm
 # Playwright output
 test-results/
 playwright-report/
+
+# Local only: Qoder hosting record and an old QA report (kept on disk, not shared)
+.FxOrbit.qoder.site
+telegram features checking.pdf
+
+# npm run db:export copies (local backups, not shared)
+backups/
