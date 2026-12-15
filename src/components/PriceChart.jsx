@@ -17,7 +17,7 @@ import { isReversalBook, rrLabel, strategyMaxHoldMs, strategyRewardRisk } from '
 import { fetchBacktestBars, fetchTvHistory } from '../data/tvClient';
 import { fetchJson } from '../utils/http';
 import {
-  FIB_DEFAULTS, LINE_STYLES, MAX_TEXT, TOOLS, alignFootprint, parseLevels, cumulativeDelta, dragDrawing, footprintCandle, logicalToTime, niceStep, positionLevels, sessionVwap, snapToBar,
+  FIB_DEFAULTS, LINE_STYLES, MAX_TEXT, TOOLS, alignFootprint, footprintSource, parseLevels, cumulativeDelta, dragDrawing, footprintCandle, logicalToTime, niceStep, positionLevels, sessionVwap, snapToBar,
 } from '../utils/drawings';
 import {
   addDrawing, applyTemplate, clearDrawings, cloneDrawing, deleteTemplate, getDrawings, getTemplates, removeDrawing, saveTemplate, setFibDefaults,
@@ -44,8 +44,9 @@ const CANDLE_SOLID = { upColor: '#2dd4a7', downColor: '#fb4b6a', wickUpColor: '#
 const CANDLE_HIDDEN = {
   upColor: 'rgba(0, 0, 0, 0)', downColor: 'rgba(0, 0, 0, 0)', wickUpColor: 'rgba(0, 0, 0, 0)', wickDownColor: 'rgba(0, 0, 0, 0)',
 };
-const FOOTPRINT_NOTE = 'Buy and sell volume are estimated from the 1-minute bars inside each candle, by where each '
-  + 'minute closed in its range. FX and CFD volume is tick volume (price changes), not exchange order flow. '
+const SOURCE_LABEL = { '1m': 'one-minute', '5m': 'five-minute', '15m': '15-minute', '1H': 'hourly' };
+const FOOTPRINT_NOTE = 'Buy and sell volume are estimated from the smaller bars inside each candle (1-minute on 5m and 15m '
+  + 'charts, 5-minute on 1H, 15-minute on 4H, hourly on 1D; ticks on 1m), by where each closed in its range. FX and CFD volume is tick volume (price changes), not exchange order flow. '
   + 'Amber marks a row where one side traded 3x the other. The pane below is the cumulative delta, reset at 17:00 New York.';
 const VWAP_NOTE = 'Session VWAP: the volume-weighted average price since 17:00 New York, from tick volume.';
 const ALERT_NOTE = 'Alert when the live price crosses this line: once, then it disarms. A note here, Telegram if set up, '
@@ -814,7 +815,10 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         busy = true;
         try {
           const base = (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
-          const r = await fetchJson(`${base}/api/footprint?symbol=${encodeURIComponent(symbol)}&step=${step}&hours=4`, { timeoutMs: 60_000 });
+          // Six hours covers all 300 one-minute candles; the window ends at the
+          // last candle, so a closed market (the weekend) still shows Friday's.
+          const end = Math.min(Date.now(), (candles[candles.length - 1]?.time ?? 0) * 1000 + 60_000);
+          const r = await fetchJson(`${base}/api/footprint?symbol=${encodeURIComponent(symbol)}&step=${step}&hours=6&end=${end}`, { timeoutMs: 60_000 });
           if (cancelled) return;
           const byTime = new Map(r.footprints.map((f) => [f.time, f]));
           const map = new Map();
@@ -822,7 +826,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
             const fp = byTime.get(c.time);
             if (fp) map.set(c.time, alignFootprint(fp, c, step));
           }
-          show(map, `Footprint: ${map.size} one-minute candles from ${r.ticks.toLocaleString()} ticks (Dukascopy, last 4 hours; `
+          show(map, `Footprint: ${map.size} of ${candles.length} one-minute candles from ${r.ticks.toLocaleString()} ticks (Dukascopy, 6 hours; `
             + 'each tick counts once, buy or sell by the tick rule) · zoom in to see the rows');
         } catch (err) {
           if (!cancelled) clear(`1m footprint needs tick data from the bridge: ${err.message}.`);
@@ -835,6 +839,10 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       return () => { cancelled = true; clearInterval(id); };
     }
 
+    // The finest bars that reach back over every candle on screen (1m on 5m
+    // and 15m charts, 5m on 1H, 15m on 4H, 1H on 1D): 1m bars alone covered
+    // only the last 3.5 days, so most 1H/4H/1D candles had no footprint.
+    const src = footprintSource(tf, Math.max(300, cs.data().length));
     let minutes = [];
     let source = '';
     // Re-run on a timer as well as on load: the bars can turn live (or the feed
@@ -843,7 +851,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     const compute = () => {
       if (!isLiveTf(symbol, tf)) { clear(NEEDS_BARS); return; }
       const merged = new Map(minutes.map((b) => [b.time, b]));
-      for (const b of engine.liveCandles(symbol, '1m') ?? []) merged.set(b.time, b);
+      for (const b of engine.liveCandles(symbol, src) ?? []) merged.set(b.time, b);
       const mins = [...merged.values()].sort((a, b) => a.time - b.time);
       const period = tfPeriodMs(tf) / 1000;
       const candles = cs.data();
@@ -853,17 +861,17 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         const fp = footprintCandle(c, period, mins, 8, step);
         if (fp) map.set(c.time, fp);
       }
-      show(map, `Footprint: ${map.size} candles from ${mins.length.toLocaleString()} one-minute bars (${source}) · `
+      show(map, `Footprint: ${map.size} of ${candles.length} candles from ${mins.length.toLocaleString()} ${SOURCE_LABEL[src]} bars (${source}) · `
         + 'CVD below covers the same candles · zoom in to see the rows');
     };
-    fetchBacktestBars(loadSettings().tvBackendUrl, symbol, '1m', { deep: false, count: 5000 })
+    fetchBacktestBars(loadSettings().tvBackendUrl, symbol, src, { deep: false, count: 5000 })
       .then((r) => {
         if (cancelled) return;
         minutes = r.candles;
         source = r.source === 'dukascopy' ? 'Dukascopy' : 'TradingView';
         compute();
       })
-      .catch((err) => { if (!cancelled) setFpStatus(`Footprint needs 1-minute bars from the bridge (${err.message}).`); });
+      .catch((err) => { if (!cancelled) setFpStatus(`Footprint needs ${SOURCE_LABEL[src]} bars from the bridge (${err.message}).`); });
     const id = setInterval(() => { if (!cancelled && minutes.length) compute(); }, 5_000);
     return () => {
       cancelled = true;

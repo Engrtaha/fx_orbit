@@ -115,12 +115,14 @@ server-side.
   means buyers were more aggressive, negative sellers), and a table along the
   bottom gives delta, max and min delta inside the candle, volume and delta %.
   Zoomed out it is a two-sided histogram per candle. A pane under the chart
-  shows the cumulative delta, reset at 17:00 New York. Built from the 1-minute
-  bars inside each candle by where each minute closed in its range, an
-  estimate: FX/CFD volume is tick volume, not exchange order flow. Needs the
-  bridge (real bars); covers the last ~3.5 days; zoom in for numbers. On 1m a
-  candle is a single 1-minute bar, so its footprint comes from the ticks inside
-  it instead: Dukascopy's ticks for the last 4 hours (FX and metals only), each
+  shows the cumulative delta, reset at 17:00 New York. Built from the smaller
+  bars inside each candle by where each closed in its range: 1-minute bars on
+  5m and 15m charts, 5-minute on 1H, 15-minute on 4H and hourly on 1D, so every
+  candle on screen has one (1D: about the last 200 days). An estimate: FX/CFD
+  volume is tick volume, not exchange order flow. Needs the bridge (real bars);
+  zoom in for numbers. On 1m a candle is a single 1-minute bar, so its footprint
+  comes from the ticks inside it instead: Dukascopy's ticks for the 6 hours up
+  to the last candle (so a closed market still shows them; FX and metals only), each
   tick one unit of volume, buy or sell by the tick rule (uptick buy, downtick
   sell), shifted by whole rows onto the chart's candles because the two feeds
   sit a few cents apart.

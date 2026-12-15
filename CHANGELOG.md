@@ -4,6 +4,18 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-15 (late night) — Footprint on every timeframe, wheel on macOS
+
+### Fixed
+
+- Footprint covered only the last ~3.5 days (5,000 one-minute bars): most 1H,
+  4H and 1D candles had none. Each timeframe now reads the finest bars that
+  reach back over all its candles (1m for 5m/15m, 5m for 1H, 15m for 4H, 1H
+  for 1D). 1m reads 6 hours of ticks (all 300 candles), ending at the last
+  candle so a closed market still shows them (`/api/footprint?end=`).
+- Mouse wheel over a chart did not scroll the page in Safari's engine on
+  macOS: the page is now scrolled by the app, not left to the browser.
+
 ## 2026-12-15 (night) — Chart overlays, journal heatmaps, risk panels
 
 ### Added

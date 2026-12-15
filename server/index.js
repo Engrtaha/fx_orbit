@@ -672,13 +672,17 @@ async function handle(req, res) {
     const symbol = url.searchParams.get('symbol');
     const step = Number(url.searchParams.get('step'));
     const hours = Math.min(6, Math.max(0.5, Number(url.searchParams.get('hours')) || 4));
+    // The window's end (ms): now, or the chart's last candle when the market is
+    // shut, so a weekend still shows Friday's last hours. Within the past week.
+    const nowMs = Date.now();
+    const end = Math.min(nowMs, Math.max(nowMs - 7 * 86400e3, Number(url.searchParams.get('end')) || nowMs));
     if (!symbol || symbol.length > 24 || !(step > 0) || !Number.isFinite(step)) {
       return json(res, 400, { ok: false, error: 'missing symbol or step' });
     }
     try {
       const instrument = await deepInstrument(symbol, '1m');
       if (!instrument) return json(res, 404, { ok: false, error: `no tick data for ${symbol} (FX and metals only)` });
-      const ticks = await recentTicks(instrument, hours);
+      const ticks = await recentTicks(instrument, hours, { now: end });
       const footprints = footprintFromTicks(ticks, 60, step);
       // A runaway step (too fine for the prices) would make huge rows lists.
       if (footprints.some((f) => f.rows.length > 400)) return json(res, 400, { ok: false, error: 'step too small for these prices' });

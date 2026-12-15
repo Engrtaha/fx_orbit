@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  footprintSource,
   anchoredVwap, cleanDrawing, compactVolume, cumulativeDelta, distToSegment, dragDrawing, footprintCandle, hitTest,
   linePriceAt, logicalToTime, markImbalances, niceStep, snapToBar, parseLevels, footprintFromTicks, alignFootprint, cleanLevels, fibPrice, FIB_LEVELS, FIB_CIRCLE_LEVELS, positionLevels, rrForTarget, sessionStart, sessionVwap, splitVolume,
   timeToLogical, tradingClock, volumeProfile,
@@ -299,5 +300,17 @@ describe('order-flow extras', () => {
     const bs = [0, 60, 120].map((t) => bar(t, 1, 1, 1, 1));
     expect([snapToBar(bs, 20), snapToBar(bs, 40), snapToBar(bs, 999), snapToBar(bs, -50), snapToBar([], 5)])
       .toEqual([0, 60, 120, 0, null]);
+  });
+});
+
+describe('footprintSource', () => {
+  it('picks the finest bars that reach back over every candle', () => {
+    expect(footprintSource('1m')).toBeNull(); // ticks instead
+    expect(footprintSource('5m')).toBe('1m');
+    expect(footprintSource('15m')).toBe('1m');
+    expect(footprintSource('1H')).toBe('5m'); // 1m bars covered only 85 of 300
+    expect(footprintSource('4H')).toBe('15m');
+    expect(footprintSource('1D')).toBe('1H'); // the coarsest offered
+    expect(footprintSource('1H', 60)).toBe('1m'); // few candles: 1m bars are enough
   });
 });

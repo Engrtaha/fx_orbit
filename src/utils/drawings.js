@@ -283,6 +283,18 @@ export function volumeProfile(bars, from, to, rowCount = 24) {
 // is cut into rowCount equal rows. Also returns poc (the busiest row's index)
 // and the highest and lowest the running delta reached inside the candle.
 const MAX_ROWS = 60;
+// Which lower timeframe a chart's footprint is built from: the finest whose
+// `cap` bars (one bridge request) reach back over all `candles` on screen.
+// 5,000 one-minute bars are about 3.5 trading days: enough for 300 5m or 15m
+// candles, but only 85 hourly ones. A 1D chart falls back to hourly bars,
+// which cover about 200 days. 1m charts use ticks instead (null).
+const SOURCE_MINUTES = { '1m': 1, '5m': 5, '15m': 15, '1H': 60, '4H': 240, '1D': 1440 };
+export function footprintSource(tf, candles = 300, cap = 5000) {
+  const want = (SOURCE_MINUTES[tf] ?? 0) * candles;
+  const lower = ['1m', '5m', '15m', '1H'].filter((s) => SOURCE_MINUTES[s] < (SOURCE_MINUTES[tf] ?? 0));
+  return lower.find((s) => SOURCE_MINUTES[s] * cap >= want) ?? lower.at(-1) ?? null;
+}
+
 export function footprintCandle(candle, periodSec, minuteBars, rowCount = 8, step = null) {
   const end = candle.time + periodSec;
   // first minute bar at or after the candle open
