@@ -376,26 +376,21 @@ describe('active signal lifecycle', () => {
     expect(mod.activeSignalFor('US100')).toBeNull();
   });
 
-  it('removes an unscorable legacy FX signal at the weekend without inventing P&L', async () => {
-    vi.setSystemTime(new Date('2026-10-09T20:59:00Z'));
+  it('turns a signal saved before signals opened trades into its trade', async () => {
     const st = engine.getState('US100');
     const plan = mod.saveSignal(sigResult('US100', 'LONG', st.mid, 50, 80), 'ai');
     // Legacy: saved before signals opened their own trade.
     delete plan.trade;
     engine.trades = engine.trades.filter((t) => t.id !== plan.id);
-    delete plan.lastPrice;
-    engine.setTvLive('US100', false);
-    st.lastLiveMid = null;
-    st.mid = plan.tp + 10 * st.pip;
-    const tradesBefore = engine.getTrades().length;
-
-    vi.setSystemTime(new Date('2026-10-10T16:00:00Z'));
-    await settle();
-
-    expect(mod.activeSignalFor('US100')).toBeNull();
-    expect(mod.recentOutcomes(10).find((o) => o.id === plan.id)).toBeUndefined();
-    expect(engine.getTrades()).toHaveLength(tradesBefore);
-    engine.setTvLive('US100', true);
+    const ready = engine.bookReady;
+    engine.bookReady = false; // the archive is still loading: wait, an id may be in it
+    await mod.tickSignals();
+    expect(engine.getTrades().some((t) => t.id === plan.id)).toBe(false);
+    engine.bookReady = ready;
+    await mod.tickSignals();
+    expect(engine.getTrades().find((t) => t.id === plan.id)).toMatchObject({ status: 'open', source: 'Trade Signal', entry: plan.entry, sl: plan.sl });
+    expect(mod.activeSignalFor('US100')).toMatchObject({ id: plan.id, trade: true });
+    mod.discardSignal(plan.id);
   });
 
   it('closes at the retained live mark when the feed disconnects before the weekend', async () => {
@@ -439,12 +434,14 @@ describe('active signal lifecycle', () => {
     const entry = st.mid;
     const sig = mod.saveSignal(sigResult('US100', 'LONG', entry, 20, 20), 'ai');
     st.mid = sig.entry + 10 * st.pip; // halfway from the fill to the target
+    st.lastLiveMid = st.mid; // as the feed would have sent it
 
     const prog = mod.signalProgress(mod.activeSignalFor('US100'));
     expect(prog.pips).toBeCloseTo(10, 1);
     expect(prog.frac).toBeCloseTo(0.5, 5);
 
     st.mid = entry; // restore so later ticks stay between levels
+    st.lastLiveMid = null;
   });
 });
 

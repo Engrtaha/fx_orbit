@@ -61,6 +61,18 @@ describe('SQLite archive', () => {
     expect((await db.loadTrades()).find((x) => x.id === 'T-VER').exit).toBe(3011);
   });
 
+  it('keeps its file stamp through its own writes and gets a new one when the file is replaced', async () => {
+    const stamp = db.fileStamp();
+    expect(stamp).toBeTruthy();
+    await db.saveTrades([trade({ id: 'T-STAMP', updatedAt: 1 })]);
+    expect(db.fileStamp()).toBe(stamp);
+    const copy = `${file}.pulled`;
+    fs.copyFileSync(file, copy);
+    fs.renameSync(copy, file); // what git does on a pull: a new file in its place
+    expect(db.fileStamp()).not.toBe(stamp);
+    expect(await db.deletedTradeIds()).toEqual(expect.any(Array));
+  });
+
   it('keeps the entry context and upgrades a file made before the column existed', async () => {
     await db.saveTrades([trade({ id: 'T-CTX', context: { setup: 'trend', sessions: ['London'] } })]);
     expect((await db.loadTrades()).find((t) => t.id === 'T-CTX').context).toEqual({ setup: 'trend', sessions: ['London'] });
@@ -109,7 +121,7 @@ describe('SQLite archive', () => {
     fs.rmSync(file);
     fs.renameSync(copy, file);
     await db.saveTrades([trade({ id: 'T-B2' })]);
-    expect((await db.loadTrades()).map((t) => t.id).sort()).toEqual(['T-A1', 'T-B2', 'T-CTX', 'T-STALE', 'T-VER']);
+    expect((await db.loadTrades()).map((t) => t.id).sort()).toEqual(['T-A1', 'T-B2', 'T-CTX', 'T-STALE', 'T-STAMP', 'T-VER']);
   });
 });
 

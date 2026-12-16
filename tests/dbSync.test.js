@@ -69,5 +69,18 @@ describe('npm run db:sync', () => {
     expect(sync(a).code).toBe(0);
     expect(ids(a)).toEqual(['T-A1', 'T-A2', 'T-B1']);
     expect(sync(a).out).toMatch(/In sync/);
+
+    // npm run dev's --auto: nothing unless FXORBIT_AUTO_SYNC=1.
+    const head = (dir) => git(dir, 'rev-parse', 'HEAD').trim();
+    const auto = (dir, on) => spawnSync(process.execPath, ['scripts/db-sync.mjs', '--auto'], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, FXORBIT_AUTO_SYNC: on ? '1' : '0' },
+    });
+    save(a, ['T-A3']);
+    const before = head(a);
+    expect(auto(a, false).status).toBe(0);
+    expect(head(a)).toBe(before);
+    expect(auto(a, true).status).toBe(0);
+    expect(head(a)).not.toBe(before);
+    expect(git(a, 'status', '--porcelain', '--', 'data/fxorbit.db').trim()).toBe('');
   }, 120_000);
 });

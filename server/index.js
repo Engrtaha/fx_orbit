@@ -6,6 +6,7 @@
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import {
   getCandles,
@@ -31,7 +32,7 @@ import { brokerStatus, placeOrder } from './broker.js';
 import { cotReport, cryptoDerivs, oandaBooks, policyRates, realRateTable } from './marketData.js';
 import {
   backend, initDb, closeDb, dbStatus,
-  saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades, deleteTrade,
+  saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades, deleteTrade, deletedTradeIds, fileStamp,
   loadComments, saveComment, loadShots, saveShot, shotCount, saveDrawings, loadDrawings, drawingCount, saveDays, loadDays,
 } from './db/store.js';
 import { cleanDay } from '../src/utils/dayRecord.js';
@@ -568,6 +569,21 @@ function readJson(req) {
 const LOCAL_DIR = process.env.FXORBIT_LOCAL_DIR || path.dirname(CACHE_DIR);
 const waitingOrders = orderWatch(path.join(LOCAL_DIR, 'orders.json'));
 
+// This machine's id, stamped on the trades it opens: a synced book also holds the
+// other machine's open trades, and only the machine that opened one manages its
+// exits (marketEngine.manages). Made once, kept here, never in git.
+let machine = null;
+function machineId() {
+  if (machine) return machine;
+  const file = path.join(LOCAL_DIR, 'machine-id');
+  try { machine = readFileSync(file, 'utf8').trim(); } catch { /* first run */ }
+  if (!/^[\w-]{8,64}$/.test(machine ?? '')) {
+    machine = randomUUID();
+    try { mkdirSync(LOCAL_DIR, { recursive: true }); writeFileSync(file, machine); } catch { /* kept for this run only */ }
+  }
+  return machine;
+}
+
 // A forex order book, when a cTrader demo account is set up in .env (read only).
 const ENV_FILE = new URL('../.env', import.meta.url);
 const ctraderCfg = ctraderConfig(process.env, ENV_FILE);
@@ -888,7 +904,12 @@ async function handle(req, res) {
     const limit = Math.min(5000, Math.max(1, Number(url.searchParams.get('limit')) || 500));
     const status = url.searchParams.get('status');
     const trades = await loadTrades({ limit, status: status || null });
-    return json(res, 200, { ok: dbStatus() !== 'down', db: dbStatus(), trades });
+    return json(res, 200, { ok: dbStatus() !== 'down', db: dbStatus(), trades, file: fileStamp(), machine: machineId() });
+  }
+
+  // Ids removed for good (here or on the other machine, through a merge).
+  if (url.pathname === '/api/trades/deleted' && req.method === 'GET') {
+    return json(res, 200, { ok: true, ids: await deletedTradeIds() });
   }
 
   // Outgoing alert: the page names the webhook (Settings → Telegram page) and
@@ -1042,6 +1063,7 @@ async function handle(req, res) {
     return json(res, stored == null ? 503 : 200, {
       ok: stored != null,
       db: dbStatus(),
+      file: fileStamp(),
       stored: stored ?? 0,
       received: trades.length,
     });

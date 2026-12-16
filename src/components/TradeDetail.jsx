@@ -278,6 +278,7 @@ export default function TradeDetail({ trade, onClose, onNextReview = null }) {
               {view.closed ? trade.exitReason.toUpperCase() : 'OPEN'}
             </span>
             {trade.context?.suspect && <span className="status-badge loss" title={trade.context.suspect}>SUSPECT · not counted</span>}
+            {trade.status === 'open' && !engine.manages(trade) && <span className="status-badge open" title="Only the machine that opened it closes it; its result arrives with the next sync.">OTHER MACHINE</span>}
           </div>
           <button className="td-close" onClick={onClose} aria-label="Close"><X size={16} /></button>
         </div>

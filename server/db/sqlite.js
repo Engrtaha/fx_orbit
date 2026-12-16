@@ -243,6 +243,22 @@ export async function deleteTrade(id, reason = null) {
   }));
 }
 
+// The database file's identity: the same while the bridge writes to it, new when
+// git (a pull, npm run db:sync) puts another file in its place. Pages compare it
+// to learn their book is behind (persistence.syncTrades).
+export function fileStamp() {
+  try {
+    const st = fs.statSync(DB_FILE, { bigint: true });
+    return `${st.ino}-${st.birthtimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
+export async function deletedTradeIds() {
+  return withDb((d) => d.prepare('SELECT id FROM deleted_trades').all().map((r) => r.id)) ?? [];
+}
+
 export async function loadTrades({ limit = 500, status: want = null } = {}) {
   const n = Math.min(5000, Math.max(1, Number(limit) || 500));
   const rows = withDb((d) => (want

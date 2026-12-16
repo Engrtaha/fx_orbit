@@ -283,7 +283,7 @@ class MarketEngine {
       // walk's mark is fiction, so it closes flat at entry.
       const s = this.states.get(sym);
       for (const t of this.trades) {
-        if (t.status === 'open' && t.symbol === sym) this.closeTrade(t, this.lastLivePrice(s) ?? t.entry, 'Pair disabled');
+        if (t.status === 'open' && t.symbol === sym && this.manages(t)) this.closeTrade(t, this.lastLivePrice(s) ?? t.entry, 'Pair disabled');
       }
       this.dropOrders((o) => o.symbol === sym);
       this.states.delete(sym);
@@ -448,7 +448,7 @@ class MarketEngine {
     if (price == null || !this.upToDate(s)) return;
     this.checkTradeExits(s, price);
     for (const t of this.trades) {
-      if (t.status === 'open' && t.symbol === s.symbol) this.closeTrade(t, price, 'Weekend Close');
+      if (t.status === 'open' && t.symbol === s.symbol && this.manages(t)) this.closeTrade(t, price, 'Weekend Close');
     }
   }
 
@@ -971,6 +971,19 @@ class MarketEngine {
     return leakMatching(this.leaks().leaks, { symbol, side, source, status: 'open', openedAt: this.now(), context });
   }
 
+  // Which machine opened a trade (the bridge's id, persistence.hydrateTrades). A
+  // synced book holds the other machine's open trades too; only the machine that
+  // opened one closes it, so the two never book different exits. Trades from
+  // before this, or with no id known yet, are managed wherever they are open.
+  ownerStamp() {
+    return this.machine ? { machine: this.machine } : {};
+  }
+
+  manages(t) {
+    const owner = t?.context?.machine;
+    return !owner || !this.machine || owner === this.machine;
+  }
+
   // Everything open: trades plus live signals, which the pages show as one book.
   openPositions() {
     return [...this.trades.filter((t) => t.status === 'open'), ...(this.activeSignalPositions?.() ?? [])];
@@ -1012,7 +1025,7 @@ class MarketEngine {
       source, strategyId, status: 'open', note,
       maxHoldMs: Number(maxHoldMs) > 0 ? Number(maxHoldMs) : null,
       // The first stop: R is measured against it even after a trailing stop moves sl.
-      context: { ...this.entryContext(s), ...context, initialSl: sl },
+      context: { ...this.entryContext(s), ...context, initialSl: sl, ...this.ownerStamp() },
     };
     this.trades.unshift(trade);
     this.tradesVersion += 1;
@@ -1177,7 +1190,7 @@ class MarketEngine {
   // when a bar reaches both. FX trades close with the week, as they do live.
   replayMissed(s, bars, stepSec, since) {
     const last = s.lastLiveMid;
-    const mine = () => this.trades.filter((t) => t.status === 'open' && t.symbol === s.symbol);
+    const mine = () => this.trades.filter((t) => t.status === 'open' && t.symbol === s.symbol && this.manages(t));
     const before = new Set(mine().map((t) => t.id));
     try {
       for (const bar of bars) {
@@ -1479,7 +1492,7 @@ class MarketEngine {
   }
 
   closeTradeManually(t) {
-    if (!t || t.status !== 'open') return null;
+    if (!t || t.status !== 'open' || !this.manages(t)) return null;
     const price = this.lastLivePrice(this.states.get(t.symbol));
     if (price == null) return null;
     this.closeTrade(t, price, 'Manual Close');
@@ -1508,7 +1521,7 @@ class MarketEngine {
       status: 'open',
       note: sig.summary || null,
       maxHoldMs: null, // a signal is held until TP, SL, the weekend or a manual close
-      context: { ...sig.context, initialSl: sig.sl },
+      context: { ...sig.context, initialSl: sig.sl, ...this.ownerStamp() },
     };
     this.trades.unshift(trade);
     this.tradesVersion += 1;
@@ -1516,8 +1529,8 @@ class MarketEngine {
     return trade;
   }
 
-  // Signals saved before they opened a trade (sig.trade unset) are still booked
-  // here, as one closed trade, when they close.
+  // Closed signal outcomes kept in the browser from before signals opened their
+  // own trade: booked once, if the book does not hold them (syncSignalOutcomes).
   bookSignalOutcome(outcome) {
     if (!outcome?.id || this.trades.some((t) => t.id === outcome.id)) return null;
     const pips = Number(outcome.pips) || 0;
@@ -1569,7 +1582,7 @@ class MarketEngine {
   // a missing one (restored rows with NULL), never a price to hit.
   checkTradeExits(s, price = s.mid, bar = null) {
     for (const t of this.trades) {
-      if (t.status !== 'open' || t.symbol !== s.symbol) continue;
+      if (t.status !== 'open' || t.symbol !== s.symbol || !this.manages(t)) continue;
       const wick = bar && bar.time * 1000 >= (Number(t.openedAt) || 0);
       const hi = wick ? Math.max(bar.high, price) : price;
       const lo = wick ? Math.min(bar.low, price) : price;

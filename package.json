@@ -8,7 +8,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "predev": "node scripts/check-deps.mjs && node scripts/stop.mjs && node scripts/check-db.mjs --warn",
+    "predev": "node scripts/check-deps.mjs && node scripts/stop.mjs && node scripts/db-sync.mjs --auto && node scripts/check-db.mjs --warn",
     "stop": "node scripts/stop.mjs",
     "dev": "concurrently -k -n web,tv,ai -c blue,magenta,green \"npm:dev:web\" \"npm:dev:tv\" \"npm:dev:ai\"",
     "dev:web": "vite",

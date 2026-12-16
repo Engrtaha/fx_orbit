@@ -169,7 +169,9 @@ export default function SignalsPage() {
     try {
       const closed = kind === 'trade' ? engine.closeTradeManually(item) : await closeSignalManually(item.id);
       if (!closed) {
-        showToast(`Cannot close ${item.symbol} honestly without a live price`);
+        showToast(kind === 'trade' && !engine.manages(item)
+          ? `${item.symbol} was opened on the other machine: close it there`
+          : `Cannot close ${item.symbol} honestly without a live price`);
         return false;
       }
       setResult(null);

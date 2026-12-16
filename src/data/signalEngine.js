@@ -23,7 +23,6 @@ const realBars = (s, tf) => (s.tv ? engine.liveCandles(s.symbol, tf) ?? [] : eng
 
 // The engine's default target when neither the strategy nor the model names one.
 
-const UNWATCHED_MS = 3 * 60_000;
 // The engine's default target, the same as a strategy book's.
 export const DEFAULT_RR = STRATEGY_DEFAULT_RR;
 
@@ -396,33 +395,6 @@ async function regenerate(prev) {
   }
 }
 
-function outcomePips(sig, outcome, price) {
-  if (outcome === 'tp') return sig.tpPips;
-  // A stop fills at the market, so a gap past it costs more than the planned stop.
-  if (outcome === 'sl') {
-    const at = (((price - sig.entry) * (sig.side === 'LONG' ? 1 : -1)) / engine.pipFor(sig.symbol));
-    return +Math.min(-sig.slPips, Number.isFinite(at) ? at : -sig.slPips).toFixed(1);
-  }
-  const pip = engine.pipFor(sig.symbol);
-  const dir = sig.side === 'LONG' ? 1 : -1;
-  return +(((price - sig.entry) * dir) / pip).toFixed(1);
-}
-
-async function closeSignal(sig, outcome, price, { regenerate: regenerateNext = true } = {}) {
-  const st = state();
-  // tickSignals walks a copy of the list across awaits; a signal closed by hand
-  // meanwhile must not be closed and booked a second time.
-  if (!st.active.some((s) => s.id === sig.id)) return null;
-  const closed = { ...sig, status: outcome, exitPrice: price, pips: outcomePips(sig, outcome, price), closedAt: Date.now() };
-  st.active = st.active.filter((s) => s.id !== sig.id);
-  st.closed = [closed, ...st.closed].slice(0, MAX_CLOSED);
-  const booked = engine.bookSignalOutcome(closed);
-  emit();
-  void sendAlert('signal_closed', { ...closed, exit: price, pnl: booked?.pnl ?? null, exitReason: booked?.exitReason ?? outcome });
-  if (regenerateNext) await regenerate(sig);
-  return closed;
-}
-
 // The engine closed a signal's trade (TP, SL, weekend, a manual or desk close):
 // the signal takes its result and, after a TP or SL, the next one is generated.
 const STATUS_OF = { 'TP Hit': 'tp', 'SL Hit': 'sl', 'Weekend Close': 'weekend', 'Manual Close': 'manual' };
@@ -444,15 +416,9 @@ const tradeOf = (sig) => engine.getTrades().find((t) => t.id === sig.id) ?? null
 export async function closeSignalManually(id) {
   const sig = state().active.find((s) => s.id === id);
   if (!sig) return null;
-  if (sig.trade) {
-    const t = tradeOf(sig);
-    if (t?.status === 'open' && !engine.closeTradeManually(t)) return null; // no live price
-    return t?.status === 'closed' ? finishFromTrade(sig, t, { regenerate: false }) : null;
-  }
-  const s = engine.getState(sig.symbol);
-  const price = engine.lastLivePrice(s) ?? (finite(sig.lastPrice) ? sig.lastPrice : null);
-  if (price == null) return null;
-  return closeSignal(sig, 'manual', price, { regenerate: false });
+  const t = tradeOf(sig);
+  if (t?.status === 'open' && !engine.closeTradeManually(t)) return null; // no live price
+  return t?.status === 'closed' ? finishFromTrade(sig, t, { regenerate: false }) : null;
 }
 
 // Re-entry guarded: regeneration may call the model for seconds, and ticks
@@ -463,54 +429,23 @@ export async function tickSignals() {
   try {
     let marksChanged = false;
     for (const sig of [...state().active]) {
-      const s = engine.getState(sig.symbol);
-      const livePrice = engine.lastLivePrice(s);
-      if (sig.trade) {
-        const t = tradeOf(sig);
-        if (t?.status === 'closed') await finishFromTrade(sig, t);
-        else if (!t && engine.bookReady !== false) discardSignal(sig.id); // its trade is gone: nothing to follow
-        else if (livePrice != null && sig.lastPrice !== livePrice) {
-          sig.lastPrice = livePrice; // the progress bar's mark; exits are the engine's
-          sig.markedAt = Date.now();
-          marksChanged = true;
-        }
-        continue;
-      }
-      const price = livePrice ?? (finite(sig.lastPrice) ? sig.lastPrice : null);
-      if (price == null) {
-        // A disabled pair can leave a legacy FX signal with no cached mark. It
-        // cannot be scored honestly, so remove it rather than carry it all weekend.
-        if (symbolMarketClosed(sig.symbol).closed) discardSignal(sig.id);
-        continue;
-      }
-      // Not marked for a while (sleep, feed down, reload): the stop fills at its
-      // level, as for trades (engine.checkTradeExits), not at the gapped price.
-      const lastMark = Number(sig.markedAt) || Number(sig.createdAt) || 0;
-      const unwatched = livePrice != null && lastMark > 0 && Date.now() - lastMark > UNWATCHED_MS;
-      if (livePrice != null) sig.markedAt = Date.now();
-      if (livePrice != null && sig.lastPrice !== livePrice) {
-        sig.lastPrice = livePrice;
+      // Saved before signals opened their own trade: becomes one once the
+      // archived book is in (an id already there is that trade).
+      if (!sig.trade) {
+        if (engine.bookReady === false) continue;
+        if (tradeOf(sig) || engine.openSignalTrade(sig)) sig.trade = true;
+        else { discardSignal(sig.id); continue; } // its pair is no longer enabled
         marksChanged = true;
       }
-      const shut = symbolMarketClosed(sig.symbol).closed;
-      // Same exit rules as trades (engine.checkTradeExits): a real 1m wick counts
-      // once the bar started after the signal was booked, the stop is assumed
-      // first when one bar reaches both, a stop fills at the gapped price and a
-      // target at its level.
-      const m1 = livePrice != null && s?.liveTfs?.has('1m') ? s.candlesByTf.get('1m') : null;
-      const bar = m1?.[m1.length - 1];
-      const wick = bar && bar.time * 1000 >= (Number(sig.createdAt) || 0);
-      const hi = wick ? Math.max(bar.high, price) : price;
-      const lo = wick ? Math.min(bar.low, price) : price;
-      const long = sig.side === 'LONG';
-      const hitSl = long ? lo <= sig.sl : hi >= sig.sl;
-      const hitTp = long ? hi >= sig.tp : lo <= sig.tp;
-      // A stop is a market order and slips (engine.slippagePrice), as for trades.
-      const slip = engine.slippagePrice(sig.symbol);
-      const slFill = (unwatched ? sig.sl : long ? Math.min(price, sig.sl) : Math.max(price, sig.sl)) - (long ? slip : -slip);
-      if (hitSl) await closeSignal(sig, 'sl', slFill, { regenerate: !shut });
-      else if (hitTp) await closeSignal(sig, 'tp', sig.tp, { regenerate: !shut });
-      else if (shut) await closeSignal(sig, 'weekend', price, { regenerate: false });
+      const t = tradeOf(sig);
+      if (t?.status === 'closed') { await finishFromTrade(sig, t); continue; }
+      if (!t) { if (engine.bookReady !== false) discardSignal(sig.id); continue; } // its trade is gone: nothing to follow
+      const livePrice = engine.lastLivePrice(engine.getState(sig.symbol));
+      if (livePrice != null && sig.lastPrice !== livePrice) {
+        sig.lastPrice = livePrice; // the progress bar's mark; exits are the engine's
+        sig.markedAt = Date.now();
+        marksChanged = true;
+      }
     }
     if (marksChanged && Date.now() - lastMarkSavedAt >= 30_000) {
       lastMarkSavedAt = Date.now();

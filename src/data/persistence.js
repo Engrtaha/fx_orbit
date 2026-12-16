@@ -40,6 +40,8 @@ export async function hydrateTrades() {
       fetchJson(`${bridgeUrl()}/api/trades?status=open&limit=${LOAD_ROWS}`),
     ]);
     if (!all.ok || !Array.isArray(all.trades)) return null;
+    if (all.machine) engine.machine = all.machine; // stamped on the trades this machine opens
+    archiveFile = all.file ?? null;
     const rows = new Map(all.trades.map((t) => [t.id, t]));
     if (open.ok && Array.isArray(open.trades)) for (const t of open.trades) rows.set(t.id, t);
     const n = engine.loadTrades([...rows.values()]);
@@ -47,6 +49,39 @@ export async function hydrateTrades() {
     archiveLoaded = true;
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('fxorbit-archive'));
     return n;
+  } catch {
+    return null;
+  }
+}
+
+// The archive file this tab read (sqlite.fileStamp). A new one means git put the
+// other machine's merged book in place (a pull, npm run db:sync).
+let archiveFile = null;
+
+// Takes what changed in the archive without a reload: rows newer than this tab's
+// copy (a trade the other machine opened or closed) and trades deleted there.
+// Returns how many trades changed, or null when the bridge could not be read.
+export async function refreshFromArchive() {
+  try {
+    const [all, gone] = await Promise.all([
+      fetchJson(`${bridgeUrl()}/api/trades?limit=${LOAD_ROWS}`),
+      fetchJson(`${bridgeUrl()}/api/trades/deleted`),
+    ]);
+    if (!Array.isArray(all.trades)) return null;
+    archiveFile = all.file ?? archiveFile;
+    const mine = new Map(engine.getTrades().map((t) => [t.id, t]));
+    const newer = all.trades.filter((r) => (Number(r.updatedAt) || 0) > (Number(mine.get(r.id)?.updatedAt) || 0));
+    const dropped = new Set((gone.ids ?? []).filter((id) => mine.has(id)));
+    if (dropped.size) engine.trades = engine.trades.filter((t) => !dropped.has(t.id));
+    if (newer.length) {
+      engine.loadTrades(newer);
+      const ids = new Set(newer.map((r) => r.id));
+      for (const t of engine.getTrades()) if (ids.has(t.id)) t.syncSig = signature(t);
+    } else if (dropped.size) {
+      engine.tradesVersion += 1;
+      engine.emit();
+    }
+    return newer.length + dropped.size;
   } catch {
     return null;
   }
@@ -87,12 +122,14 @@ export async function syncTrades() {
     // (the bridge caps at 5000), and a refused push stopped all syncing.
     for (let i = 0; i < trades.length; i += SYNC_CHUNK) {
       const chunk = trades.slice(i, i + SYNC_CHUNK);
-      await fetchJson(`${bridgeUrl()}/api/trades`, {
+      const r = await fetchJson(`${bridgeUrl()}/api/trades`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ trades: chunk.map(({ syncDirty: _d, syncSig: _s, ...t }) => t) }),
       });
       for (const t of chunk) t.syncDirty = false;
+      if (r?.file && archiveFile && r.file !== archiveFile) await refreshFromArchive();
+      else if (r?.file) archiveFile = r.file;
     }
   } catch {
     /* bridge offline — the book stays in memory and retries on the next tick */

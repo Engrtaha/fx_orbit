@@ -4,6 +4,24 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-17 — Two machines, one book
+
+### Added
+
+- Each trade records the machine that opened it (a random id the bridge keeps
+  in its local folder). Only that machine closes it: TP, SL, weekend, manual.
+  The other shows it as OTHER MACHINE until the closed row arrives. Trades
+  from before carry no id and are managed wherever they are open.
+- After a pull or `npm run db:sync` replaces the database file, an open page
+  takes the newer rows and the deletions from the other machine without a
+  reload (the bridge reports the file's identity with every sync).
+- `FXORBIT_AUTO_SYNC=1` in `.env`: `npm run dev` runs `npm run db:sync` first.
+
+### Removed
+
+- The separate signal exit code: a signal saved before signals opened their
+  own trade is turned into that trade once the archived book has loaded.
+
 ## 2026-12-17 — Signals are trades; one-command database sync
 
 ### Changed

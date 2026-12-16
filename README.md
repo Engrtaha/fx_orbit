@@ -525,6 +525,7 @@ All optional. Set them before `npm run dev`.
 | `OANDA_PRACTICE_TOKEN` / `OANDA_PRACTICE_ACCOUNT` | Turn on the OANDA practice mirror (see above; environment only). The token alone, in the environment or `.env`, turns on OANDA's order and position books (*Market context*). |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | Line alerts sent by the bridge, also with the browser closed (see *Alerts on lines*). Read from the environment or `.env` (only these keys are read from it). `FXORBIT_BRIDGE_ALERTS=off` turns it off. |
 | `CTRADER_CLIENT_ID` / `_SECRET` / `CTRADER_ACCESS_TOKEN` / `_REFRESH_TOKEN` | A forex order book from a cTrader demo account, read only (see above). |
+| `FXORBIT_AUTO_SYNC` | `1`: `npm run dev` runs `npm run db:sync` first (commits and pushes the database without asking; a failure only warns). Off by default. |
 | `FXORBIT_LOCAL_DIR` | Where this machine's own files go: recorded order books, alerts, waiting orders (default `~/.cache/fxorbit`). |
 | `OLLAMA_BIN` / `OLLAMA_HOST` | Where `npm run dev` finds and serves Ollama for local AI. |
 | `FH_BASE` / `AV_BASE` / `FF_BASE` | Override the Finnhub, Alpha Vantage and ForexFactory URLs (for a proxy or a test server). Your news API key is sent to whatever `FH_BASE`/`AV_BASE` names, so only point them at a server you trust. |

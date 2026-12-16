@@ -1502,3 +1502,34 @@ describe('feed status', () => {
     s.lastLiveAt = saved.at;
   });
 });
+
+describe('one owning machine per trade', () => {
+  it('stamps the trades it opens and never closes the other machine\'s', () => {
+    engine.applyUniverse(['US100', 'XAU/USD']);
+    engine.setTvLive('XAU/USD', true);
+    const s = engine.getState('XAU/USD');
+    s.lastLiveMid = s.mid;
+    const was = engine.machine;
+    engine.machine = 'M-HERE';
+    try {
+      const mine = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 20, tpPips: 40 });
+      expect(mine.context.machine).toBe('M-HERE');
+      engine.closeTrade(mine, mine.entry, 'cleanup');
+      // An open trade the other machine opened, synced into this book.
+      engine.loadTrades([{ id: 'T-THERE', symbol: 'XAU/USD', side: 'BUY', status: 'open', lots: 0.1, entry: s.mid, sl: s.mid - 1, tp: s.mid + 1, openedAt: 1, context: { machine: 'M-THERE' } }]);
+      const theirs = engine.getTrades().find((t) => t.id === 'T-THERE');
+      engine.checkTradeExits(s, s.mid + 5); // through its target
+      engine.closeWeekendPositions(s);
+      expect(theirs.status).toBe('open');
+      expect(engine.closeTradeManually(theirs)).toBeNull();
+      expect(engine.manages(theirs)).toBe(false);
+      engine.machine = null; // id not known yet: managed here, as before
+      expect(engine.manages(theirs)).toBe(true);
+    } finally {
+      engine.machine = was;
+      engine.trades = engine.trades.filter((t) => t.id !== 'T-THERE');
+      s.lastLiveMid = null;
+      engine.markAllTv(true);
+    }
+  });
+});

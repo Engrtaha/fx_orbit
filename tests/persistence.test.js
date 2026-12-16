@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { engine } from '../src/data/marketEngine';
-import { deleteTradeForGood, hydrateTrades, isArchiveLoaded, startTradeSync, syncTrades } from '../src/data/persistence';
+import { deleteTradeForGood, hydrateTrades, isArchiveLoaded, refreshFromArchive, startTradeSync, syncTrades } from '../src/data/persistence';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -113,6 +113,36 @@ describe('delete for good', () => {
     engine.loadTrades([{ id: 'T-D3', symbol: 'XAU/USD', side: 'BUY', status: 'closed', lots: 0.1, entry: 1, exit: 2, openedAt: 4, closedAt: 5 }]);
     await expect(deleteTradeForGood('T-D3', 'x')).rejects.toThrow('database down');
     expect(engine.getTrades().some((t) => t.id === 'T-D3')).toBe(true); // kept when the bridge refused
+    engine.trades = [];
+  });
+});
+
+describe('the archive file replaced under the tab', () => {
+  it('takes newer rows and deletions from the other machine, and keeps its own newer copy', async () => {
+    engine.trades = [];
+    const row = (id, o = {}) => ({ id, symbol: 'XAU/USD', side: 'BUY', status: 'open', lots: 0.1, entry: 3000, sl: 2990, tp: 3020, openedAt: 1, updatedAt: 100, ...o });
+    let file = 'A';
+    let archive = [row('T-R1'), row('T-R2'), row('T-R3', { updatedAt: 500 })];
+    let deleted = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+      if (opts?.method === 'POST') return json({ ok: true, file });
+      if (String(url).includes('/api/trades/deleted')) return json({ ok: true, ids: deleted });
+      return json({ ok: true, trades: archive, file, machine: 'M-1' });
+    }));
+    await hydrateTrades();
+    expect(engine.machine).toBe('M-1');
+    engine.getTrades().find((t) => t.id === 'T-R3').updatedAt = 900; // this tab changed it since
+    // The other machine closed T-R1, opened T-R4, deleted T-R2; git put that file in place.
+    archive = [row('T-R1', { status: 'closed', exit: 3020, pips: 200, pnl: 20, exitReason: 'TP Hit', closedAt: 5, updatedAt: 200 }), row('T-R3', { updatedAt: 600, sl: 1 }), row('T-R4', { updatedAt: 300 })];
+    deleted = ['T-R2'];
+    file = 'B';
+    await syncTrades();
+    const book = new Map(engine.getTrades().map((t) => [t.id, t]));
+    expect(book.get('T-R1')).toMatchObject({ status: 'closed', exitReason: 'TP Hit' });
+    expect(book.has('T-R2')).toBe(false);
+    expect(book.get('T-R3').sl).toBe(2990); // its own newer copy stays
+    expect(book.has('T-R4')).toBe(true);
+    expect(await refreshFromArchive()).toBe(0); // nothing newer the second time
     engine.trades = [];
   });
 });

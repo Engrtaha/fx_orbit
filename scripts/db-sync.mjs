@@ -7,7 +7,9 @@
 // 3. Checks the result (npm run db:check) and pushes it, so the other machine
 //    gets it on its next sync.
 // Safe while the app runs: the bridge opens the file per call and reopens it
-// when git replaces it. Pushing uses MANSOOR_PAT from .env when it is there (as
+// when git replaces it.
+// --auto (npm run dev runs it so): only with FXORBIT_AUTO_SYNC=1 in the
+// environment or .env, and a failure is reported without stopping the start. Pushing uses MANSOOR_PAT from .env when it is there (as
 // push.sh does, through git's environment so no command line shows it), else
 // git's own credentials.
 
@@ -22,7 +24,18 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DB = 'data/fxorbit.db';
 const git = (args, env) => spawnSync('git', args, { cwd: root, encoding: 'utf8', env: env ?? process.env });
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
-const fail = (msg) => { console.error(msg); process.exit(1); };
+const AUTO = process.argv.includes('--auto');
+const fail = (msg) => { console.error(AUTO ? `[db:sync] skipped: ${msg}` : msg); process.exit(AUTO ? 0 : 1); };
+
+// One key from .env (only the key asked for is read).
+function envKey(key) {
+  try {
+    const line = readFileSync(path.join(root, '.env'), 'utf8').split(/\r?\n/).find((l) => l.startsWith(`${key}=`));
+    return line ? line.slice(key.length + 1).replace(/["'\s]/g, '') : '';
+  } catch {
+    return '';
+  }
+}
 
 // A snapshot taken in the middle of a write is a torn file: stage it only when
 // SQLite says the staged bytes are whole.
@@ -43,11 +56,7 @@ function stagedIsWhole() {
 }
 
 function pushEnv() {
-  let pat = '';
-  try {
-    const line = readFileSync(path.join(root, '.env'), 'utf8').split(/\r?\n/).find((l) => l.startsWith('MANSOOR_PAT='));
-    pat = line ? line.slice('MANSOOR_PAT='.length).replace(/["'\s]/g, '') : '';
-  } catch { /* no .env: git's own credentials */ }
+  const pat = envKey('MANSOOR_PAT'); // none: git's own credentials
   if (!pat) return process.env;
   const auth = Buffer.from(`x-access-token:${pat}`).toString('base64');
   return {
@@ -59,6 +68,8 @@ function pushEnv() {
 }
 
 async function main() {
+  if (AUTO && (process.env.FXORBIT_AUTO_SYNC ?? envKey('FXORBIT_AUTO_SYNC')) !== '1') return;
+  if (AUTO) console.log('[db:sync] syncing the shared database (FXORBIT_AUTO_SYNC=1)…');
   if (!existsSync(path.join(root, DB))) fail(`${DB} not found: nothing to sync.`);
   const branch = git(['branch', '--show-current']).stdout.trim();
   if (!branch) fail('Not on a branch (detached HEAD): check out main first.');
