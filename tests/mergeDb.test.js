@@ -65,6 +65,20 @@ describe('database merge driver', () => {
     expect(journal).toBe('{"tags":["late"]}');
   });
 
+  it('keeps every day-journal day from both sides, the newer copy of a shared one', () => {
+    const ours = path.join(dir, 'days-ours.db');
+    const theirs = path.join(dir, 'days-theirs.db');
+    fs.copyFileSync(base, ours);
+    fs.copyFileSync(base, theirs);
+    sql(ours, `INSERT INTO day_journal (day, data, updated_at) VALUES ('2026-12-01', 'ours-old', 1), ('2026-12-02', 'ours', 5);`);
+    sql(theirs, `INSERT INTO day_journal (day, data, updated_at) VALUES ('2026-12-01', 'theirs-new', 9), ('2026-12-03', 'theirs', 2);`);
+    mergeDb(ours, theirs);
+    const d = new DatabaseSync(ours, { readOnly: true });
+    const days = d.prepare('SELECT day, data FROM day_journal ORDER BY day').all().map((r) => `${r.day}:${r.data}`);
+    d.close();
+    expect(days).toEqual(['2026-12-01:theirs-new', '2026-12-02:ours', '2026-12-03:theirs']);
+  });
+
   it('upgrades an older copy before merging, keeping theirs\' context and tombstones', () => {
     const ours = path.join(dir, 'old-ours.db');
     const theirs = path.join(dir, 'new-theirs.db');

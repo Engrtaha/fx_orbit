@@ -4,6 +4,23 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-17 — Journal: trading day, leak finder, more imports, MCP
+
+### Added
+
+- History → *Trading day*: plan, routine checklist, the day's trades and P&L
+  curve, notes and missed trades, kept per day in the browser and in the new
+  `day_journal` table (`/api/days`, merged by the database merge driver).
+- History → *Leak finder*: the costliest groups against the rest of the trades
+  (Welch t), picked greedily, plus groups that started losing in the last 30
+  days (`utils/leaks.js`).
+- History → *Edge Score*, after LuxAlgo's open Edge Score v2 (`utils/edgeScore.js`).
+- Trade import for TradingView Strategy Tester and Paper Trading exports and any
+  one-row-per-trade CSV such as cTrader or FX Replay (`utils/fileImport.js`);
+  these trades carry source *File Import*.
+- A read-only MCP server for Claude and other AI apps (`server/mcp.js`, `npm run mcp`).
+- Privacy mode (top bar eye) and browser dictation for notes.
+
 ## 2026-12-17 — Practice: prop challenges, tilt guard, ask your journal
 
 ### Added

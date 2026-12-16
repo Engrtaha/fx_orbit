@@ -6,6 +6,7 @@ import {
 import { wheelScrollsPage } from '../utils/chartWheel';
 import { X } from 'lucide-react';
 import { engine, fmt } from '../data/marketEngine';
+import { usd } from '../utils/format';
 import { contractSize, loadSettings } from '../data/settings';
 import { fetchBrokerStatus, sendBrokerOrder } from '../data/tvClient';
 import { Badges } from './shared';
@@ -273,8 +274,8 @@ export default function TradeDetail({ trade, onClose, onNextReview = null }) {
             ? <span className={`num ${trade.pips >= 0 ? 'up' : 'down'}`}>{trade.pips >= 0 ? '+' : ''}{trade.pips}</span>
             : liveMark ? <span className={`num ${liveMark.pips >= 0 ? 'up' : 'down'}`}>{liveMark.pips >= 0 ? '+' : ''}{liveMark.pips.toFixed(1)}</span> : <span className="dim">—</span>}</Cell>
           <Cell k="P&L">{view.closed
-            ? <span className={`num ${trade.pnl >= 0 ? 'up' : 'down'}`}>{trade.pnl >= 0 ? '+' : ''}{fmt(trade.pnl, 2)} USD</span>
-            : liveMark ? <span className={`num ${liveMark.pnl >= 0 ? 'up' : 'down'}`}>{liveMark.pnl >= 0 ? '+' : ''}{fmt(liveMark.pnl, 2)} USD</span> : <span className="dim">—</span>}</Cell>
+            ? <span className={`num ${trade.pnl >= 0 ? 'up' : 'down'}`}>{usd(trade.pnl)}</span>
+            : liveMark ? <span className={`num ${liveMark.pnl >= 0 ? 'up' : 'down'}`}>{usd(liveMark.pnl)}</span> : <span className="dim">—</span>}</Cell>
           <Cell k="Lots"><span className="num">{trade.lots}</span></Cell>
           <Cell k="Planned R:R"><span className="num">{reward == null ? '—' : (reward / Math.max(risk, 1e-9)).toFixed(2)}</span></Cell>
           <Cell k="Opened"><span className="num">{utc(trade.openedAt)} UTC</span></Cell>

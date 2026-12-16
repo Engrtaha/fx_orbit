@@ -87,7 +87,7 @@ export function verdictOf(rs) {
 
 // A trade you placed yourself that has no review yet. Trades opened by a signal
 // or a strategy are judged by their numbers, not by what you felt.
-const HAND_PLACED = new Set(['Manual', 'News AI', 'MT5 Import']);
+const HAND_PLACED = new Set(['Manual', 'News AI', 'MT5 Import', 'File Import']);
 export const needsReview = (t) => t.status === 'closed' && HAND_PLACED.has(t.source) && !t.journal;
 
 export function breakdown(trades, grouping = 'source') {

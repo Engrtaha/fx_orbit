@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Grid3x3, Scale } from 'lucide-react';
 import { engine } from '../data/marketEngine';
+import { MASK, isPrivate } from '../utils/format';
 import { correlationMatrix, currencyExposure, overlappingBets } from '../utils/analytics';
 
 const REFRESH_MS = 5_000; // cheap: the bars are cached by the engine
@@ -121,7 +122,7 @@ export function CorrelationPanel() {
 export function ExposurePanel() {
   const rows = useTicker(readExposure);
   const max = Math.max(1, ...rows.map((r) => Math.abs(r.net)));
-  const money = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}$${Math.abs(v).toFixed(2)}`;
+  const money = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${isPrivate() ? MASK : `$${Math.abs(v).toFixed(2)}`}`;
   return (
     <section className="panel rise risk-panel">
       <div className="panel-head">

@@ -12,6 +12,7 @@ import {
 import {
   TIMEFRAMES, backtestReversals, barCloseIn, engine, findReversals, fmt, symbolMarketClosed, tfPeriodMs, volatilityPips,
 } from '../data/marketEngine';
+import { money } from '../utils/format';
 import { loadSettings, saveSettings, subscribeSettings } from '../data/settings';
 import { isReversalBook, rrLabel, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 import { fetchTvHistory } from '../data/tvClient';
@@ -173,7 +174,7 @@ const describePosition = (d) => {
   return [
     `${d.type === 'long' ? 'LONG' : 'SHORT'} 1:${fmt(p.rr, 2)}`,
     `stop ${fmt(p.slPips, 1)} · target ${fmt(p.tpPips, 1)} pips`,
-    engine.accountEquity() > 0 ? `${fmt(p.lots, 3)} lots ≈ $${fmt(p.riskUsd, 2)} risk` : 'account used up: start fresh in Portfolio',
+    engine.accountEquity() > 0 ? `${fmt(p.lots, 3)} lots ≈ ${money(p.riskUsd)} risk` : 'account used up: start fresh in Portfolio',
   ];
 };
 

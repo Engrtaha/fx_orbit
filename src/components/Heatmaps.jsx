@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { MASK, isPrivate } from '../utils/format';
 import { dailyPnl, hourWeekdayGrid, monthWeeks } from '../utils/analytics';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -14,7 +15,7 @@ const tint = (v, max) => {
   const a = 0.12 + 0.55 * Math.min(1, Math.abs(v) / max);
   return v > 0 ? `rgba(45, 212, 167, ${a})` : `rgba(251, 75, 106, ${a})`;
 };
-const usd = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}$${Math.abs(v).toFixed(Math.abs(v) >= 100 ? 0 : 2)}`;
+const usd = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${isPrivate() ? MASK : `$${Math.abs(v).toFixed(Math.abs(v) >= 100 ? 0 : 2)}`}`;
 const rText = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}R`;
 
 // Daily P&L as a month calendar (UTC days, like the Weekly P&L panel).

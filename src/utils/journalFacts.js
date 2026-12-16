@@ -4,7 +4,7 @@
 // words. It is told to use nothing else, so a question the numbers cannot
 // answer gets "the journal does not show that", not a guess.
 
-import { GROUPINGS, breakdown, journalStats, tradeR, verdictOf } from './tradeStats';
+import { GROUPINGS, breakdown, journalStats, tradeR, verdictOf } from './tradeStats.js';
 
 const FACT_GROUPS = ['source', 'symbol', 'side', 'session', 'weekday', 'hour', 'setup', 'origin', 'news', 'mistake', 'emotion', 'rules', 'tag'];
 const PER_GROUP = 10;

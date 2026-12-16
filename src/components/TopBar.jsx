@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Globe, Moon } from 'lucide-react';
+import { Search, Globe, Moon, Eye, EyeOff } from 'lucide-react';
 import { SESSIONS, engine, fmt, marketClosed, reopenLabel, sessionOpen } from '../data/marketEngine';
-import { loadSettings } from '../data/settings';
+import { loadSettings, saveSettings } from '../data/settings';
+import { isPrivate } from '../utils/format';
 import { getTvStatus, subscribeTvStatus } from '../data/tvClient';
 import { Badges, Delta } from './shared';
 
@@ -128,6 +129,12 @@ export default function TopBar({ eyebrow = 'FxOrbit Terminal', title = 'Market A
           <span className="t">{utc}</span>
           <span className="s">UTC Time</span>
         </div>
+
+        <button type="button" className="privacy-btn" aria-pressed={isPrivate()} onClick={() => saveSettings({ privacy: !isPrivate() })}
+          title={isPrivate() ? 'Show dollar amounts' : 'Hide dollar amounts (privacy mode for screenshots and screen sharing)'}
+          aria-label={isPrivate() ? 'Show dollar amounts' : 'Hide dollar amounts'}>
+          {isPrivate() ? <EyeOff size={14} /> : <Eye size={14} />}
+        </button>
 
         <div className={`live-badge${shut ? ' closed' : live ? '' : ' sim'}`} title={feedHint}>
           {shut ? <Moon size={12} /> : <span className="live-dot" />}

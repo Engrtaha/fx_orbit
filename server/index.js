@@ -31,8 +31,9 @@ import { cotReport, cryptoDerivs, oandaBooks, policyRates } from './marketData.j
 import {
   backend, initDb, closeDb, dbStatus,
   saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades,
-  loadComments, saveComment, loadShots, saveShot, shotCount, saveDrawings, loadDrawings, drawingCount,
+  loadComments, saveComment, loadShots, saveShot, shotCount, saveDrawings, loadDrawings, drawingCount, saveDays, loadDays,
 } from './db/store.js';
+import { cleanDay } from '../src/utils/dayRecord.js';
 import { cleanDrawing, footprintFromTicks, niceStep } from '../src/utils/drawings.js';
 import { quoteColumns, quotedWalls, wallText } from '../src/utils/depth.js';
 
@@ -943,6 +944,29 @@ async function handle(req, res) {
     return json(res, stored == null ? 503 : 200, { ok: stored != null, stored: stored ?? 0, received: b.drawings.length, accepted: rows.length });
   }
 
+  // Day journal shared through the archive: GET returns every day (newest
+  // first), POST {days: [{day, data}]} keeps the newer copy of each.
+  if (url.pathname === '/api/days' && req.method === 'GET') {
+    const rows = await loadDays();
+    if (rows == null) return json(res, 503, { ok: false, db: dbStatus(), days: [] });
+    const days = [];
+    for (const r of rows) {
+      try { days.push({ day: r.day, data: { ...JSON.parse(r.data), updatedAt: r.updatedAt } }); } catch { /* bad row */ }
+    }
+    return json(res, 200, { ok: true, days });
+  }
+  if (url.pathname === '/api/days' && req.method === 'POST') {
+    const b = await readJson(req);
+    if (!Array.isArray(b?.days)) return json(res, 400, { ok: false, error: 'expected { days: [...] }' });
+    if (b.days.length > 1000) return json(res, 413, { ok: false, error: 'too many days in one push (max 1000)' });
+    const rows = b.days.filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x?.day ?? '')).map((x) => {
+      const { updatedAt, ...data } = cleanDay(x.data);
+      return { day: x.day, data: JSON.stringify(data), updatedAt };
+    }).filter((r) => r.updatedAt > 0);
+    const stored = await saveDays(rows);
+    return json(res, stored == null ? 503 : 200, { ok: stored != null, stored: stored ?? 0, accepted: rows.length });
+  }
+
   if (url.pathname === '/api/trades' && req.method === 'POST') {
     const body = await readJson(req);
     const trades = Array.isArray(body?.trades) ? body.trades : null;
@@ -1194,7 +1218,7 @@ server.on('listening', () => {
   waitingForPort = false;
   console.log(`[tv-bridge] FxOrbit TradingView bridge listening on http://localhost:${PORT}`);
   console.log('[tv-bridge] REST: /api/status /api/candles /api/news');
-  console.log('[tv-bridge] DB:   /api/trades (GET/POST) /api/news/archive');
+  console.log('[tv-bridge] DB:   /api/trades (GET/POST) /api/days (GET/POST) /api/news/archive');
   console.log('[tv-bridge] WS: /ws  { type: "subscribe", symbols, tfs }');
   console.log(`[tv-bridge] Access: ${ALLOW_LAN ? 'LAN enabled (TV_ALLOW_LAN=1)' : 'loopback clients and the terminal page only'}`);
   void initDb();

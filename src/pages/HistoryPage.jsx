@@ -11,12 +11,16 @@ import { fetchBacktestBars } from '../data/tvClient';
 import { whatIfGrid } from '../utils/whatIf';
 import TradeDetail from '../components/TradeDetail';
 import AskJournal from '../components/AskJournal';
-import { decodeReport, parseMtHistory } from '../utils/mtImport';
+import { decodeReport } from '../utils/mtImport';
+import { parseTradeFile } from '../utils/fileImport';
+import { usd } from '../utils/format';
+import { EdgeScoreCard, LeakFinder } from '../components/Insights';
+import DayJournal from '../components/DayJournal';
 
 const FILTERS = ['All', 'Open', 'Wins', 'Losses', 'To review'];
 const VERDICTS = { few: 'too few trades', unclear: 'unclear', losing: 'losing', winning: 'making money' };
 // Every source the engines book under (marketEngine.js, newsEngine.js).
-const SOURCES = ['All Sources', 'Manual', 'AI Signal', 'Trade Signal', 'News AI', 'Strategy', 'MT5 Import'];
+const SOURCES = ['All Sources', 'Manual', 'AI Signal', 'Trade Signal', 'News AI', 'Strategy', 'MT5 Import', 'File Import'];
 
 
 // Cumulative P&L of the closed book, in time order, with its drawdown.
@@ -82,8 +86,8 @@ function WhatWorks({ trades, grouping, onGrouping }) {
                   <td className="num">{Math.round(r.winRate * 100)}%</td>
                   <td className={`num ${r.avgR == null ? '' : r.avgR >= 0 ? 'up' : 'down'}`}>{r.avgR == null ? '—' : `${r.avgR >= 0 ? '+' : ''}${r.avgR.toFixed(2)}R ± ${r.se.toFixed(2)}`}</td>
                   <td className={r.verdict === 'losing' ? 'down' : r.verdict === 'winning' ? 'up' : 'dim'}>{VERDICTS[r.verdict]}</td>
-                  <td className={`num ${r.avgPnl >= 0 ? 'up' : 'down'}`}>{r.avgPnl >= 0 ? '+' : ''}{fmt(r.avgPnl, 2)}</td>
-                  <td className={`num ${r.pnl >= 0 ? 'up' : 'down'}`}>{r.pnl >= 0 ? '+' : ''}{fmt(r.pnl, 2)}</td>
+                  <td className={`num ${r.avgPnl >= 0 ? 'up' : 'down'}`}>{usd(r.avgPnl, false)}</td>
+                  <td className={`num ${r.pnl >= 0 ? 'up' : 'down'}`}>{usd(r.pnl, false)}</td>
                 </tr>
               ))}
             </tbody>
@@ -178,15 +182,18 @@ export default function HistoryPage() {
   const [detail, setDetail] = useState(null);
   const [grouping, setGrouping] = useState('source'); // older trades carry no context; source is always known
   const [importNote, setImportNote] = useState('');
-  // A MetaTrader statement (MT5 HTML report, MT4 statement or CSV) into the
-  // journal; it never moves the paper balance (settings.EXTERNAL_SOURCES).
+  const [onlyIds, setOnlyIds] = useState(null); // trades picked by the leak finder
+  // A trade file (MetaTrader, TradingView, cTrader, FX Replay or any one-row-
+  // per-trade CSV, utils/fileImport.js) into the journal; it never moves the
+  // paper balance (settings.EXTERNAL_SOURCES).
   const importFile = async (file) => {
     if (!file) return;
     if (file.size > 20 * 1024 * 1024) { setImportNote('That file is over 20 MB — export a shorter period.'); return; }
-    const { trades, skipped } = parseMtHistory(decodeReport(await file.arrayBuffer()), { universe: UNIVERSE });
-    if (!trades.length) { setImportNote('No closed positions found. Export the MT5 report (History → Report → HTML) or a CSV with the same columns.'); return; }
+    const { trades, skipped, format, needsSymbol } = parseTradeFile(decodeReport(await file.arrayBuffer()), { universe: UNIVERSE, fileName: file.name });
+    if (needsSymbol) { setImportNote('A TradingView list of trades has no instrument in it: rename the file to include it (e.g. EURUSD_trades.csv) and import again.'); return; }
+    if (!trades.length) { setImportNote('No closed trades found. Supported: MetaTrader report, TradingView list of trades or paper-trading history, or a CSV with symbol, side, open/close time and price columns.'); return; }
     engine.importTrades(trades);
-    setImportNote(`Imported ${trades.length} closed trade${trades.length === 1 ? '' : 's'}${skipped ? ` (${skipped} non-trade rows skipped)` : ''}. They show in the journal and charts, never in the paper balance.`);
+    setImportNote(`Imported ${trades.length} closed trade${trades.length === 1 ? '' : 's'} from a ${format} file${skipped ? ` (${skipped} rows skipped)` : ''}. They show in the journal and charts, never in the paper balance.`);
   };
 
   useEffect(() => engine.subscribe(() => setVersion(engine.tradesVersion)), []);
@@ -204,6 +211,7 @@ export default function HistoryPage() {
     if (filter === 'Losses' && !(t.status === 'closed' && t.pnl <= 0)) return false;
     if (filter === 'To review' && !needsReview(t)) return false;
     if (source !== 'All Sources' && t.source !== source) return false;
+    if (onlyIds && !onlyIds.has(t.id)) return false;
     return true;
   });
 
@@ -217,7 +225,7 @@ export default function HistoryPage() {
           <div className={`stat-ic ${stats.netPnl >= 0 ? 'green' : 'rose'}`}><Sigma size={17} /></div>
           <div>
             <div className={`v ${stats.netPnl >= 0 ? 'up' : 'down'}`}>
-              {stats.netPnl >= 0 ? '+' : ''}{fmt(stats.netPnl, 2)} USD
+              {usd(stats.netPnl)}
             </div>
             <div className="k">Net P&amp;L</div>
           </div>
@@ -244,6 +252,7 @@ export default function HistoryPage() {
       )}
 
       <Journal trades={trades} />
+      <DayJournal trades={trades} />
       <AskJournal trades={trades} />
 
       <section className="panel eq-panel rise">
@@ -290,11 +299,19 @@ export default function HistoryPage() {
 
       <WhatWorks trades={trades} grouping={grouping} onGrouping={setGrouping} />
 
+      <div className="tc-row">
+        <LeakFinder trades={trades} onShow={(ids) => { setOnlyIds(new Set(ids)); setFilter('All'); setSource('All Sources');
+          requestAnimationFrame(() => document.querySelector('.hist-controls')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }} />
+        <EdgeScoreCard
+          trades={trades.filter((t) => !EXTERNAL_SOURCES.has(t.source) && (!accountSince || Number(t.closedAt) >= accountSince))}
+          initialBalance={Number(loadSettings().initialBalance) || 0} />
+      </div>
+
       <WhatIfExits trades={trades} />
 
       <div className="hist-import">
         <label className="btn ghost sm">
-          Import MetaTrader history
+          Import trades (MetaTrader, TradingView, cTrader, CSV)
           <input type="file" accept=".htm,.html,.csv,.txt" hidden onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ''; }} />
         </label>
         {importNote && <span className="dim" role="status">{importNote}</span>}
@@ -316,6 +333,11 @@ export default function HistoryPage() {
         <select className="inp sm" aria-label="Filter by source" value={source} onChange={(e) => setSource(e.target.value)}>
           {SOURCES.map((s) => <option key={s}>{s}</option>)}
         </select>
+        {onlyIds && (
+          <button type="button" className="pill active" onClick={() => setOnlyIds(null)} title="Show all trades again">
+            {onlyIds.size} trades from the leak finder ×
+          </button>
+        )}
       </div>
 
       <section className="panel rise table-scroll">
@@ -355,7 +377,7 @@ export default function HistoryPage() {
                     {t.status === 'open' ? '—' : `${t.pips >= 0 ? '+' : ''}${t.pips}`}
                   </td>
                   <td className={`num ${t.status === 'open' ? '' : t.pnl >= 0 ? 'up' : 'down'}`}>
-                    {t.status === 'open' ? '—' : `${t.pnl >= 0 ? '+' : ''}${fmt(t.pnl, 2)}`}
+                    {t.status === 'open' ? '—' : usd(t.pnl, false)}
                   </td>
                   <td className="dim">{t.source}</td>
                   <td>

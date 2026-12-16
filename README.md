@@ -325,11 +325,51 @@ several demo accounts, `CTRADER_ACCOUNT` names the one to use.
 - **Prop-firm check** (Portfolio): the account against FTMO-style rules.
 - **Webhook alerts** (Telegram page): signal and trade events to Discord, Slack
   or any JSON receiver, delivered by the bridge.
-- **MetaTrader import** (History): an MT5 Trade History Report (HTML), MT4
-  statement or CSV. Imported trades feed the journal and statistics, never the
-  paper balance. Report times are the broker's server time, read as UTC.
+- **Trade import** (History): an MT5 Trade History Report (HTML), MT4
+  statement, a TradingView Strategy Tester *List of trades* (the instrument is
+  read from the file name, which TradingView sets to
+  `<strategy>_<EXCHANGE>_<SYMBOL>_<date>.csv`), TradingView Paper Trading order
+  history (fills paired flat to flat), or any CSV with one row per trade and
+  columns for symbol, side, open/close time and open/close price, as cTrader
+  and FX Replay export. Imported trades feed the journal and statistics, never
+  the paper balance. Times are read as UTC. A file without a stop column has
+  no R, so the R-based numbers leave those trades out.
+- **Trading day** (History): for each day, a plan and a routine checklist
+  before the session, that day's trades and P&L curve, notes after it, and
+  *missed trades* (seen but not taken, never counted in any statistic). Saved
+  in the browser and in the shared database (table `day_journal`).
+- **Leak finder** (History): up to three groups of 20 or more trades, by
+  something known when the trade opened (instrument, side, session, hour,
+  setup…), that do clearly worse than the rest of your trades, plus groups that
+  started losing in the last 30 days. *Show trades* filters the table to them.
+  Many groups are compared, so treat *likely* as a lead and *solid* as real.
+- **Edge Score** (History): a 0-100 score from win rate, profit factor, average
+  win vs loss, drawdown, recovery and consistency, after LuxAlgo's open Edge
+  Score v2. The weights are opinion; the verdicts in *What works* are the test.
+- **Privacy mode** (the eye in the top bar): every dollar amount shows as
+  `$•••`, for screenshots and screen sharing. Charts keep their shape.
+- **Dictation**: the trade review and the day's notes have a *Dictate* button
+  that uses the browser's own speech recognition (Chrome, Edge, Safari; Chrome
+  sends the audio to Google). Hidden where the browser has none.
 - **Slippage** (Settings): charged on entries and stops in backtests and paper
   fills, as a share of the typical spread (default 0.5).
+
+## Journal for Claude and other AI apps (MCP, read only)
+
+`server/mcp.js` lets Claude Desktop, Claude Code or any MCP client read the
+journal: summary, breakdowns, leaks, Edge Score, trades and the day journal.
+It reads `data/fxorbit.db` and cannot place, change or delete anything. The
+numbers it returns are your paper journal, so the AI app you connect sees them.
+
+```bash
+claude mcp add fx-orbit -- node /path/to/fx_orbit/server/mcp.js
+```
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{ "mcpServers": { "fx-orbit": { "command": "node", "args": ["/path/to/fx_orbit/server/mcp.js"] } } }
+```
 
 ## Shared database (SQLite, in the repo)
 

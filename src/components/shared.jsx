@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
-import { ccyGradient, engine, fmt } from '../data/marketEngine';
+import { ccyGradient, engine } from '../data/marketEngine';
+import { money } from '../utils/format';
 import { confirmFreshStart } from '../data/settings';
 import { isArchiveLoaded } from '../data/persistence';
 
@@ -43,7 +44,7 @@ export function AccountNotice() {
   if (equity > 0) return null;
   return (
     <p className="archive-notice" role="status">
-      The paper account is used up (balance ${fmt(equity, 2)}), so new trades are sized at almost nothing.
+      The paper account is used up (balance {money(equity)}), so new trades are sized at almost nothing.
       It counts every trade since the account started, including ones pulled from the shared database.{' '}
       <button type="button" className="btn ghost sm" onClick={() => { if (confirmFreshStart()) setEquity(engine.accountEquity()); }}>Start fresh from now</button>
     </p>

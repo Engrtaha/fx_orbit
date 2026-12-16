@@ -5,6 +5,8 @@ import { loadSettings } from '../data/settings';
 import { fetchReview, postReview } from '../data/tvClient';
 import { timeAgo } from '../utils/time';
 import { toJpeg } from '../utils/ai';
+import { joinText } from '../utils/format';
+import MicButton from './MicButton';
 
 
 // The trader's review of one trade, a mentor's comments on it, and chart
@@ -92,6 +94,7 @@ export default function TradeReview({ trade, captureChart, onNext = null }) {
       <textarea className="inp td-notes" aria-label="Notes" placeholder="What did you see, plan and do?" maxLength={1500}
         value={j.notes} onChange={(e) => setJ({ ...j, notes: e.target.value })} />
       <div className="td-review-row">
+        <MicButton onText={(t) => setJ((cur) => ({ ...cur, notes: joinText(cur.notes, t).slice(0, 1500) }))} />
         <button type="button" className="btn primary sm" onClick={save}><Save size={12} /> Save journal</button>
         {saved && <span className="dim" role="status">{saved}</span>}
         {saved && onNext && <button type="button" className="btn ghost sm" onClick={onNext}>Next trade to review</button>}

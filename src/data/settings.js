@@ -127,6 +127,7 @@ const defaults = {
   webhookUrl: '',
   webhookEvents: ['signal_opened', 'trade_opened', 'trade_closed'],
   desktopEvents: [], // desktop notifications (data/alerts.js), off until picked
+  privacy: false, // TopBar eye: every dollar amount prints as $••• (utils/format.js)
   // The trader's own pre-trade rules, ticked before a paper trade opens from
   // the chart's position tool (ChecklistDialog.jsx). Empty: no checklist.
   checklist: [],
@@ -247,7 +248,7 @@ export const accountBalance = (s, realizedPnl = 0) =>
 // Trades from outside the paper account (an imported MetaTrader history, bar
 // replay practice) are journal material only: they never move the balance, the
 // daily loss limit or a strategy's forward test.
-export const EXTERNAL_SOURCES = new Set(['MT5 Import', 'Replay']);
+export const EXTERNAL_SOURCES = new Set(['MT5 Import', 'File Import', 'Replay']);
 export const inAccount = (t, s) => !EXTERNAL_SOURCES.has(t?.source)
   && (Number(t?.closedAt) || 0) >= (Number(s?.accountSince) || 0);
 

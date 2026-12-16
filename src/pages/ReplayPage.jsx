@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, createChart } from 'lightweight-charts';
 import { ArrowDownRight, ArrowUpRight, FastForward, Flag, Pause, Play, SkipForward, X } from 'lucide-react';
 import { CHART_TIMEFRAMES, atrAt, engine, fmt } from '../data/marketEngine';
+import { money } from '../utils/format';
 import { loadSettings } from '../data/settings';
 import { fetchBacktestBars } from '../data/tvClient';
 import {
@@ -297,7 +298,7 @@ export default function ReplayPage() {
         ) : (
           <div className="replay-bar" role="status">
             <b>{challenge.name}</b>
-            <span>Balance {chEquity.toFixed(2)} ({chEquity >= challenge.balance ? '+' : ''}{(((chEquity - challenge.balance) / challenge.balance) * 100).toFixed(2)}% of {challenge.rules.target}%)</span>
+            <span>Balance {money(chEquity)} ({chEquity >= challenge.balance ? '+' : ''}{(((chEquity - challenge.balance) / challenge.balance) * 100).toFixed(2)}% of {challenge.rules.target}%)</span>
             <span className="dim">
               {challenge.check?.days ?? 0} of {challenge.rules.minDays} trading days · day loss limit {challenge.rules.dailyLoss}% · max loss {challenge.rules.maxLoss}%{challenge.rules.trailing ? ' trailing' : ''}
               {challenge.limitDays ? ` · day ${Math.max(0, Math.floor(((bar?.time ?? challenge.startedAt) - challenge.startedAt) / 86400))} of ${challenge.limitDays}` : ''}

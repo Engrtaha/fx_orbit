@@ -260,7 +260,7 @@ test('an account below zero says so and can start fresh; a trade placed by hand 
   };
   await start(page, context, { initialBalance: 100 }, { trades: [lost] });
   await page.goto('/#/portfolio');
-  const notice = page.getByText('The paper account is used up (balance $-900.00)');
+  const notice = page.getByText('The paper account is used up (balance -$900.00)');
   await expect(notice).toBeVisible({ timeout: 20_000 });
   await page.goto('/#/history');
   await expect(page.locator('.review-strip')).toContainText('1 trade you placed has no review yet');

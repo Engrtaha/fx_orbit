@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useEffect, useState } from 'react';
+import { Component, Suspense, lazy, useEffect, useState, useSyncExternalStore } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
@@ -20,7 +20,8 @@ const TelegramPage = lazy(() => import('./pages/TelegramPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const ReplayPage = lazy(() => import('./pages/ReplayPage'));
 import { engine } from './data/marketEngine';
-import { subscribeSettings } from './data/settings';
+import { loadSettings, subscribeSettings } from './data/settings';
+import { setPrivacy } from './utils/format';
 import { loadLibrary } from './data/strategyBook';
 import { shareOrders, syncTvFeed } from './data/tvClient';
 import { tickSignals, syncSignalOutcomes } from './data/signalEngine';
@@ -174,6 +175,10 @@ function Layout() {
   const location = useLocation();
   const role = useEngineLock();
   const t = TITLES[location.pathname] ?? TITLES['/'];
+  // Privacy mode (utils/format.js): set before the pages render, and a change
+  // re-renders Layout, so every page prints amounts the new way.
+  const privacy = useSyncExternalStore(subscribeSettings, () => !!loadSettings().privacy);
+  setPrivacy(privacy);
 
   return (
     <div className="app">

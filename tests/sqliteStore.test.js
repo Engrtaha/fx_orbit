@@ -144,3 +144,14 @@ describe('trade journal, comments and screenshots', () => {
     expect(await db.loadComments('T-NONE')).toEqual([]);
   });
 });
+
+describe('day journal table', () => {
+  it('keeps the newer copy of each day', async () => {
+    expect(await db.saveDays([{ day: '2026-12-01', data: '{"plan":"a"}', updatedAt: 10 }])).toBe(1);
+    expect(await db.saveDays([{ day: '2026-12-01', data: '{"plan":"old"}', updatedAt: 5 }])).toBe(0);
+    expect(await db.saveDays([{ day: '2026-12-01', data: '{"plan":"b"}', updatedAt: 20 }, { day: '2026-12-02', data: '{}', updatedAt: 1 }])).toBe(2);
+    const days = await db.loadDays();
+    expect(days.map((d) => d.day)).toEqual(['2026-12-02', '2026-12-01']);
+    expect(JSON.parse(days[1].data).plan).toBe('b');
+  });
+});

@@ -19,6 +19,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "preview": "vite preview",
+    "mcp": "node server/mcp.js",
     "db:export": "node scripts/db-export.mjs export",
     "db:merge-file": "node scripts/db-export.mjs merge",
     "db:delete-trade": "node scripts/delete-trade.mjs",

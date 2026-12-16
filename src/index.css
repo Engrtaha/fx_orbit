@@ -1928,3 +1928,34 @@ select.inp { appearance: none; cursor: pointer; }
 .liq-note { margin: 10px 0 0; font-size: 11.5px; max-width: 900px; }
 .liq-walls { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; margin-top: 14px; }
 .liq-walls caption { text-align: left; font-size: 11.5px; color: var(--muted); padding-bottom: 6px; }
+
+/* History: trading day, leak finder, Edge Score, dictation, privacy */
+.day-panel { margin-bottom: 16px; }
+.day-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.day-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.day-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 11.5px; font-weight: 600; color: var(--ink); }
+.day-h .dim { font-weight: 400; }
+.day-text { width: 100%; resize: vertical; font-size: 12.5px; line-height: 1.5; }
+.day-checks, .day-missed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.day-checks label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.day-missed li { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.day-x { margin-left: auto; padding: 2px 6px; }
+.day-stats { margin: 0; font-size: 12.5px; }
+.day-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.day-add .day-r { width: 70px; }
+.day-add .day-note { flex: 1; min-width: 180px; }
+.leak-list { margin: 4px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+.leak-list li { line-height: 1.6; }
+.leak-list .btn { margin-left: 8px; }
+.leak-conf { margin-left: 8px; padding: 1px 7px; border-radius: 9px; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; border: 1px solid var(--border-strong); color: var(--muted); }
+.leak-conf.solid { border-color: var(--red); color: var(--red); }
+.leak-fresh { margin: 10px 0 0; font-size: 12px; }
+.edge-num { font-size: 16px; color: var(--ink); }
+.edge-parts { display: grid; gap: 6px; margin-top: 4px; }
+.edge-part { display: grid; grid-template-columns: 170px 1fr 34px; align-items: center; gap: 10px; font-size: 12px; }
+.edge-part meter { width: 100%; height: 10px; }
+.edge-part .num { text-align: right; }
+.mic-btn.on { border-color: var(--red); color: var(--red); }
+.privacy-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
+.privacy-btn[aria-pressed='true'] { color: var(--amber); border-color: var(--amber); }
+@media (max-width: 900px) { .day-grid { grid-template-columns: 1fr; } }

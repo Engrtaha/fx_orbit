@@ -119,6 +119,12 @@ CREATE TABLE IF NOT EXISTS chart_drawings (
   stored_at  INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS chart_drawings_stored_idx ON chart_drawings (stored_at);
+
+CREATE TABLE IF NOT EXISTS day_journal (
+  day        TEXT PRIMARY KEY,
+  data       TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `;
 
 // Upserts skip rows whose values did not change. The browser re-sends the whole
@@ -369,6 +375,27 @@ let lastStored = 0;
 function storedNow() {
   lastStored = Math.max(Date.now(), lastStored + 1);
   return lastStored;
+}
+
+// ── Day journal (History → Trading day) ─────────────────────────────────────
+// rows: [{day: 'YYYY-MM-DD', data (JSON text), updatedAt}], checked by the
+// bridge. Only a newer copy replaces a stored day. Returns rows written, or null.
+export async function saveDays(rows) {
+  if (!rows?.length) return 0;
+  return withDb((d) => inTransaction(d, () => {
+    const st = d.prepare(`INSERT INTO day_journal (day, data, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(day) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at
+      WHERE excluded.updated_at > day_journal.updated_at`);
+    let n = 0;
+    for (const r of rows) n += Number(st.run(r.day, r.data, r.updatedAt).changes);
+    return n;
+  }));
+}
+
+// Newest days first; null when the file is unusable.
+export async function loadDays({ limit = 1000 } = {}) {
+  const rows = withDb((d) => d.prepare('SELECT * FROM day_journal ORDER BY day DESC LIMIT ?').all(Math.min(1000, Math.max(1, Number(limit) || 1000))));
+  return rows?.map((r) => ({ day: r.day, data: r.data, updatedAt: Number(r.updated_at) })) ?? null;
 }
 
 export async function drawingCount() {
