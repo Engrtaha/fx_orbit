@@ -249,6 +249,7 @@ export default function TradeDetail({ trade, onClose, onNextReview = null }) {
             <span className={`status-badge ${view.closed ? (trade.pnl > 0 ? 'win' : 'loss') : 'open'}`}>
               {view.closed ? trade.exitReason.toUpperCase() : 'OPEN'}
             </span>
+            {trade.context?.suspect && <span className="status-badge loss" title={trade.context.suspect}>SUSPECT · not counted</span>}
           </div>
           <button className="td-close" onClick={onClose} aria-label="Close"><X size={16} /></button>
         </div>

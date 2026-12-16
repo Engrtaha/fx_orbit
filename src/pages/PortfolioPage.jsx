@@ -17,7 +17,7 @@ function computeStats(settings = loadSettings()) {
   // Only the current account's trades: older archive rows (sized before risk
   // sizing, when one trade could out-size the deposit) stay in History.
   const closed = allClosed.filter((t) => inAccount(t, settings));
-  const open = trades.filter((t) => t.status === 'open');
+  const open = engine.openPositions(); // live signals included
   const wins = closed.filter((t) => t.pnl > 0);
   const losses = closed.filter((t) => t.pnl <= 0);
   const netPnl = closed.reduce((a, t) => a + t.pnl, 0);
@@ -94,7 +94,7 @@ export default function PortfolioPage() {
     return engine.subscribe(() => {
       const changed = engine.tradesVersion !== seen;
       seen = engine.tradesVersion;
-      if (changed || engine.getTrades().some((t) => t.status === 'open')) setStats(computeStats());
+      if (changed || engine.openPositions().length) setStats(computeStats());
     });
   }, []);
   useEffect(() => subscribeSettings((next) => { setSettings(next); setStats(computeStats(next)); }), []);

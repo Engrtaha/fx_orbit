@@ -258,7 +258,8 @@ export const accountBalance = (s, realizedPnl = 0) =>
 // replay practice) are journal material only: they never move the balance, the
 // daily loss limit or a strategy's forward test.
 export const EXTERNAL_SOURCES = new Set(['MT5 Import', 'File Import', 'Replay']);
-export const inAccount = (t, s) => !EXTERNAL_SOURCES.has(t?.source)
+// A suspect close (engine.exitSuspect) is not money the market paid.
+export const inAccount = (t, s) => !EXTERNAL_SOURCES.has(t?.source) && !t?.context?.suspect
   && (Number(t?.closedAt) || 0) >= (Number(s?.accountSince) || 0);
 
 const listeners = new Set();

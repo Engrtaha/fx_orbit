@@ -279,9 +279,12 @@ export function activeSignalFor(symbol) {
 engine.hasActiveSignal = (symbol) => !!activeSignalFor(symbol);
 // Active signals count toward the same-currency limit like open trades do.
 engine.activeSignalSides = () => state().active.map((s) => ({ symbol: s.symbol, side: s.side }));
-// Open signals as positions for the daily loss limit (engine.dailyResult).
+// Open signals as positions: for the daily loss limit (engine.dailyResult) and
+// every page that lists what is open (engine.openPositions). A signal joins the
+// trade book only when it closes (engine.bookSignalOutcome).
 engine.activeSignalPositions = () => state().active.map((s) => ({
-  symbol: s.symbol, side: s.side === 'SHORT' ? 'SELL' : 'BUY', entry: s.entry, lots: s.lots,
+  id: s.id, symbol: s.symbol, side: s.side === 'SHORT' ? 'SELL' : 'BUY', entry: s.entry, sl: s.sl, tp: s.tp, lots: s.lots,
+  status: 'open', source: 'Trade Signal', openedAt: s.createdAt, signal: true,
 }));
 
 export function discardSignal(id) {

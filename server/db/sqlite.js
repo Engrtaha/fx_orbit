@@ -144,8 +144,10 @@ function upsertSql(table, cols, extraInsert, extraUpdate, keep = [], guard = '')
 const TRADE_COLS = FIELDS.map((f) => f.col);
 // A closed trade never reopens: the engine never does that, so an open copy is
 // a stale tab (or one left open across a git pull) re-sending its old book.
+// Nor does an older copy replace a newer one: the browser sends the version it
+// loaded and bumps it only when it changed the trade (persistence.syncTrades).
 const TRADE_UPSERT = upsertSql('trade_history', TRADE_COLS, 'updated_at', ', updated_at = excluded.updated_at', ['context', 'journal'],
-  " AND NOT (trade_history.status = 'closed' AND excluded.status = 'open')");
+  " AND NOT (trade_history.status = 'closed' AND excluded.status = 'open') AND excluded.updated_at > trade_history.updated_at");
 // saved_at is the first time the desk saw the item, so an update never touches it.
 const NEWS_UPSERT = upsertSql('news_items', COLS, 'saved_at', '');
 // High-impact calendar events are never pruned (~250 a year): backtests read
@@ -224,7 +226,8 @@ export async function saveTrades(trades) {
     const gone = new Set(d.prepare('SELECT id FROM deleted_trades').all().map((r) => r.id));
     const keep = valid.filter((t) => !gone.has(String(t.id)));
     const stmt = d.prepare(TRADE_UPSERT);
-    inTransaction(d, () => { for (const t of keep) stmt.run(...tradeRow(t), now); });
+    // A client without versions (an older build, a script) counts as newest.
+    inTransaction(d, () => { for (const t of keep) stmt.run(...tradeRow(t), Number(t.updatedAt) > 0 ? Math.round(Number(t.updatedAt)) : now); });
     return keep.length;
   });
 }

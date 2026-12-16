@@ -24,6 +24,12 @@ export const isArchiveLoaded = () => archiveLoaded;
 
 const bridgeUrl = () => (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
 
+// What this tab can change on a trade. A trade's updatedAt (its archive
+// version) moves only when one of these did, so a tab left open across a git
+// pull or a script's fix re-sends the old version, and the archive refuses it.
+const CHANGEABLE = ['status', 'lots', 'entry', 'sl', 'tp', 'exit', 'pips', 'pnl', 'exitReason', 'note', 'closedAt', 'maxHoldMs', 'context', 'journal'];
+const signature = (t) => JSON.stringify(CHANGEABLE.map((k) => t[k] ?? null));
+
 // Restore the archived book. Returns the row count, or null when the archive
 // could not be read — a bridge that is merely down must never be told the
 // browser's (possibly simulated) book is the truth.
@@ -37,6 +43,7 @@ export async function hydrateTrades() {
     const rows = new Map(all.trades.map((t) => [t.id, t]));
     if (open.ok && Array.isArray(open.trades)) for (const t of open.trades) rows.set(t.id, t);
     const n = engine.loadTrades([...rows.values()]);
+    for (const t of engine.getTrades()) if (rows.has(t.id)) t.syncSig = signature(t);
     archiveLoaded = true;
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('fxorbit-archive'));
     return n;
@@ -57,6 +64,10 @@ export async function syncTrades() {
     const trades = [...new Map([...book.slice(0, SYNC_ROWS), ...book.filter((t) => t.status === 'open'), ...dirty]
       .map((t) => [t.id, t])).values()];
     if (!trades.length) return;
+    for (const t of trades) {
+      const sig = signature(t);
+      if (sig !== t.syncSig) { t.syncSig = sig; t.updatedAt = Date.now(); }
+    }
     // In chunks: a big MetaTrader import is more rows than one push may carry
     // (the bridge caps at 5000), and a refused push stopped all syncing.
     for (let i = 0; i < trades.length; i += SYNC_CHUNK) {
@@ -64,7 +75,7 @@ export async function syncTrades() {
       await fetchJson(`${bridgeUrl()}/api/trades`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trades: chunk.map(({ syncDirty: _d, ...t }) => t) }),
+        body: JSON.stringify({ trades: chunk.map(({ syncDirty: _d, syncSig: _s, ...t }) => t) }),
       });
       for (const t of chunk) t.syncDirty = false;
     }

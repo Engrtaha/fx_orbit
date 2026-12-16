@@ -36,8 +36,7 @@ function computeStats(settings = loadSettings()) {
   return {
     wins,
     losses: closed.length - wins,
-    open: trades.filter((t) => t.status === 'open').length,
-    // A live signal is a position too; it joins the book only when it closes.
+    open: engine.openPositions().length,
     signals: activeSignals().length,
     netPnl: +netPnl.toFixed(2),
     weekPnl: +thisWeek.reduce((a, t) => a + t.pnl, 0).toFixed(2),
@@ -111,7 +110,7 @@ export default function DashboardPage() {
         <div className="dash-stat rise" style={{ animationDelay: '120ms' }}>
           <div className="stat-ic amber"><Target size={18} /></div>
           <div className="k">Open Trades</div>
-          <div className="v">{stats.open + stats.signals}</div>
+          <div className="v">{stats.open}</div>
           {stats.signals > 0 && <div className="k">{stats.signals} on signals</div>}
         </div>
       </div>

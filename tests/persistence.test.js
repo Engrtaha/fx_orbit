@@ -77,6 +77,24 @@ describe('journal sync', () => {
   });
 });
 
+describe('trade versions', () => {
+  it('sends back the version it loaded until it changes the trade', async () => {
+    engine.trades = [];
+    const row = { id: 'T-V1', symbol: 'XAU/USD', side: 'BUY', status: 'closed', lots: 0.1, entry: 3000, sl: 2990, tp: 3020, exit: 3010, pips: 100, pnl: 10, exitReason: 'TP Hit', openedAt: 1, closedAt: 2, updatedAt: 5000 };
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ok: true, trades: [row] })));
+    expect(await hydrateTrades()).toBe(1);
+    const posts = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => { posts.push(JSON.parse(opts.body)); return json({ ok: true }); }));
+    await syncTrades();
+    expect(posts[0].trades[0]).toMatchObject({ id: 'T-V1', updatedAt: 5000 });
+    expect(posts[0].trades[0]).not.toHaveProperty('syncSig');
+    engine.setJournal(engine.getTrades()[0], { notes: 'late entry' });
+    await syncTrades();
+    expect(posts[1].trades[0].updatedAt).toBeGreaterThan(5000);
+    engine.trades = [];
+  });
+});
+
 describe('chunked sync', () => {
   it('sends a large import in pushes the bridge accepts', async () => {
     engine.trades = [];

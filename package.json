@@ -1,6 +1,7 @@
 {
   "name": "forex_app",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "version": "0.0.0",
   "type": "module",
   "engines": {
@@ -23,6 +24,7 @@
     "db:export": "node scripts/db-export.mjs export",
     "db:merge-file": "node scripts/db-export.mjs merge",
     "db:delete-trade": "node scripts/delete-trade.mjs",
+    "db:check": "node scripts/check-db.mjs",
     "db:merge-setup": "node scripts/setup-git.mjs",
     "postinstall": "node scripts/setup-git.mjs"
   },

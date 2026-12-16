@@ -20,11 +20,12 @@ export function tradeR(t) {
 // trade's own R (detail, export) is still shown as it is.
 export const R_MAX = 20;
 export function statR(t) {
+  if (t?.context?.suspect) return null; // engine.exitSuspect: not a result the market gave
   const r = tradeR(t);
   return r != null && Number.isFinite(r) && Math.abs(r) <= R_MAX ? r : null;
 }
 // Closed trades left out of the R statistics for an unbelievable R.
-export const rOutliers = (trades) => (trades ?? []).filter((t) => t?.status === 'closed' && tradeR(t) != null && statR(t) == null).length;
+export const rOutliers = (trades) => (trades ?? []).filter((t) => t?.status === 'closed' && !t.context?.suspect && tradeR(t) != null && statR(t) == null).length;
 
 const NOT_RECORDED = 'Not recorded';
 const NOT_TAGGED = 'Not journaled';

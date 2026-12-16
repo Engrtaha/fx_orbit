@@ -4,6 +4,27 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-17 — Guards on the shared trade book
+
+### Added
+
+- `npm run db:check`, run by CI on every push: fails on phantom-shaped rows
+  (exit over 20% from entry, beyond ±20R, flagged suspect, deleted id back).
+- A close more than 3 stop distances and over 1% from the last real price is
+  booked as SUSPECT: shown in History and the trade window, kept out of the
+  balance and the statistics.
+- The Signals instrument picker says when a pair is waiting for the feed or
+  has no fresh price (`engine.feedStatus`).
+- Portfolio, exposure and correlation count live signals as open positions,
+  like the Dashboard (`engine.openPositions`).
+- LICENSE: AGPL-3.0-or-later (the Pine runner, `pinets`, is AGPL).
+
+### Fixed
+
+- A tab left open across a `git pull` or a database fix re-sent its old copy
+  of a trade every 10 s and overwrote the newer one. Trades now carry their
+  version; the archive refuses an older one.
+
 ## 2026-12-17 — Dashboard counts live signals; npm run dev always stops first
 
 ### Changed

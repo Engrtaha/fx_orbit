@@ -113,11 +113,13 @@ describe('pages say what they count', () => {
 
 describe('pages render against seeded state', () => {
   it('Portfolio counts only the current account', async () => {
+    await import('../src/data/signalEngine'); // App.jsx loads it at startup: live signals count as open
     const t = text(await render('/portfolio', 'PortfolioPage'));
     expect(t).toContain('$137.25');            // 126 + 11.25 — the -$237.50 is before the start
     expect(t).not.toContain('237.50');
     expect(t).toContain('1W / 0L of 1 closed');
     expect(t).toContain('XAU/USD · +$11.25');  // best trade
+    expect(t).toContain('Open Trades 3'); // 2 trades + the live signal, as on the Dashboard
   });
 
   it('Dashboard shows the same balance as Portfolio', async () => {

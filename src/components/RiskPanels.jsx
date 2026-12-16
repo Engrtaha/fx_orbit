@@ -26,7 +26,7 @@ const riskUsd = (t) => {
   return Math.max(0, loss / pip) * (Number(t.lots) || 0) * engine.pipValueUsd(t.symbol);
 };
 
-const openTrades = () => engine.getTrades().filter((t) => t.status === 'open');
+const openTrades = () => engine.openPositions(); // live signals are positions too
 
 // Hourly bars of the live instruments (loaded on first use), for correlation.
 // The instruments you hold come first, so the same-bet check always covers them.

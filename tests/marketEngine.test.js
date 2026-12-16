@@ -6,7 +6,8 @@ const {
   engine, fmt, marketClosed, symbolMarketClosed, volatilityPips, TIMEFRAMES, CHART_TIMEFRAMES, barCloseIn, tfPeriodMs,
   findReversals, latestReversal, reversalAt,
 } = await import('../src/data/marketEngine.js');
-const { UNIVERSE, stopTradingForToday, resumeTrading } = await import('../src/data/settings.js');
+const { UNIVERSE, stopTradingForToday, resumeTrading, inAccount } = await import('../src/data/settings.js');
+const { statR } = await import('../src/utils/tradeStats.js');
 
 engine.start();
 clearInterval(engine.timer);
@@ -1460,5 +1461,44 @@ describe('limits and restored trades, edge cases', () => {
     const t = engine.getTrades().find((x) => x.id === 'T-AWAY');
     expect(t).toMatchObject({ status: 'closed', exitReason: 'SL Hit', exit: 3990 });
     engine.trades = [];
+  });
+});
+
+describe('suspect exits', () => {
+  it('books a close far from the feed price but keeps it out of the account and the statistics', () => {
+    engine.applyUniverse(['US100', 'XAU/USD']);
+    engine.setTvLive('XAU/USD', true);
+    const s = engine.getState('XAU/USD');
+    s.lastLiveMid = s.mid;
+    const far = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 20, tpPips: 40 });
+    engine.closeTrade(far, s.mid * 1.2, 'TP Hit');
+    expect(far.status).toBe('closed');
+    expect(far.context.suspect).toMatch(/from the market/);
+    expect(inAccount(far, {})).toBe(false);
+    expect(statR(far)).toBeNull();
+    const near = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 20, tpPips: 40 });
+    engine.closeTrade(near, near.tp, 'TP Hit');
+    expect(near.context?.suspect).toBeUndefined();
+    expect(inAccount(near, {})).toBe(true);
+    engine.trades = engine.trades.filter((t) => t !== far && t !== near);
+    s.lastLiveMid = null;
+    engine.markAllTv(true);
+  });
+});
+
+describe('feed status', () => {
+  it('says whether a symbol has a real, fresh price', () => {
+    const s = engine.getState('XAU/USD');
+    const saved = { mid: s.lastLiveMid, at: s.lastLiveAt };
+    s.lastLiveMid = null;
+    expect(engine.feedStatus(s)).toBe('waiting');
+    const mid = s.mid;
+    engine.applyTvTick('XAU/USD', { price: 3600 });
+    s.mid = mid;
+    expect(engine.feedStatus(s)).toBe('live');
+    s.lastLiveAt = Date.now() - 5 * 60e3;
+    expect(engine.feedStatus(s)).toBe('stale');
+    s.lastLiveMid = saved.mid;
+    s.lastLiveAt = saved.at;
   });
 });

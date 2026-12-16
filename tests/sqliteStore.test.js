@@ -50,6 +50,17 @@ describe('SQLite archive', () => {
     expect(t).toMatchObject({ status: 'closed', exit: 3010, pnl: 10 });
   });
 
+  it('refuses an older version of a trade (a tab left open across a fix or a pull)', async () => {
+    const closed = { id: 'T-VER', status: 'closed', exitReason: 'TP Hit', closedAt: 1760000200000 };
+    await db.saveTrades([trade({ ...closed, exit: 2384, pnl: 99, updatedAt: 1000 })]);
+    await db.saveTrades([trade({ ...closed, exit: 3010, pnl: 10, updatedAt: 2000 })]); // the fix
+    await db.saveTrades([trade({ ...closed, exit: 2384, pnl: 99, updatedAt: 1000 })]); // the stale tab
+    const t = (await db.loadTrades()).find((x) => x.id === 'T-VER');
+    expect(t).toMatchObject({ exit: 3010, pnl: 10, updatedAt: 2000 });
+    await db.saveTrades([trade({ ...closed, exit: 3011, pnl: 11, updatedAt: 3000 })]); // a newer edit still lands
+    expect((await db.loadTrades()).find((x) => x.id === 'T-VER').exit).toBe(3011);
+  });
+
   it('keeps the entry context and upgrades a file made before the column existed', async () => {
     await db.saveTrades([trade({ id: 'T-CTX', context: { setup: 'trend', sessions: ['London'] } })]);
     expect((await db.loadTrades()).find((t) => t.id === 'T-CTX').context).toEqual({ setup: 'trend', sessions: ['London'] });
@@ -98,7 +109,7 @@ describe('SQLite archive', () => {
     fs.rmSync(file);
     fs.renameSync(copy, file);
     await db.saveTrades([trade({ id: 'T-B2' })]);
-    expect((await db.loadTrades()).map((t) => t.id).sort()).toEqual(['T-A1', 'T-B2', 'T-CTX', 'T-STALE']);
+    expect((await db.loadTrades()).map((t) => t.id).sort()).toEqual(['T-A1', 'T-B2', 'T-CTX', 'T-STALE', 'T-VER']);
   });
 });
 

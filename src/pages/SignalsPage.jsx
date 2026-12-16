@@ -51,6 +51,9 @@ const strategyRulesFor = (d) => {
   };
 };
 
+// The instrument picker says when a pair has no real price to trade on.
+const FEED_NOTE = { live: '', stale: ' — no fresh price', waiting: ' — waiting for the feed' };
+
 export default function SignalsPage() {
   const [pairs, setPairs] = useState(() => engine.getSnapshot());
   const [settings, setSettings] = useState(() => loadSettings());
@@ -263,9 +266,10 @@ export default function SignalsPage() {
           <select className="sig-select" aria-label="Instrument" value={pair} onChange={(e) => { setPair(e.target.value); setResult(null); }}>
             {pairs.map((p) => {
               const shut = weekend && !p.alwaysOpen;
+              const feed = engine.feedStatus(engine.getState(p.symbol));
               return (
                 <option key={p.symbol} value={p.symbol} disabled={shut}>
-                  {p.symbol}{shut ? ' — market closed' : ''}
+                  {p.symbol}{shut ? ' — market closed' : FEED_NOTE[feed]}
                 </option>
               );
             })}

@@ -78,5 +78,7 @@ export function tradeShape(row) {
     maxHoldMs: row.max_hold_ms == null ? null : Number(row.max_hold_ms),
     context: parseJson(row.context),
     journal: parseJson(row.journal),
+    // The row's version: the browser sends it back, and an older copy is refused.
+    updatedAt: row.updated_at == null ? null : Number(row.updated_at),
   };
 }

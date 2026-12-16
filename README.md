@@ -464,6 +464,17 @@ runs; `backups/` is not committed). `npm run db:merge-file -- <file.db>` merges
 such a copy into `data/fxorbit.db` by the same rules as `git pull`: nothing is
 lost, the newer copy of a row wins.
 
+Each trade row carries its version (`updated_at`). A tab only bumps it when it
+changed the trade, and the archive refuses an older version, so a tab left open
+across a `git pull` or a fix cannot write its old copy back.
+
+`npm run db:check` (CI runs it on every push) fails on rows that look like the
+phantom trades of Nov-Dec 2026: an exit over 20% from the entry, a result beyond
+±20R on a trade this app booked, a close the engine flagged *suspect*, or a
+deleted id back in the book. A close more than 3 stop distances (and over 1%)
+from the last real price is booked but marked SUSPECT in History and kept out of
+the balance and the statistics until you delete it.
+
 Remove a bad trade for good (a browser tab that still holds it cannot write it back):
 
 ```bash
@@ -508,3 +519,9 @@ All optional. Set them before `npm run dev`.
 | `FXORBIT_LOCAL_DIR` | Where this machine's own files go: recorded order books, alerts, waiting orders (default `~/.cache/fxorbit`). |
 | `OLLAMA_BIN` / `OLLAMA_HOST` | Where `npm run dev` finds and serves Ollama for local AI. |
 | `FH_BASE` / `AV_BASE` / `FF_BASE` | Override the Finnhub, Alpha Vantage and ForexFactory URLs (for a proxy or a test server). Your news API key is sent to whatever `FH_BASE`/`AV_BASE` names, so only point them at a server you trust. |
+
+## Licence
+
+GNU Affero General Public License v3.0 or later (see [LICENSE](LICENSE)). The Pine
+Script runner (`pinets`) is AGPL, so the app that ships it is too: anyone you let use
+it over a network may ask for its source.

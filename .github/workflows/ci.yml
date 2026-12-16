@@ -37,6 +37,8 @@ jobs:
         run: npm ci && npm run build
         working-directory: server/vendor/Tradingview-API
       - run: npm run lint
+      # The shared database: phantom or damaged trades fail the push that brought them.
+      - run: npm run db:check
       - run: npm test
       - run: npm run build
 

@@ -404,6 +404,7 @@ export default function HistoryPage() {
                     <span className={`status-badge ${t.status === 'open' ? 'open' : t.pnl > 0 ? 'win' : 'loss'}`}>
                       {t.status === 'open' ? 'OPEN' : t.exitReason.toUpperCase()}
                     </span>
+                    {t.context?.suspect && <span className="status-badge loss" title={t.context.suspect}>SUSPECT</span>}
                   </td>
                   <td className="dim">{t.status === 'open' ? timeAgo(t.openedAt) : timeAgo(t.closedAt)}</td>
                 </tr>

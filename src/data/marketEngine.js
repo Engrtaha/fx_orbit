@@ -422,6 +422,15 @@ class MarketEngine {
   // live). s.tv alone is not enough: a higher-timeframe bar sets it before any
   // price arrives, while s.mid is still the catalog seed (gold 2384 against
   // ~3600), and signals then closed at the seed.
+  // What a symbol's price is worth, for the pages: 'live' (the feed sent one in
+  // the last 2 minutes), 'stale' (longer ago: market shut, feed dropped) or
+  // 'waiting' (none yet: s.mid is the catalog's starting price, and nothing
+  // opens or closes on it).
+  feedStatus(s) {
+    if (!(Number(s?.lastLiveMid) > 0)) return 'waiting';
+    return Date.now() - (Number(s.lastLiveAt) || 0) <= 120_000 ? 'live' : 'stale';
+  }
+
   lastLivePrice(s) {
     if (Number.isFinite(s?.lastLiveMid) && s.lastLiveMid > 0) return s.lastLiveMid;
     return s?.tv && s.declaredLive && s.liveTfs.size === 0 && Number.isFinite(s.mid) && s.mid > 0 ? s.mid : null;
@@ -605,6 +614,7 @@ class MarketEngine {
       const prev = s.liveCandle?.close;
       const last = deduped[deduped.length - 1];
       s.lastLiveMid = last.close;
+      s.lastLiveAt = Math.min(Date.now(), (last.time + 60) * 1000); // the bar's end
       s.dir = prev != null && last.close > prev ? 1 : last.close < prev ? -1 : 0;
       s.mid = last.close;
       // Re-anchor the day range to the real window; the seeded sim anchor
@@ -653,6 +663,7 @@ class MarketEngine {
     }
     s.liveTfs.add('1m');
     s.lastLiveMid = c.close;
+    s.lastLiveAt = Math.min(Date.now(), (c.time + 60) * 1000);
     this.foldLive(s, c.close, c.time, c.high, c.low, c.open, this.volumeDelta(s, c));
     const prev = s.liveCandle?.close;
     s.dir = prev != null && c.close > prev ? 1 : c.close < prev ? -1 : 0;
@@ -686,6 +697,7 @@ class MarketEngine {
     s.dir = tick.price > prev ? 1 : tick.price < prev ? -1 : 0;
     s.mid = tick.price;
     s.lastLiveMid = tick.price;
+    s.lastLiveAt = Date.now();
     s.dayHigh = Math.max(s.dayHigh, tick.price);
     s.dayLow = Math.min(s.dayLow, tick.price);
     s.spark.push(tick.price);
@@ -951,6 +963,11 @@ class MarketEngine {
     if (settings.leakGuard === false) return null;
     const context = { ...this.entryContext(this.states.get(symbol)), ...(source === 'AI Signal' ? { setup: 'momentum' } : {}) };
     return leakMatching(this.leaks().leaks, { symbol, side, source, status: 'open', openedAt: this.now(), context });
+  }
+
+  // Everything open: trades plus live signals, which the pages show as one book.
+  openPositions() {
+    return [...this.trades.filter((t) => t.status === 'open'), ...(this.activeSignalPositions?.() ?? [])];
   }
 
   hasOpenTrade(symbol) {
@@ -1345,6 +1362,8 @@ class MarketEngine {
     t.status = 'closed';
     t.exit = exit;
     t.closedAt = this.now();
+    const suspect = this.exitSuspect(t, exit);
+    if (suspect) t.context = { ...t.context, suspect };
     const { pips, pnl } = this.pnlAt(t, exit);
     // Overnight financing for every rollover the trade was held over, as the
     // backtest charges it (costs.js); nothing for instruments it does not model.
@@ -1365,6 +1384,19 @@ class MarketEngine {
     this.onTradeEvent?.('trade_closed', t);
     if (t.source === 'Strategy' && t.strategyId) this.forwardCheck(t.strategyId);
     if (t.source === 'AI Signal') this.autoTradeCheck(t.symbol);
+  }
+
+  // A close the market cannot explain (the 83 phantom trades of Nov-Dec 2026):
+  // an exit more than 3 stop distances, and over 1%, from the last price the
+  // feed sent. Such a trade is booked but kept out of the account and the
+  // statistics (settings.inAccount, tradeStats.statR) until someone looks.
+  exitSuspect(t, exit) {
+    const ref = this.lastLivePrice(this.states.get(t.symbol));
+    // A flat close (at entry) moves no money, whatever the price.
+    if (ref == null || !Number.isFinite(Number(exit)) || Number(exit) === Number(t.entry)) return null;
+    const risk = Math.abs(Number(t.entry) - Number(t.context?.initialSl ?? t.sl)) || 0;
+    const off = Math.abs(Number(exit) - ref);
+    return off > Math.max(3 * risk, ref * 0.01) ? `exit ${exit} was ${(off / ref * 100).toFixed(1)}% from the market (${ref})` : null;
   }
 
   // Switches auto-trade off on an instrument where it clearly loses: judged in R
@@ -1482,6 +1514,9 @@ class MarketEngine {
       // Captured by saveSignal when the signal was booked, not now at its close.
       context: outcome.context ?? null,
     };
+    // Only when it closed just now: an outcome booked later is far from today's price.
+    const suspect = this.now() - trade.closedAt < 60e3 ? this.exitSuspect(trade, trade.exit) : null;
+    if (suspect) trade.context = { ...trade.context, suspect };
     this.trades.unshift(trade);
     this.tradesVersion += 1;
     this.emit();
