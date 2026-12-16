@@ -19,10 +19,12 @@ on:
     - cron: '17 1 * * *' # 01:17 UTC
   workflow_dispatch:
 
-# A newer push makes the older Mac run pointless.
+# One Mac run at a time. A run that started always finishes (a Mac runner can
+# wait 10+ minutes to start, so cancelling meant no run ever finished); of the
+# runs waiting behind it, only the newest is kept.
 concurrency:
   group: macos-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
