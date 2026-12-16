@@ -4,7 +4,7 @@
 
 ```bash
 npm run dev     # Vite on :5173 + TradingView bridge on :5178
-npm run stop    # ends a copy that is still running (npm run dev offers this too)
+npm run stop    # ends a copy that is still running (npm run dev does this first)
 ```
 
 First run after a clone: the bridge imports the bundled TradingView library from

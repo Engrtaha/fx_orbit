@@ -8,6 +8,7 @@ import { Link } from 'react-router-dom';
 import { DollarSign, TrendingUp, Percent, Target } from 'lucide-react';
 import { KILL_ZONES, SESSIONS, SESSION_INFO, engine, fmt, hourLabel, killZoneUtc } from '../data/marketEngine';
 import { loadSettings, subscribeSettings, accountBalance, inAccount } from '../data/settings';
+import { activeSignals, subscribeSignals } from '../data/signalEngine';
 
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -36,6 +37,8 @@ function computeStats(settings = loadSettings()) {
     wins,
     losses: closed.length - wins,
     open: trades.filter((t) => t.status === 'open').length,
+    // A live signal is a position too; it joins the book only when it closes.
+    signals: activeSignals().length,
     netPnl: +netPnl.toFixed(2),
     weekPnl: +thisWeek.reduce((a, t) => a + t.pnl, 0).toFixed(2),
     daily,
@@ -60,10 +63,11 @@ export default function DashboardPage() {
       setStats(computeStats());
     });
     const unsubSettings = subscribeSettings((next) => { setSettings(next); setStats(computeStats(next)); });
+    const unsubSignals = subscribeSignals(() => setStats(computeStats()));
     const t = setInterval(() => setNow(new Date()), 1000);
     // "This week" rolls over at Sunday 00:00 UTC with no trade event to tell it.
     const roll = setInterval(() => setStats(computeStats()), 60_000);
-    return () => { unsub(); unsubSettings(); clearInterval(t); clearInterval(roll); };
+    return () => { unsub(); unsubSettings(); unsubSignals(); clearInterval(t); clearInterval(roll); };
   }, []);
 
   const balance = accountBalance(settings, stats.netPnl);
@@ -107,7 +111,8 @@ export default function DashboardPage() {
         <div className="dash-stat rise" style={{ animationDelay: '120ms' }}>
           <div className="stat-ic amber"><Target size={18} /></div>
           <div className="k">Open Trades</div>
-          <div className="v">{stats.open}</div>
+          <div className="v">{stats.open + stats.signals}</div>
+          {stats.signals > 0 && <div className="k">{stats.signals} on signals</div>}
         </div>
       </div>
 

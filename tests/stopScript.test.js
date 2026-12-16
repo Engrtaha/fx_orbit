@@ -35,10 +35,6 @@ describe('npm run stop', () => {
     kids.push(p);
     await new Promise((r) => { p.stdout.once('data', r); });
     const env = { TV_PORT: String(port), FXORBIT_WEB_PORT: '5998' };
-    const asked = await run(env, ['--ask']); // a tool started it: nobody to ask, so nothing is closed
-    expect(asked.code).toBe(1);
-    expect(asked.out).toContain('already running');
-    expect(p.exitCode).toBeNull();
     const gone = new Promise((r) => { p.on('close', r); });
     const r = await run(env);
     expect(r.out).toContain('FX Orbit stopped');
@@ -51,7 +47,7 @@ describe('npm run stop', () => {
     const s = http.createServer((q, r) => r.end('something else'));
     await new Promise((r) => { s.listen(port + 1, '127.0.0.1', r); });
     kids.push({ kill: () => s.close() });
-    const r = await run({ TV_PORT: String(port + 1), FXORBIT_WEB_PORT: '5998' }, ['--ask']);
+    const r = await run({ TV_PORT: String(port + 1), FXORBIT_WEB_PORT: '5998' });
     expect(r.out).toContain('another program');
     expect(r.code).toBe(1);
     expect(s.listening).toBe(true);

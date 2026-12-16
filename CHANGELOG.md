@@ -4,6 +4,19 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-17 — Dashboard counts live signals; npm run dev always stops first
+
+### Changed
+
+- `npm run dev` stops a running FX Orbit before it starts, every time, without
+  asking. A port held by another program still stops it with a message.
+
+### Fixed
+
+- The Dashboard's Open Trades showed 0 while signals were live: a signal joins
+  the trade book only when it closes. It now counts live signals too and says
+  how many.
+
 ## 2026-12-17 — No trade opens or closes at the starting price
 
 ### Fixed

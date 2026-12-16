@@ -7,7 +7,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "predev": "node scripts/check-deps.mjs && node scripts/stop.mjs --ask",
+    "predev": "node scripts/check-deps.mjs && node scripts/stop.mjs",
     "stop": "node scripts/stop.mjs",
     "dev": "concurrently -k -n web,tv,ai -c blue,magenta,green \"npm:dev:web\" \"npm:dev:tv\" \"npm:dev:ai\"",
     "dev:web": "vite",

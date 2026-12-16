@@ -123,7 +123,8 @@ describe('pages render against seeded state', () => {
   it('Dashboard shows the same balance as Portfolio', async () => {
     const t = text(await render('/', 'DashboardPage'));
     expect(t).toContain('$137.25');
-    expect(t).toContain('Open Trades 2');
+    expect(t).toContain('Open Trades 3'); // 2 trades + the live signal
+    expect(t).toContain('1 on signals');
   });
 
   it('History still lists every archived trade', async () => {

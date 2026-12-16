@@ -1,14 +1,12 @@
 // ── npm run stop, and the check before npm run dev ──────────────────────────
 // Two copies of the app cannot run at once (both need ports 5173 and 5178), and
 // the second used to die with a page of errors. `npm run stop` ends the running
-// copy; before `npm run dev` (--ask) it offers to, or, started by a tool with
-// nobody to ask, says what is running and stops there.
+// copy, and npm run dev runs it first every time (predev).
 //
 // A port is only ever freed when FX Orbit itself answers on it: anything else
 // listening there is named and left alone.
 
 import { execFileSync } from 'node:child_process';
-import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 
 const WIN = process.platform === 'win32';
@@ -90,25 +88,14 @@ export async function findRunning({ web = Number(process.env.FXORBIT_WEB_PORT ||
 }
 
 async function main() {
-  const ask = process.argv.includes('--ask');
   const found = await findRunning();
   const other = found.filter((c) => !c.ours);
   const ours = found.filter((c) => c.ours);
   for (const c of other) console.log(`Port ${c.port} (${c.what}) is used by another program (process ${c.pids.join(', ') || 'unknown'}). Close it first; it was left alone.`);
+  // A port held by another program fails npm run dev before it starts.
   if (!ours.length) {
-    if (!ask && !other.length) console.log('FX Orbit is not running.');
-    return ask && other.length ? 1 : 0;
-  }
-  if (ask) {
-    console.log(`FX Orbit is already running (${ours.map((c) => `${c.what} on port ${c.port}`).join(', ')}).`);
-    if (!process.stdin.isTTY) {
-      console.log('Open http://127.0.0.1:5173 to use it, or run "npm run stop" first to start it again.');
-      return 1;
-    }
-    const rl = createInterface({ input: process.stdin, output: process.stdout });
-    const reply = (await rl.question('Close it and start again? [Y/n] ')).trim().toLowerCase();
-    rl.close();
-    if (reply && !reply.startsWith('y')) return 1;
+    if (!other.length) console.log('FX Orbit is not running.');
+    return other.length ? 1 : 0;
   }
   const procs = processes();
   for (const pid of new Set(ours.flatMap((c) => c.pids).map((p) => topOf(p, procs)))) await end(pid, procs);
