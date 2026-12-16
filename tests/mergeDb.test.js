@@ -19,7 +19,8 @@ const read = (file) => {
   const db = new DatabaseSync(file, { readOnly: true });
   const out = {
     trades: Object.fromEntries(db.prepare('SELECT id, status FROM trade_history ORDER BY id').all().map((r) => [r.id, r.status])),
-    news: db.prepare('SELECT id FROM news_items ORDER BY id').all().map((r) => r.id),
+    // Headlines stay in each machine's own cache (data/news.db), never in this file.
+    news: db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'news_items'").get() ? db.prepare('SELECT id FROM news_items ORDER BY id').all().map((r) => r.id) : [],
     deleted: db.prepare('SELECT id FROM deleted_trades ORDER BY id').all().map((r) => r.id),
   };
   db.close();
@@ -27,7 +28,6 @@ const read = (file) => {
 };
 const sql = (file, text) => { const d = new DatabaseSync(file); d.exec(text); d.close(); };
 const ins = (id, status, updated) => `INSERT OR REPLACE INTO trade_history (id, symbol, side, status, updated_at) VALUES ('${id}', 'XAU/USD', 'BUY', '${status}', ${updated});`;
-const head = (id) => `INSERT INTO news_items (id, time, title, saved_at) VALUES ('${id}', 1, '${id}', 1);`;
 
 // The base is written by the app's own store, so its schema is the real one.
 beforeAll(async () => {
@@ -100,18 +100,18 @@ describe('database merge driver', () => {
     expect(ids).toContain('T-BASE');
   });
 
-  it('keeps both sides: new trades, headlines, closes and deletions', async () => {
+  it('keeps both sides: new trades, closes and deletions (headlines are not shared)', async () => {
     const ours = path.join(dir, 'ours.db');
     const theirs = path.join(dir, 'theirs.db');
     fs.copyFileSync(base, ours);
     fs.copyFileSync(base, theirs);
-    sql(ours, `${ins('T-OURS', 'open', 5)} ${head('N-OURS')}
+    sql(ours, `${ins('T-OURS', 'open', 5)}
       INSERT INTO deleted_trades (id, deleted_at, reason) VALUES ('T-BASE', 1, 'bad fill'); DELETE FROM trade_history WHERE id = 'T-BASE';`);
-    sql(theirs, `${ins('T-THEIRS', 'open', 5)} ${ins('T-BOTH', 'closed', 1)} ${head('N-THEIRS')}`);
+    sql(theirs, `${ins('T-THEIRS', 'open', 5)} ${ins('T-BOTH', 'closed', 1)}`);
     mergeDb(ours, theirs);
     expect(read(ours)).toEqual({
       trades: { 'T-BOTH': 'closed', 'T-OURS': 'open', 'T-THEIRS': 'open' }, // T-BASE stays deleted
-      news: ['N-BASE', 'N-OURS', 'N-THEIRS'],
+      news: [], // saveNewsItems wrote N-BASE to the news cache, not the shared file
       deleted: ['T-BASE'],
     });
     expect(store).toBeTruthy();
@@ -132,13 +132,13 @@ describe('database merge driver', () => {
     git('commit', '-qm', 'base');
     git('checkout', '-qb', 'student');
     const edit = (sql) => { const d = new DatabaseSync(db); d.exec(sql); d.close(); };
-    edit(head('N-STUDENT'));
+    edit(ins('T-STUDENT', 'open', 5));
     git('commit', '-qam', 'student');
     git('checkout', '-q', 'main');
-    edit(head('N-TEACHER'));
+    edit(ins('T-TEACHER', 'open', 6));
     git('commit', '-qam', 'teacher');
     git('merge', '-q', '--no-edit', 'student');
-    expect(read(db).news).toEqual(['N-BASE', 'N-STUDENT', 'N-TEACHER']);
+    expect(Object.keys(read(db).trades)).toEqual(expect.arrayContaining(['T-STUDENT', 'T-TEACHER', 'T-BASE']));
   });
 
   it('keeps the newer copy of each drawing, so a delete on either side stays deleted', () => {

@@ -666,6 +666,11 @@ describe('a signal is a paper trade from the start', () => {
     const t = engine.getTrades().find((x) => x.id === sig.id);
     expect(t).toMatchObject({ status: 'open', source: 'Trade Signal', side: 'BUY', entry: sig.entry, sl: sig.sl, tp: sig.tp });
     expect(engine.openPositions().filter((p) => p.symbol === 'US100')).toHaveLength(1);
+    const was = engine.machine;
+    engine.machine = 'M-SIG'; // an id now known, the trade from before owners
+    await mod.tickSignals();
+    expect(t.context.machine).toBe('M-SIG'); // the machine holding the signal owns its trade
+    engine.machine = was;
     const booked = engine.getTrades().length;
     engine.applyTvTick('US100', { price: sig.tp });
     await settle();

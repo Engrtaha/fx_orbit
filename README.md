@@ -440,7 +440,7 @@ Claude Desktop (`claude_desktop_config.json`):
 
 ## Shared database (SQLite, in the repo)
 
-Trade history and the news archive live in **`data/fxorbit.db`**, a SQLite file
+Trade history, drawings and journals live in **`data/fxorbit.db`**, a SQLite file
 committed with the repo, so everyone who clones it works from the same history.
 It uses Node's built-in `node:sqlite` (Node 22.13 or newer); there is no database
 server to install.
@@ -459,7 +459,10 @@ using it. That keeps merges small.
 If you pull while the app is running, reload the browser page afterwards. The page
 keeps its own copy of the trade book and would save that copy back over what you
 pulled. Trade ids are `T-` + time + random, so two machines never mint the same id.
-The news archive keeps the newest 5000 items.
+Headlines are not shared: each machine keeps its own news cache in `data/news.db`
+(not committed; newest 5000 items, high-impact calendar events kept for backtests).
+A shared file from before this has its news moved there on the bridge's first open.
+`npm run db:sync` saves a copy to `backups/` before every merge and keeps the newest 10.
 
 **Keep two machines the same:** `npm run db:sync` on either one commits its
 `data/fxorbit.db` (that file only), pulls and merges the other side's row by row,

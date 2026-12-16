@@ -1,4 +1,5 @@
 // ── npm run db:sync: this machine's database and the other's, made the same ─
+// 0. Backs it up to backups/ (the newest 10 are kept).
 // 1. Commits data/fxorbit.db if it changed (that file only: other work, staged
 //    or not, is left as it is).
 // 2. Pulls. Git merges the two databases row by row (scripts/merge-db.mjs, the
@@ -14,7 +15,7 @@
 // git's own credentials.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync, mkdirSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import os from 'node:os';
 import path from 'node:path';
@@ -55,6 +56,23 @@ function stagedIsWhole() {
   }
 }
 
+// A copy of this machine's book before anything is merged into it, in backups/
+// (not committed); the newest KEEP stay. A bad merge is undone by copying one back.
+const KEEP = 10;
+function backup() {
+  const dir = path.join(root, 'backups');
+  mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const file = path.join(dir, `fxorbit-before-sync-${stamp}.db`);
+  if (!existsSync(file)) { // two syncs in one second share a copy
+    const db = new DatabaseSync(path.join(root, DB), { readOnly: true });
+    try { db.prepare('VACUUM INTO ?').run(file); } finally { db.close(); } // a consistent copy, even mid-write
+  }
+  const old = readdirSync(dir).filter((f) => /^fxorbit-before-sync-.*\.db$/.test(f)).sort().slice(0, -KEEP);
+  for (const f of old) rmSync(path.join(dir, f), { force: true });
+  return file;
+}
+
 function pushEnv() {
   const pat = envKey('MANSOOR_PAT'); // none: git's own credentials
   if (!pat) return process.env;
@@ -76,6 +94,9 @@ async function main() {
   if (!git(['config', 'merge.fxorbit-db.driver']).stdout.trim()) {
     spawnSync(process.execPath, ['scripts/setup-git.mjs'], { cwd: root, stdio: 'inherit' });
   }
+
+  const saved = backup();
+  console.log(`Backup: ${path.relative(root, saved)}`);
 
   if (git(['diff', '--quiet', 'HEAD', '--', DB]).status === 1) {
     let whole = false;

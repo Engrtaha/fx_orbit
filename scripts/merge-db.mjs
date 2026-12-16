@@ -2,11 +2,12 @@
 // Git merge driver for the shared SQLite archive (data/fxorbit.db).
 //
 // Git cannot merge a binary file: when both collaborators commit the database,
-// one side's new trades and headlines would be lost. Git runs this instead
+// one side's new trades would be lost. Git runs this instead
 // (see .gitattributes and `npm run db:merge-setup`) with
 //   %O = common ancestor, %A = ours (the result is written here), %B = theirs
 // and it combines the two:
-//   - news_items: every headline from either side (same id = same item);
+//   - news_items: not merged (each machine keeps its own news cache, data/news.db;
+//     the bridge moves any left in this file there);
 //   - deleted_trades: tombstones from either side, and their trades removed;
 //   - trade_comments, trade_shots: every row from either side;
 //   - chart_drawings: every drawing; one on both sides keeps the newer row
@@ -37,17 +38,13 @@ export function mergeDb(ours, theirs) {
     // the tombstone table) existed would otherwise drop theirs' values for it,
     // or fail the merge outright.
     db.exec('CREATE TABLE IF NOT EXISTS main.deleted_trades (id TEXT PRIMARY KEY, deleted_at INTEGER NOT NULL, reason TEXT)');
-    for (const table of ['news_items', 'trade_history']) {
+    for (const table of ['trade_history']) {
       if (!has(table)) continue;
       const mine = new Set(cols('main', table));
       if (!mine.size) continue;
       for (const c of db.prepare(`PRAGMA theirs.table_info(${table})`).all()) {
         if (!mine.has(c.name)) db.exec(`ALTER TABLE main.${table} ADD COLUMN ${q(c.name)} ${c.type || ''}`);
       }
-    }
-    if (has('news_items')) {
-      const c = shared('news_items').map(q).join(', ');
-      db.exec(`INSERT OR IGNORE INTO main.news_items (${c}) SELECT ${c} FROM theirs.news_items`);
     }
     // Comments and screenshots are only ever added: keep every row from both sides.
     for (const table of ['trade_comments', 'trade_shots']) {

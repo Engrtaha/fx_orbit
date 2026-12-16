@@ -39,3 +39,6 @@ telegram features checking.pdf
 backups/
 # Serena (code assistant) project cache
 .serena/
+# This machine's news cache (server/db/sqlite.js NEWS_DB_FILE): never shared
+data/news.db
+data/news.db-journal

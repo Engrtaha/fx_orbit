@@ -129,8 +129,13 @@ describe('the archive file replaced under the tab', () => {
       if (String(url).includes('/api/trades/deleted')) return json({ ok: true, ids: deleted });
       return json({ ok: true, trades: archive, file, machine: 'M-1' });
     }));
+    archive.push(row('T-SIG', { source: 'Trade Signal' }));
     await hydrateTrades();
     expect(engine.machine).toBe('M-1');
+    // Open and from before owners: taken here, except a signal's (its signal decides).
+    expect(engine.getTrades().find((t) => t.id === 'T-R1').context).toMatchObject({ machine: 'M-1' });
+    expect(engine.getTrades().find((t) => t.id === 'T-SIG').context?.machine).toBeUndefined();
+    archive.pop();
     engine.getTrades().find((t) => t.id === 'T-R3').updatedAt = 900; // this tab changed it since
     // The other machine closed T-R1, opened T-R4, deleted T-R2; git put that file in place.
     archive = [row('T-R1', { status: 'closed', exit: 3020, pips: 200, pnl: 20, exitReason: 'TP Hit', closedAt: 5, updatedAt: 200 }), row('T-R3', { updatedAt: 600, sl: 1 }), row('T-R4', { updatedAt: 300 })];

@@ -69,6 +69,14 @@ describe('npm run db:sync', () => {
     expect(sync(a).code).toBe(0);
     expect(ids(a)).toEqual(['T-A1', 'T-A2', 'T-B1']);
     expect(sync(a).out).toMatch(/In sync/);
+    // A copy before every sync, the newest 10 kept.
+    const backups = path.join(a, 'backups');
+    for (let k = 0; k < 12; k++) fs.writeFileSync(path.join(backups, `fxorbit-before-sync-20000101-0000${String(k).padStart(2, '0')}.db`), '');
+    expect(sync(a).code).toBe(0);
+    const kept = fs.readdirSync(backups).filter((f) => f.startsWith('fxorbit-before-sync-'));
+    expect(kept).toHaveLength(10);
+    expect(kept.some((f) => !f.startsWith('fxorbit-before-sync-2000'))).toBe(true); // today's is among them
+    expect(ids(a)).toEqual(['T-A1', 'T-A2', 'T-B1']);
 
     // npm run dev's --auto: nothing unless FXORBIT_AUTO_SYNC=1.
     const head = (dir) => git(dir, 'rev-parse', 'HEAD').trim();

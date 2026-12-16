@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fxorbit-sqlite-'));
 const file = path.join(dir, 'fxorbit.db');
@@ -87,13 +87,46 @@ describe('SQLite archive', () => {
       updated_at INTEGER NOT NULL)`);
     raw.close();
     process.env.FXORBIT_DB_FILE = old;
-    const { vi } = await import('vitest');
+
     vi.resetModules();
     const fresh = await import('../server/db/sqlite.js');
     expect(await fresh.saveTrades([trade({ id: 'T-OLD', context: { setup: 'news' } })])).toBe(1);
     expect((await fresh.loadTrades())[0].context).toEqual({ setup: 'news' });
     process.env.FXORBIT_DB_FILE = file;
     await db.saveTrades([trade({ id: 'T-CTX' })]); // back to the main test file
+  });
+
+  it('moves headlines out of a shared file from before the news cache', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const sub = fs.mkdtempSync(path.join(dir, 'old-news-'));
+    const shared = path.join(sub, 'fxorbit.db');
+    const raw = new DatabaseSync(shared);
+    raw.exec(`CREATE TABLE news_items (id TEXT PRIMARY KEY, kind TEXT, feed TEXT, time INTEGER NOT NULL, title TEXT NOT NULL, saved_at INTEGER NOT NULL);
+      INSERT INTO news_items (id, kind, feed, time, title, saved_at) VALUES ('N-OLD', 'event', 'calendar', 1760000000, 'CPI', 1);`);
+    raw.close();
+    process.env.FXORBIT_DB_FILE = shared;
+    vi.resetModules();
+    const fresh = await import('../server/db/sqlite.js');
+    try {
+      await fresh.initDb();
+      const check = new DatabaseSync(shared, { readOnly: true });
+      const left = check.prepare("SELECT 1 FROM sqlite_master WHERE name = 'news_items'").get();
+      check.close();
+      expect(left).toBeUndefined();
+      expect(fresh.NEWS_DB_FILE).toBe(path.join(sub, 'news.db'));
+      expect((await fresh.recentNews({ limit: 5 })).map((n) => n.id)).toEqual(['N-OLD']);
+      // A row the cache cannot take (no saved_at): the table stays, nothing is lost.
+      const bad = new DatabaseSync(shared);
+      bad.exec(`CREATE TABLE news_items (id TEXT PRIMARY KEY, time INTEGER NOT NULL, title TEXT NOT NULL);
+        INSERT INTO news_items (id, time, title) VALUES ('N-BAD', 1, 'x');`);
+      bad.close();
+      expect(await fresh.tradeCount()).toBe(0); // the archive still answers
+      const after = new DatabaseSync(shared, { readOnly: true });
+      expect(after.prepare('SELECT count(*) AS n FROM news_items').get().n).toBe(1);
+      after.close();
+    } finally {
+      process.env.FXORBIT_DB_FILE = file;
+    }
   });
 
   it('leaves the file untouched when an upsert changes nothing', async () => {

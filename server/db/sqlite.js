@@ -1,7 +1,7 @@
 // ── SQLite archive (data/fxorbit.db, committed with the repo) ────────────────
 // The bridge's only store: the database is one file in the working tree, so every
-// collaborator gets the same trade history and news archive through git — no
-// database server to install or share. ./store.js re-exports it. Uses Node's
+// collaborator gets the same trade history through git — no database server to
+// install or share. The news cache is a second, local file (NEWS_DB_FILE). ./store.js re-exports it. Uses Node's
 // built-in node:sqlite (Node >= 22.13).
 //
 // Git cannot merge a binary file. Two people who both trade and both commit get
@@ -20,7 +20,11 @@ import { COLS, newsRow } from './news.js';
 
 export const DB_FILE = process.env.FXORBIT_DB_FILE
   || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../data/fxorbit.db');
-// shortcut: keeps the newest 5000 news items so the committed file stays small;
+// The news cache: this machine's own, never committed (data/news.db is in
+// .gitignore). Each machine fetches its own headlines; sharing them made the
+// committed file mostly news, re-committed whole on every sync.
+export const NEWS_DB_FILE = process.env.FXORBIT_NEWS_DB_FILE || path.join(path.dirname(DB_FILE), 'news.db');
+// shortcut: keeps the newest 5000 news items so the news cache stays small;
 // raise it if older headlines matter.
 export const MAX_NEWS = 5000;
 
@@ -50,30 +54,6 @@ CREATE TABLE IF NOT EXISTS trade_history (
 );
 CREATE INDEX IF NOT EXISTS trade_history_opened_idx ON trade_history (opened_at DESC);
 CREATE INDEX IF NOT EXISTS trade_history_status_idx ON trade_history (status);
-
-CREATE TABLE IF NOT EXISTS news_items (
-  id         TEXT PRIMARY KEY,
-  kind       TEXT,
-  feed       TEXT,
-  time       INTEGER NOT NULL,
-  title      TEXT NOT NULL,
-  summary    TEXT,
-  url        TEXT,
-  source     TEXT,
-  impact     TEXT,
-  sentiment  TEXT,
-  confidence INTEGER,
-  currencies TEXT,  -- JSON array
-  topics     TEXT,  -- JSON array
-  currency   TEXT,
-  actual     TEXT,
-  estimate   TEXT,
-  previous   TEXT,
-  unit       TEXT,
-  saved_at   INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS news_items_time_idx ON news_items (time DESC);
-CREATE INDEX IF NOT EXISTS news_items_feed_idx ON news_items (feed);
 
 -- A mentor's or trader's comments on a trade, and chart screenshots (JPEG data
 -- URLs, downscaled and capped by the bridge). Rows are only ever added, so a
@@ -149,6 +129,31 @@ const TRADE_COLS = FIELDS.map((f) => f.col);
 const TRADE_UPSERT = upsertSql('trade_history', TRADE_COLS, 'updated_at', ', updated_at = excluded.updated_at', ['context', 'journal'],
   " AND NOT (trade_history.status = 'closed' AND excluded.status = 'open') AND excluded.updated_at > trade_history.updated_at");
 // saved_at is the first time the desk saw the item, so an update never touches it.
+const NEWS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS news_items (
+  id         TEXT PRIMARY KEY,
+  kind       TEXT,
+  feed       TEXT,
+  time       INTEGER NOT NULL,
+  title      TEXT NOT NULL,
+  summary    TEXT,
+  url        TEXT,
+  source     TEXT,
+  impact     TEXT,
+  sentiment  TEXT,
+  confidence INTEGER,
+  currencies TEXT,  -- JSON array
+  topics     TEXT,  -- JSON array
+  currency   TEXT,
+  actual     TEXT,
+  estimate   TEXT,
+  previous   TEXT,
+  unit       TEXT,
+  saved_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS news_items_time_idx ON news_items (time DESC);
+CREATE INDEX IF NOT EXISTS news_items_feed_idx ON news_items (feed);
+`;
 const NEWS_UPSERT = upsertSql('news_items', COLS, 'saved_at', '');
 // High-impact calendar events are never pruned (~250 a year): backtests read
 // them to pause entries around releases the way live trading does.
@@ -184,6 +189,7 @@ function withDb(fn) {
     db = new DatabaseSync(DB_FILE);
     db.exec(`PRAGMA journal_mode = DELETE; PRAGMA busy_timeout = 3000; ${SCHEMA}`);
     migrate(db);
+    try { moveNewsOut(db); } catch (err) { console.warn(`[db] news left in place — ${err.message}`); } // never costs the trade archive
     const out = fn(db);
     status = 'up';
     return out;
@@ -194,6 +200,46 @@ function withDb(fn) {
   } finally {
     try { db?.close(); } catch { /* already closed */ }
   }
+}
+
+// The news cache, opened like the trade archive (per call, then closed).
+function withNewsDb(fn) {
+  let db = null;
+  try {
+    fs.mkdirSync(path.dirname(NEWS_DB_FILE), { recursive: true });
+    db = new DatabaseSync(NEWS_DB_FILE);
+    db.exec(`PRAGMA journal_mode = DELETE; PRAGMA busy_timeout = 3000; ${NEWS_SCHEMA}`);
+    return fn(db);
+  } catch (err) {
+    console.warn(`[db] news cache unavailable — ${err.message}`);
+    return null;
+  } finally {
+    try { db?.close(); } catch { /* already closed */ }
+  }
+}
+
+// A shared file from before the news moved out (or merged from one) still holds
+// news_items: its rows go to this machine's cache, the table goes, and the file
+// is compacted, so the next commit carries only the shared book.
+function moveNewsOut(db) {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'news_items'").get()) return;
+  withNewsDb(() => null); // the cache and its table exist before rows go in
+  const cols = db.prepare('PRAGMA table_info(news_items)').all().map((c) => `"${c.name}"`).filter((c) => [...COLS, 'saved_at'].includes(c.slice(1, -1))).join(', ');
+  db.prepare('ATTACH DATABASE ? AS news').run(NEWS_DB_FILE);
+  let kept;
+  try {
+    // Plain INSERT for new ids: OR IGNORE would also skip a row that breaks a
+    // NOT NULL column, and the drop below would lose it.
+    if (cols) db.exec(`INSERT INTO news.news_items (${cols}) SELECT ${cols} FROM main.news_items WHERE id NOT IN (SELECT id FROM news.news_items)`);
+    const missing = db.prepare('SELECT count(*) AS n FROM main.news_items WHERE id NOT IN (SELECT id FROM news.news_items)').get().n;
+    kept = missing === 0;
+  } finally {
+    db.exec('DETACH DATABASE news');
+  }
+  if (!kept) throw new Error('news rows did not all reach the news cache; the shared file keeps them');
+  db.exec('DROP TABLE main.news_items');
+  db.exec('VACUUM');
+  console.log(`[db] news moved to this machine's cache (${NEWS_DB_FILE}); ${DB_FILE} keeps the shared book only`);
 }
 
 function inTransaction(d, fn) {
@@ -277,7 +323,7 @@ export async function saveNewsItems(items) {
   const valid = (items ?? []).filter((i) => i?.id && i.title && i.time);
   if (!valid.length) return 0;
   const now = Date.now();
-  return withDb((d) => {
+  return withNewsDb((d) => {
     const stmt = d.prepare(NEWS_UPSERT);
     inTransaction(d, () => {
       for (const item of valid) {
@@ -302,7 +348,7 @@ export async function recentNews({ limit = 100, feed = null, currency = null, im
     params.push(String(currency).toUpperCase());
   }
   params.push(Math.min(1000, Math.max(1, Number(limit) || 100)));
-  const rows = withDb((d) => d.prepare(
+  const rows = withNewsDb((d) => d.prepare(
     `SELECT * FROM news_items${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY time DESC LIMIT ?`,
   ).all(...params));
   return (rows ?? []).map((r) => ({
@@ -317,7 +363,7 @@ export async function recentNews({ limit = 100, feed = null, currency = null, im
 // the latest pull no longer lists: the old times of rescheduled events.
 export async function pruneCalendar(prefix, keepIds, from, to) {
   const keep = new Set(keepIds);
-  return withDb((d) => {
+  return withNewsDb((d) => {
     const rows = d.prepare("SELECT id FROM news_items WHERE kind = 'event' AND id LIKE ? AND time BETWEEN ? AND ?")
       .all(`${prefix}%`, from, to);
     const gone = rows.map((r) => r.id).filter((id) => !keep.has(id));
@@ -329,7 +375,7 @@ export async function pruneCalendar(prefix, keepIds, from, to) {
 }
 
 export async function newsCount() {
-  return withDb((d) => d.prepare('SELECT count(*) AS n FROM news_items').get().n) ?? 0;
+  return withNewsDb((d) => d.prepare('SELECT count(*) AS n FROM news_items').get().n) ?? 0;
 }
 
 // ── Comments and screenshots on a trade (mentor review) ─────────────────────

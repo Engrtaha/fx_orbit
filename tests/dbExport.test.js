@@ -12,12 +12,12 @@ const make = (file, rows) => {
   const db = new DatabaseSync(file);
   db.exec('CREATE TABLE news_items (id TEXT PRIMARY KEY, time INTEGER, title TEXT, saved_at INTEGER)');
   db.exec('CREATE TABLE trade_history (id TEXT PRIMARY KEY, symbol TEXT, side TEXT, status TEXT, updated_at INTEGER)');
-  for (const id of rows) db.exec(`INSERT INTO news_items (id, time, title, saved_at) VALUES ('${id}', 1, '${id}', 1)`);
+  for (const id of rows) db.exec(`INSERT INTO trade_history (id, symbol, side, status, updated_at) VALUES ('${id}', 'XAU/USD', 'BUY', 'closed', 1)`);
   db.close();
 };
 const ids = (file) => {
   const db = new DatabaseSync(file, { readOnly: true });
-  const out = db.prepare('SELECT id FROM news_items ORDER BY id').all().map((r) => r.id);
+  const out = db.prepare('SELECT id FROM trade_history ORDER BY id').all().map((r) => r.id);
   db.close();
   return out;
 };
@@ -29,9 +29,9 @@ describe('db export and merge-file', () => {
     const copy = exportDb(live, path.join(dir, 'out', 'copy.db'));
     expect(ids(copy)).toEqual(['a', 'b']);
     expect(() => exportDb(live, copy)).toThrow(/already exists/);
-    // The other machine's copy gains a headline; merging it in keeps both sides.
+    // The other machine's copy gains a trade; merging it in keeps both sides.
     const other = new DatabaseSync(copy);
-    other.exec("INSERT INTO news_items (id, time, title, saved_at) VALUES ('c', 1, 'c', 1)");
+    other.exec("INSERT INTO trade_history (id, symbol, side, status, updated_at) VALUES ('c', 'XAU/USD', 'BUY', 'closed', 2)");
     other.close();
     mergeFile(live, copy);
     expect(ids(live)).toEqual(['a', 'b', 'c']);

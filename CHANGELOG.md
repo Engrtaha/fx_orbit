@@ -4,6 +4,26 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-17 — A smaller shared file, a backup per sync
+
+### Changed
+
+- Headlines moved out of the shared `data/fxorbit.db` into each machine's own
+  `data/news.db` (not committed). They were most of the 1 MB file, which every
+  sync committed again; the shared file is now about 160 KB. A file from before
+  has its news moved on the bridge's first open, and the table is only dropped
+  once every row is confirmed in the cache. The merge driver no longer carries
+  news.
+- Open trades from before trades carried an owner get one: a signal's goes to
+  the machine holding the signal, any other to the first machine that loads it
+  after updating. A page refresh takes a closed copy over its open one whatever
+  the versions, as the merge does.
+
+### Added
+
+- `npm run db:sync` saves `backups/fxorbit-before-sync-<time>.db` first and
+  keeps the newest 10.
+
 ## 2026-12-17 — Two machines, one book
 
 ### Added

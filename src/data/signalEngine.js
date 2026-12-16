@@ -439,6 +439,8 @@ export async function tickSignals() {
       }
       const t = tradeOf(sig);
       if (t?.status === 'closed') { await finishFromTrade(sig, t); continue; }
+      // Opened before trades carried an owner: the machine holding the signal owns it.
+      if (t && engine.machine && !t.context?.machine) t.context = { ...t.context, machine: engine.machine };
       if (!t) { if (engine.bookReady !== false) discardSignal(sig.id); continue; } // its trade is gone: nothing to follow
       const livePrice = engine.lastLivePrice(engine.getState(sig.symbol));
       if (livePrice != null && sig.lastPrice !== livePrice) {

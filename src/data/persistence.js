@@ -46,6 +46,15 @@ export async function hydrateTrades() {
     if (open.ok && Array.isArray(open.trades)) for (const t of open.trades) rows.set(t.id, t);
     const n = engine.loadTrades([...rows.values()]);
     for (const t of engine.getTrades()) if (rows.has(t.id)) t.syncSig = signature(t);
+    // Open trades from before trades carried an owner: nothing says which machine
+    // opened them, so the first to load them after updating takes them (the
+    // stamp syncs; a signal's trade goes to the machine holding the signal,
+    // signalEngine.tickSignals).
+    if (engine.machine) {
+      for (const t of engine.getTrades()) {
+        if (t.status === 'open' && !t.context?.machine && t.source !== 'Trade Signal') t.context = { ...t.context, machine: engine.machine };
+      }
+    }
     archiveLoaded = true;
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('fxorbit-archive'));
     return n;
@@ -70,7 +79,10 @@ export async function refreshFromArchive() {
     if (!Array.isArray(all.trades)) return null;
     archiveFile = all.file ?? archiveFile;
     const mine = new Map(engine.getTrades().map((t) => [t.id, t]));
-    const newer = all.trades.filter((r) => (Number(r.updatedAt) || 0) > (Number(mine.get(r.id)?.updatedAt) || 0));
+    // A closed copy beats an open one whatever the versions, as in the merge and
+    // the archive's own guard (a trade never reopens).
+    const newer = all.trades.filter((r) => (Number(r.updatedAt) || 0) > (Number(mine.get(r.id)?.updatedAt) || 0)
+      || (r.status === 'closed' && mine.get(r.id)?.status === 'open'));
     const dropped = new Set((gone.ids ?? []).filter((id) => mine.has(id)));
     if (dropped.size) engine.trades = engine.trades.filter((t) => !dropped.has(t.id));
     if (newer.length) {
