@@ -2,8 +2,9 @@
 // ── FX Orbit journal as an MCP server (read-only) ────────────────────────────
 // Lets Claude Desktop, Claude Code or any MCP client ask the trade journal
 // questions with a stronger model than a local one. It reads data/fxorbit.db
-// (or FXORBIT_DB_FILE) and never writes a trade, places an order or calls the
-// network. stdio transport: one JSON-RPC 2.0 message per line on stdin/stdout;
+// (or FXORBIT_DB_FILE) and never writes a trade or places an order. Only
+// market_context calls the network (public CFTC and BIS data, no key); the
+// economic calendar is the copy the app archived. stdio transport: one JSON-RPC 2.0 message per line on stdin/stdout;
 // logs go to stderr only, since stdout is the protocol.
 //
 //   claude mcp add fx-orbit -- node <repo>/server/mcp.js
@@ -15,6 +16,7 @@ import { journalFacts } from '../src/utils/journalFacts.js';
 import { breakdown, GROUPINGS } from '../src/utils/tradeStats.js';
 import { findLeaks, leaksText } from '../src/utils/leaks.js';
 import { edgeScore, edgeText } from '../src/utils/edgeScore.js';
+import { cotReport, realRateTable } from './marketData.js';
 
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const MAX_LIST = 200;
@@ -60,6 +62,28 @@ const TOOLS = [
     },
   },
   {
+    name: 'economic_calendar',
+    description: 'Scheduled economic releases (ForexFactory) from the copy FX Orbit archived: time (UTC), currency, impact, forecast, previous and actual. As fresh as the last time the app pulled the calendar.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        days: { type: 'integer', minimum: 1, maximum: 14, default: 7, description: 'Days ahead (events from 6 hours ago on)' },
+        impact: { type: 'string', enum: ['high', 'medium', 'low'] },
+        currency: { type: 'string', description: 'e.g. USD' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'market_context',
+    description: 'Fetched now from public sources: large speculators\' net positioning per currency (CFTC weekly COT, last 26 weeks) and policy rate, inflation and real rate per currency (BIS). Context, not a signal.',
+    inputSchema: {
+      type: 'object',
+      properties: { currency: { type: 'string', description: 'One currency, e.g. EUR; all when left out' } },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'day_journal',
     description: 'The trader\'s daily plans, routine checks, notes and missed trades (missed trades never count in statistics).',
     inputSchema: {
@@ -76,8 +100,9 @@ const r2 = (t) => {
   return +((((Number(t.exit) - Number(t.entry)) * (t.side === 'SELL' ? -1 : 1)) / risk) + (Number(t.context?.swapR) || 0)).toFixed(2);
 };
 
-// store: { loadTrades({limit}), loadDays({limit}) } as in ./db/sqlite.js.
-export function createHandler(store) {
+// store: { loadTrades({limit}), loadDays({limit}), recentNews(opts) } as in ./db/sqlite.js.
+// market: the public-data fetchers (tests pass stand-ins).
+export function createHandler(store, market = { cotReport, realRateTable }) {
   const closedTrades = async () => (await store.loadTrades({ limit: 5000 })).filter((t) => t.status === 'closed');
   const run = {
     async journal_summary() {
@@ -107,6 +132,33 @@ export function createHandler(store) {
           journal: t.journal ?? undefined,
         }));
       return JSON.stringify(rows);
+    },
+    async economic_calendar({ days = 7, impact, currency } = {}) {
+      const now = Date.now() / 1000;
+      const end = now + Math.min(14, Math.max(1, Number(days) || 7)) * 86400;
+      const rows = (await store.recentNews({ limit: 1000, feed: 'calendar', impact: impact ?? null, currency: currency ?? null }))
+        .filter((r) => r.kind === 'event' && r.time >= now - 6 * 3600 && r.time <= end)
+        .sort((a, b) => a.time - b.time)
+        .map((r) => ({
+          time: new Date(r.time * 1000).toISOString(), currency: r.currency, title: r.title, impact: r.impact,
+          forecast: r.estimate ?? undefined, previous: r.previous ?? undefined, actual: r.actual ?? undefined,
+        }));
+      return rows.length ? JSON.stringify(rows) : 'No archived calendar events in that window. Open FX Orbit\'s News page (with the bridge running) to pull the week\'s calendar.';
+    },
+    async market_context({ currency } = {}) {
+      const ccy = currency ? String(currency).toUpperCase() : null;
+      const [cot, real] = await Promise.all([
+        market.cotReport().catch((err) => ({ error: err.message })),
+        market.realRateTable().catch((err) => ({ error: err.message })),
+      ]);
+      const only = (o) => (o && ccy ? (o[ccy] ? { [ccy]: o[ccy] } : {}) : o);
+      const positioning = cot.error ? { error: cot.error } : Object.fromEntries(Object.entries(only(cot.currencies) ?? {})
+        .map(([c, v]) => [c, { ...v, weeks: undefined }]));
+      return JSON.stringify({
+        note: 'COT: CFTC futures, large speculators, released Fridays for the Tuesday before. Real rate = policy rate - consumer price inflation (BIS).',
+        positioning,
+        rates: real.error ? { error: real.error } : only(real.rates),
+      });
     },
     async day_journal({ days = 14 } = {}) {
       const rows = (await store.loadDays({ limit: Math.min(90, Math.max(1, Number(days) || 14)) })) ?? [];

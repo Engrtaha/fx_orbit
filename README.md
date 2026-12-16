@@ -49,6 +49,22 @@ FXORBIT_SENTIMENT=1 npm run dev
 `/api/status` reports whether the model is ready. Its read only breaks ties:
 it counts where the keyword read found no direction.
 
+## Local dictation (optional)
+
+The *Dictate* buttons use the browser's own speech recognition, which in
+Chrome sends your voice to Google and does not exist in Firefox. With Whisper
+on, they record up to 60 seconds and the bridge writes the text on this
+machine instead. Same library as the headline model; the model
+(`Xenova/whisper-base`, multilingual, about 80 MB) downloads on first use:
+
+```bash
+npm i --no-save @huggingface/transformers   # per machine; npm ci removes it
+FXORBIT_WHISPER=1 npm run dev
+```
+
+`/api/status` reports `whisper.ready`. The first clip after a start can take a
+while; later ones take a few seconds.
+
 ## OANDA practice account (optional)
 
 Mirror an open paper trade onto an OANDA **practice** (demo) account, to see real
@@ -71,8 +87,10 @@ None of it is a signal; none of it places anything.
 
 - **Under each chart**: for crypto, Bybit's funding rate, open interest and its 24 h
   change, and the share of Bybit accounts long. For forex and metals, the carry for a
-  buy (from the policy rates in Settings), the two currencies' lines from the COT
-  report and, with an OANDA token, the share of OANDA clients long.
+  buy (from the policy rates in Settings), the real rate gap (each currency's
+  BIS policy rate minus its consumer price inflation), the two currencies'
+  lines from the COT report and, with an OANDA token, the share of OANDA
+  clients long.
 - **Dashboard → Speculator positioning (COT)**: the CFTC's weekly Commitments of
   Traders, the share of large speculators' contracts that are long in each
   currency's future (against the dollar; USD is the dollar index). Released on
@@ -86,10 +104,33 @@ None of it is a signal; none of it places anything.
 - **Alerts page → Desktop notifications**: the browser's own pop-up for trades,
   signals, crossed lines and big orders, while a tab of FX Orbit is open.
 
+- **News → Add to calendar**: the coming events in the view as an `.ics` file for
+  Google, Apple or Outlook Calendar. A calendar app on the same computer can
+  subscribe to `http://localhost:5178/api/calendar.ics?impact=high,medium&ccy=USD,EUR`
+  instead (impact defaults to high; no `ccy` means all). The events are
+  ForexFactory's, whose terms forbid passing the schedule on: keep it for yourself.
+
 Sources: publicreporting.cftc.gov, api.bybit.com, stats.bis.org,
 api-fxpractice.oanda.com. No key is needed apart from OANDA's. Retail sentiment
 comes from OANDA's position book and Bybit's account ratio; Myfxbook was left
 out because its API sends the account password in the URL.
+
+## Pine Script and candle patterns on the chart
+
+- **Pine**: paste a TradingView Pine v5 or v6 indicator or strategy and press
+  *Run on chart*. It runs on the bars the chart holds and again when a bar
+  closes. Lines and histograms are drawn (on the price, or in a pane below for
+  indicators like RSI), `plotshape`/`plotchar` as marks, and a strategy's
+  trades as marks with a summary in pips (no costs or spread). Labels, boxes,
+  tables and fills are not drawn, and some Pine functions are not supported
+  yet; the error says which. Runs with [PineTS](https://github.com/LuxAlgo/PineTS)
+  (AGPL-3.0), loaded the first time a script runs. Only paste scripts you trust.
+- **Patterns**: engulfing, hammer, shooting star, morning and evening star and
+  other classic reversals (the [candlestick](https://github.com/cm45t3r/candlestick)
+  library), marked on closed bars, and only after a move to reverse (the 10
+  bars before went the other way by at least two average bar ranges). New
+  trades store the pattern the last closed 15m bar completed, so History →
+  *What works* and the leak finder can group by *Candle pattern (15m)*.
 
 ## Forex order book from cTrader (optional)
 
@@ -348,6 +389,27 @@ several demo accounts, `CTRADER_ACCOUNT` names the one to use.
   Score v2. The weights are opinion; the verdicts in *What works* are the test.
 - **Privacy mode** (the eye in the top bar): every dollar amount shows as
   `$•••`, for screenshots and screen sharing. Charts keep their shape.
+- **Leak guard** (History → Leak finder, on by default): auto-trade skips a
+  signal that falls in a *solid* leak and says so once, and the pre-trade
+  checklist warns before a trade you place in one. A skipped signal adds no
+  new record, so switch the guard off for a while to see whether a leak has
+  gone.
+- **Weekly review** (History): one page per Monday-to-Sunday week: results,
+  discipline, routine, missed trades, day notes and leaks. Copy it, download
+  it as Markdown, print it to PDF or send it to Telegram; or tick *Send it by
+  itself* and it goes out on Sunday from 18:00 (Telegram when set up, and a
+  desktop notification).
+- **What your days show** (Trading day): days with the whole routine done
+  against days without it, once there are 5 journaled trading days of each,
+  and what the missed trades would have made by your own estimate.
+- **Blind drill** (Bar Replay): a random instrument and start with the name
+  and dates hidden and prices rebased to 100. *Reveal* shows what it was;
+  practice results compare blind drills with normal replays.
+- **Export** (History): every trade as CSV (the import reads it back) and the
+  whole journal, day journal included, as JSON.
+- **Mentor view** (History): trades still waiting for a review, rule breaks,
+  losing streaks that hit the tilt guard's limit, mistakes and the day
+  journal since this browser last looked; *Mark all as seen* moves the mark.
 - **Dictation**: the trade review and the day's notes have a *Dictate* button
   that uses the browser's own speech recognition (Chrome, Edge, Safari; Chrome
   sends the audio to Google). Hidden where the browser has none.
@@ -357,7 +419,9 @@ several demo accounts, `CTRADER_ACCOUNT` names the one to use.
 ## Journal for Claude and other AI apps (MCP, read only)
 
 `server/mcp.js` lets Claude Desktop, Claude Code or any MCP client read the
-journal: summary, breakdowns, leaks, Edge Score, trades and the day journal.
+journal: summary, breakdowns, leaks, Edge Score, trades and the day journal,
+plus the economic calendar the app archived and the market context (COT
+positioning and real rates, fetched from the CFTC and BIS when asked).
 It reads `data/fxorbit.db` and cannot place, change or delete anything. The
 numbers it returns are your paper journal, so the AI app you connect sees them.
 
@@ -436,6 +500,7 @@ All optional. Set them before `npm run dev`.
 | `FXORBIT_DB_FILE` | Use another SQLite file (tests use this). |
 | `FXORBIT_HISTORY_CACHE` | Where Dukascopy history is cached (default `~/.cache/fxorbit/dukascopy`). |
 | `FXORBIT_SENTIMENT` / `FXORBIT_SENTIMENT_MODEL` | `1` turns on the FinBERT headline model; the second picks another model id. |
+| `FXORBIT_WHISPER` / `FXORBIT_WHISPER_MODEL` | `1` turns on local dictation (Whisper); the second picks another model id. |
 | `FXORBIT_POLL` | `1` forces Vite to poll for file changes, `0` forbids it. |
 | `OANDA_PRACTICE_TOKEN` / `OANDA_PRACTICE_ACCOUNT` | Turn on the OANDA practice mirror (see above; environment only). The token alone, in the environment or `.env`, turns on OANDA's order and position books (*Market context*). |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | Line alerts sent by the bridge, also with the browser closed (see *Alerts on lines*). Read from the environment or `.env` (only these keys are read from it). `FXORBIT_BRIDGE_ALERTS=off` turns it off. |

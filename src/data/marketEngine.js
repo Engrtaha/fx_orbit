@@ -14,6 +14,8 @@ import { bookSetup, isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from
 import { nyCloseOn, swapCost } from './costs';
 import { verdictOf, tradeR } from '../utils/tradeStats';
 import { tiltState } from '../utils/tilt';
+import { findLeaks, leakLine, leakMatching } from '../utils/leaks';
+import { patternAtEntry } from '../utils/candlePatterns';
 import {
   MAX_ORDERS, cleanOrder, loadOrders, loadWatched, orderName, saveOrders, saveWatched,
 } from './orders';
@@ -930,6 +932,22 @@ class MarketEngine {
     return tiltState(this.trades, this.now(), settings.tiltGuard);
   }
 
+  // Leak finder (utils/leaks.js) over the closed book, worked out again only
+  // when the book changes. Replay practice is not the trader's record.
+  leaks() {
+    if (this.leakCache?.v !== this.tradesVersion) {
+      this.leakCache = { v: this.tradesVersion, out: findLeaks(this.trades.filter((t) => t.source !== 'Replay'), { now: this.now() }) };
+    }
+    return this.leakCache.out;
+  }
+
+  // The solid leak a trade opened now would fall in (leak guard), or null.
+  leakFor(symbol, side, source, settings = loadSettings()) {
+    if (settings.leakGuard === false) return null;
+    const context = { ...this.entryContext(this.states.get(symbol)), ...(source === 'AI Signal' ? { setup: 'momentum' } : {}) };
+    return leakMatching(this.leaks().leaks, { symbol, side, source, status: 'open', openedAt: this.now(), context });
+  }
+
   hasOpenTrade(symbol) {
     return this.trades.some((t) => t.status === 'open' && t.symbol === symbol);
   }
@@ -1198,7 +1216,10 @@ class MarketEngine {
     if (this.at != null) return { sessions: SESSIONS.filter((x) => sessionOpen(x, hour)).map((x) => x.name), hourUtc: hour, newsBias: null };
     const d = this.getDetail(s);
     const bias = this.newsBiasFor?.(s.symbol);
+    // The 15m bars stops are sized on (getDetail); none yet → not recorded.
+    const c15 = s.tv ? (this.liveCandles(s.symbol, '15m') ?? []) : this.getCandles(s.symbol, '15m');
     return {
+      ...(c15.length >= 4 ? { pattern: patternAtEntry(c15) } : {}),
       rsi: +Number(s.rsi).toFixed(1),
       momentum: +Number(s.momentum).toFixed(4),
       score: s.score,
@@ -1513,6 +1534,19 @@ class MarketEngine {
     if (Math.abs(s.score) < 3) return;
     const d = this.getDetail(s);
     const side = s.score > 0 ? 'BUY' : 'SELL';
+    // Leak guard: no auto-trade in a group that clearly loses against the rest.
+    // shortcut: skipped trades add no new record, so a leak only clears once the
+    // guard is off; a timed re-test would need a sample of trades let through.
+    const leak = this.leakFor(s.symbol, side, 'AI Signal', settings);
+    if (leak) {
+      const key = `${s.symbol}|${side}|${leak.dim}|${leak.key}`;
+      this.leakSkipped ??= new Set();
+      if (!this.leakSkipped.has(key)) {
+        this.leakSkipped.add(key);
+        this.onOrderEvent?.(`Auto-trade skipped ${side} ${s.symbol}: it falls in a solid leak (${leakLine(leak)}). Turn the leak guard off on the History page to trade it anyway.`);
+      }
+      return;
+    }
     const t = this.openTrade({
       symbol: s.symbol, side, source: 'AI Signal',
       slPips: Math.max(d.slPips, 3), tpPips: Math.max(d.tpPips, 5),

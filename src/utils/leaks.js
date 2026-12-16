@@ -16,7 +16,7 @@ export const FRESH_MIN = 10;      // trades in the last 30 days for a new leak
 export const FRESH_DAYS = 30;
 const MAX_LEAKS = 3;
 // Known at entry: journal tags (mistakes, emotion) are written after the trade.
-export const LEAK_DIMS = ['symbol', 'side', 'session', 'weekday', 'hour', 'source', 'setup', 'origin', 'news'];
+export const LEAK_DIMS = ['symbol', 'side', 'session', 'weekday', 'hour', 'source', 'setup', 'origin', 'news', 'pattern'];
 const UNKNOWN = new Set(['Not recorded', 'Not journaled', 'Unknown']);
 
 const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
@@ -111,7 +111,14 @@ export function findLeaks(trades, { now = Date.now() } = {}) {
   return { leaks, fresh: fresh.slice(0, 3), count: items.length };
 }
 
+// The first SOLID leak a would-be trade falls in, or null. probe: the trade as
+// it would be booked ({symbol, side, source, openedAt, context}).
+export function leakMatching(leaks, probe) {
+  return (leaks ?? []).find((l) => l.confidence === 'solid' && [].concat(GROUPINGS[l.dim].key(probe)).includes(l.key)) ?? null;
+}
+
 const r2 = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
+export const leakLine = (l) => `${l.label} ${l.key}: ${l.n} trades averaging ${r2(l.avgR)} against ${r2(l.restAvgR)} for the rest`;
 
 // Plain text for the MCP server and anything else that reads words.
 export function leaksText({ leaks, fresh, count }) {

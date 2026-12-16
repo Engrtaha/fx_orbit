@@ -128,6 +128,10 @@ const defaults = {
   webhookEvents: ['signal_opened', 'trade_opened', 'trade_closed'],
   desktopEvents: [], // desktop notifications (data/alerts.js), off until picked
   privacy: false, // TopBar eye: every dollar amount prints as $••• (utils/format.js)
+  leakGuard: true, // engine.leakFor: auto-trades skip, hand trades warn, inside a solid leak
+  weeklyReviewAuto: false, // data/weeklyReview.js: Sunday summary to Telegram / desktop
+  weeklyReviewSent: '', // the week (YYYY-MM-DD Monday) last sent automatically
+  mentorSeenAt: 0, // History → Mentor view: what is new since this time
   // The trader's own pre-trade rules, ticked before a paper trade opens from
   // the chart's position tool (ChecklistDialog.jsx). Empty: no checklist.
   checklist: [],
@@ -143,6 +147,11 @@ const defaults = {
   emaCross: true,
   emaShort: 9,
   emaLong: 26,
+  // Candle patterns as markers on the chart (utils/candlePatterns.js).
+  chartPatterns: false,
+  // A Pine Script run on the chart's bars (utils/pine.js); '' shows the sample.
+  pineOn: false,
+  pineCode: '',
   pairs: [...DEFAULT_ENABLED],
   autoTrade: [],
   // symbol -> when auto-trade was last switched on there (ms): its record is judged from then.

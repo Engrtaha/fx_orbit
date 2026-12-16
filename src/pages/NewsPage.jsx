@@ -2,8 +2,10 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../utils/useToast';
 import {
   Upload, Image as ImageIcon, X, Sparkles, AlertTriangle, Newspaper, KeyRound,
-  Trash2, RefreshCw, Eye, EyeOff, Check, Activity, ShieldAlert,
+  Trash2, RefreshCw, Eye, EyeOff, Check, Activity, ShieldAlert, CalendarPlus,
 } from 'lucide-react';
+import { eventsIcs, pickEvents } from '../utils/ics';
+import { downloadText } from '../utils/download';
 import { engine, fmt } from '../data/marketEngine';
 import { loadSettings, saveSettings } from '../data/settings';
 import {
@@ -370,6 +372,11 @@ export default function NewsPage() {
           </div>
           <button className="btn ghost sm" disabled={loading} onClick={refresh}>
             <RefreshCw size={13} className={loading ? 'spin' : undefined} /> Refresh desk
+          </button>
+          <button className="btn ghost sm" disabled={!pickEvents(visible, { from: nowSec }).length}
+            title="Download the coming events in this view as an .ics file for Google, Apple or Outlook Calendar. For your own use: ForexFactory's terms forbid passing the schedule on."
+            onClick={() => downloadText('fx-orbit-calendar.ics', eventsIcs(pickEvents(visible, { from: nowSec })), 'text/calendar')}>
+            <CalendarPlus size={13} /> Add to calendar
           </button>
           {fetchedAt && <span className="nd-fetched">fetched {clock(fetchedAt)} UTC</span>}
           {scope === 'pairs' && (

@@ -54,6 +54,15 @@ export default function MarketContext({ symbol, group }) {
       Carry for a buy {carry.gap >= 0 ? '+' : ''}{carry.gap.toFixed(2)}% a year
     </span>);
   }
+  const real = ctx?.real;
+  if (real) {
+    const gap = +(real.base.real - real.quote.real).toFixed(2);
+    const line = (r) => `${r.ccy} ${r.policy}% policy - ${r.inflation}% inflation (${r.month}) = ${r.real}%`;
+    bits.push(<span key="real" className={gap >= 0 ? 'up' : 'dn'}
+      title={`Real interest rates from the BIS: ${line(real.base)}; ${line(real.quote)}. Money tends to favour the currency with the higher real rate over months, not days.`}>
+      Real rate gap {gap >= 0 ? '+' : ''}{gap.toFixed(2)}%
+    </span>);
+  }
   const cot = ctx?.cot;
   const cotLines = [cot?.base, cot?.quote].filter(Boolean);
   if (cotLines.length) {

@@ -4,6 +4,51 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-17 — Pine Script, candle patterns, real rates, calendar file, local dictation
+
+### Added
+
+- Chart → *Pine*: run a TradingView Pine v5/v6 indicator or strategy on the
+  chart's bars with PineTS (AGPL-3.0, loaded on first use; `utils/pine.js`,
+  `chart/usePine.js`).
+- Chart → *Patterns*: classic reversal candle patterns after a move to reverse
+  (`candlestick`, MIT; `utils/candlePatterns.js`). Trades store the pattern at
+  entry; History and the leak finder group by it.
+- Real rate gap under forex charts: BIS policy rate minus BIS consumer price
+  inflation (`inflationRates`, `realRateTable`).
+- News → *Add to calendar* (.ics) and the bridge's `/api/calendar.ics` (`utils/ics.js`).
+- MCP tools `economic_calendar` and `market_context`.
+- Local dictation with Whisper on the bridge (`FXORBIT_WHISPER=1`,
+  `server/transcribe.js`, `/api/transcribe`); the browser's recogniser stays
+  the fallback.
+
+### Fixed
+
+- Footprint's delta pane removed pane 1 whatever was in it; it now takes a pane
+  of its own and removes only an empty one.
+
+## 2026-12-17 — Leak guard, weekly review, blind drills, mentor view
+
+### Added
+
+- Leak guard: auto-trade skips signals inside a solid leak; the pre-trade
+  checklist warns before a hand trade in one (`engine.leakFor`, `leakMatching`).
+- History → *Weekly review*: copy, Markdown, print to PDF, Telegram, and an
+  optional Sunday-evening send (`utils/weeklyReview.js`, `data/weeklyReview.js`).
+- Trading day → *What your days show*: routine done vs not, and the R of
+  missed trades (`utils/dayInsights.js`).
+- Bar Replay → *Blind drill*: random instrument and date, hidden, prices
+  rebased to 100; blind and normal results compared.
+- History → *Export trades (CSV)* and *Export journal (JSON)* (`utils/exportData.js`).
+- History → *Mentor view* (`utils/mentor.js`).
+
+### Fixed
+
+- *Ask your journal* kept the numbers from when the page opened: the engine
+  changes its trade list in place, so the answer now follows the book's version.
+- The History page works its leaks, Edge Score and groupings out again only
+  when the book changes, not on every render.
+
 ## 2026-12-17 — Journal: trading day, leak finder, more imports, MCP
 
 ### Added

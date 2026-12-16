@@ -7,7 +7,7 @@ import {
 import { wheelScrollsPage } from '../utils/chartWheel';
 import {
   Activity, Timer, TrendingUp, MoveUpRight, Minus, Square, CircleDot, ChartBarBig, Type, ArrowBigUp, ArrowBigDown,
-  Anchor, Footprints, Waves, Undo2, Trash2, Keyboard, Sun, Moon, Sparkles, Rows3, List, Camera, Redo2,
+  Anchor, Footprints, Waves, Undo2, Trash2, Keyboard, Sun, Moon, Sparkles, Rows3, List, Camera, Redo2, ChartCandlestick, FileCode,
 } from 'lucide-react';
 import {
   TIMEFRAMES, backtestReversals, barCloseIn, engine, findReversals, fmt, symbolMarketClosed, tfPeriodMs, volatilityPips,
@@ -33,6 +33,10 @@ import { isLiveTf } from './chart/chartShared';
 import { FP_SPACING, useFootprint } from './chart/useFootprint';
 import { useChartLayers } from './chart/useChartLayers';
 import { useEmaCross } from './chart/useEmaCross';
+import { usePine } from './chart/usePine';
+import PineDialog from './chart/PineDialog';
+import { candlePatterns, patternMarkers } from '../utils/candlePatterns';
+import { PINE_SAMPLE } from '../utils/pine';
 import { DrawingEditBar, DrawingsList, EmaControl, OverlayMenu, SelectionBar } from './chart/ChartPanels';
 import { emaSettings } from '../utils/emaCross';
 
@@ -197,13 +201,20 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
   const tradeMarksRef = useRef([]); // your trades' entry and exit
   const emaMarksRef = useRef([]); // EMA crosses
   const emaCrossRef = useRef(() => {}); // redraws the EMA cross (chart/useEmaCross.js)
+  const patMarksRef = useRef([]); // candle patterns (utils/candlePatterns.js)
+  const patOnRef = useRef(loadSettings().chartPatterns);
+  const pineMarksRef = useRef([]); // a Pine Script's shapes and trades (chart/usePine.js)
+  const pineRef = useRef(() => {}); // re-runs the Pine Script
   const ovRef = useRef(null); // the overlay layer (chartOverlays.js)
   const fpMapRef = useRef(null); // the footprint on screen, for its stacked imbalances
   const refreshRef = useRef(() => {});
   // One markers plugin: reversal arrows, trade marks and EMA crosses together, in time order.
   const cleanRef = useRef(loadSettings().chartClean);
   const pushMarkers = useCallback(() => {
-    markersRef.current?.setMarkers([...(cleanRef.current ? [] : revMarksRef.current), ...tradeMarksRef.current, ...emaMarksRef.current].sort((x, y) => x.time - y.time));
+    markersRef.current?.setMarkers([
+      ...(cleanRef.current ? [] : revMarksRef.current), ...tradeMarksRef.current, ...emaMarksRef.current,
+      ...(cleanRef.current || !patOnRef.current ? [] : patMarksRef.current), ...pineMarksRef.current,
+    ].sort((x, y) => x.time - y.time));
   }, []);
   const [reversals, setReversals] = useState(0);
   const [backtest, setBacktest] = useState(null);
@@ -258,6 +269,9 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
   const layersRef = useRef(shownLayers);
   useEffect(() => { layersRef.current = shownLayers; }, [shownLayers]);
   const [cross, setCross] = useState(() => emaSettings(loadSettings()));
+  const [patternsOn, setPatternsOn] = useState(() => loadSettings().chartPatterns);
+  const [pine, setPine] = useState(() => ({ on: loadSettings().pineOn, code: loadSettings().pineCode }));
+  const [pineOpen, setPineOpen] = useState(false);
   const fineOn = layers.has('fpfine');
   const [menuOpen, setMenuOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
@@ -265,6 +279,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
     setChartTheme(next.chartTheme === 'light' ? 'light' : 'dark');
     setLayers((cur) => (cur.size === next.chartLayers.length && next.chartLayers.every((k) => cur.has(k)) ? cur : new Set(next.chartLayers)));
     setClean(next.chartClean);
+    setPatternsOn(next.chartPatterns);
+    setPine((cur) => (cur.on === next.pineOn && cur.code === next.pineCode ? cur : { on: next.pineOn, code: next.pineCode }));
     const c = emaSettings(next);
     setCross((cur) => (cur.on === c.on && cur.short === c.short && cur.long === c.long ? cur : c));
   }), []);
@@ -635,8 +651,10 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
       emaPrevRef.current = ema.length > 1 ? ema[ema.length - 2].value : null;
       emaRef.current.setData(ema);
       emaCrossRef.current();
+      pineRef.current();
       const marks = reversalMarkers(data);
       revMarksRef.current = marks;
+      patMarksRef.current = patternMarkers(candlePatterns(data));
       pushMarkers();
       setReversals(marks.length);
       setBacktest({ ...reversalBacktest(data, tf), live: !!engine.getState(symbol)?.liveTfs?.has(tf) });
@@ -690,6 +708,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
       if (rolled) {
         const marks = reversalMarkers(bars);
         revMarksRef.current = marks;
+        patMarksRef.current = patternMarkers(candlePatterns(bars));
         pushMarkers();
         setReversals(marks.length);
         setBacktest({ ...reversalBacktest(bars, tf), live: !!engine.getState(symbol)?.liveTfs?.has(tf) });
@@ -708,6 +727,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
         emaRef.current?.update({ time: last.time, value: emaLastRef.current });
       }
       emaCrossRef.current(true);
+      if (rolled) pineRef.current();
     });
     return unsub;
   }, [symbol, tf, pushMarkers]);
@@ -807,6 +827,14 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
   const emaUp = useEmaCross({
     chartRef, candleRef, emaRef, drawnRef, emaMarksRef, emaCrossRef, pushMarkers, cross: shownCross, chartId,
   });
+  const pineResult = usePine({
+    chartRef, candleRef, volRef, drawnRef, pineMarksRef, pineRef, pushMarkers, on: pine.on && !clean, code: pine.code || PINE_SAMPLE, chartId,
+    pip: engine.getState(symbol)?.pip ?? 10 ** -Math.max(0, pair.decimals - 1),
+  });
+  useEffect(() => {
+    patOnRef.current = patternsOn;
+    pushMarkers();
+  }, [patternsOn, pushMarkers]);
   useEffect(() => {
     cleanRef.current = clean;
     pushMarkers();
@@ -1043,6 +1071,15 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
           <Sparkles size={13} />{!compact && <span className="draw-lbl">Clean</span>}
         </button>
         <EmaControl compact={compact} cross={cross} up={emaUp} onChange={saveSettings} />
+        <button type="button" className={`draw-btn${patternsOn ? ' on' : ''}`} aria-pressed={patternsOn} aria-label="Candle patterns"
+          onClick={() => saveSettings({ chartPatterns: !patternsOn })}
+          title="Candle patterns: engulfing, hammer, shooting star, morning and evening star and other classic reversals, marked on closed bars. They describe past bars; on their own they are not a signal.">
+          <ChartCandlestick size={13} />{!compact && <span className="draw-lbl">Patterns</span>}
+        </button>
+        <button type="button" className={`draw-btn${pine.on ? ' on' : ''}`} aria-pressed={pine.on} aria-label="Pine Script"
+          onClick={() => setPineOpen(true)} title="Run a TradingView Pine Script indicator or strategy on this chart">
+          <FileCode size={13} />{!compact && <span className="draw-lbl">Pine</span>}
+        </button>
         <OverlayMenu compact={compact} menuOpen={menuOpen} setMenuOpen={setMenuOpen} layers={layers} toggleLayer={toggleLayer} />
         <span className="draw-sep" />
         <button type="button" className="draw-btn" onClick={undo} disabled={!canUndo(symbol)} title="Undo the last change to the drawings (Ctrl+Z)" aria-label="Undo">
@@ -1139,6 +1176,12 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
         <Suspense fallback={null}>
           <TradeDetail trade={tradeOpen} onClose={() => setTradeOpen(null)} />
         </Suspense>,
+        document.body,
+      )}
+      {pineOpen && createPortal(
+        <PineDialog code={pine.code} on={pine.on} result={pineResult}
+          onRun={(code) => saveSettings({ pineOn: true, pineCode: code === PINE_SAMPLE ? '' : code })}
+          onOff={() => saveSettings({ pineOn: false })} onClose={() => setPineOpen(false)} />,
         document.body,
       )}
       {trading && (

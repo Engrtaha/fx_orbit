@@ -3,7 +3,9 @@
 //   large speculators ("non-commercial") are positioned in each currency future.
 // - Crypto derivatives: Bybit's public funding rate, open interest and the
 //   share of its accounts holding longs.
-// - Policy rates: the BIS's daily central bank policy rates.
+// - Policy rates: the BIS's daily central bank policy rates, and consumer
+//   price inflation (BIS, year on year, monthly) for the real rate: policy
+//   rate minus inflation.
 // - OANDA order and position books: where OANDA clients' orders and stops sit,
 //   and what share of their positions is long. Needs OANDA_PRACTICE_TOKEN (env
 //   or .env); only the practice host is called.
@@ -17,6 +19,7 @@ const HEADERS = { 'User-Agent': 'fx-orbit/1.0', Accept: 'application/json' };
 const COT_URL = 'https://publicreporting.cftc.gov/resource/6dca-aqww.json';
 const BYBIT = 'https://api.bybit.com/v5/market';
 const BIS_URL = 'https://stats.bis.org/api/v2/data/dataflow/BIS/WS_CBPOL/1.0/';
+const BIS_CPI_URL = 'https://stats.bis.org/api/v2/data/dataflow/BIS/WS_LONG_CPI/1.0/';
 
 // CFTC contract codes. USD is the ICE dollar index; the rest are CME futures
 // quoted in US dollars, so their positioning is against the dollar.
@@ -164,6 +167,34 @@ export function policyRates({ fetchFn } = {}) {
     if (!Object.keys(rates).length) throw new Error('the BIS sent no rates');
     return { source: 'BIS', rates };
   });
+}
+
+// Consumer prices, % change on a year earlier (unit 771), latest month with a
+// number: a country's newest month is sometimes published as NaN.
+export function inflationRates({ fetchFn } = {}) {
+  return cached('bis-cpi', 12 * 3600e3, async () => {
+    const url = `${BIS_CPI_URL}M.${Object.keys(BIS_AREAS).join('+')}.771?lastNObservations=3&format=csv&detail=dataonly`;
+    const cpi = bisRates(await getJson(url, { fetchFn, headers: { Accept: 'text/csv' } }));
+    if (!Object.keys(cpi).length) throw new Error('the BIS sent no inflation figures');
+    return { source: 'BIS', cpi };
+  });
+}
+
+// { USD: { rate, date } } x2 → { USD: { policy, inflation, real, month } }, per
+// currency with both numbers. Real rate = policy rate - inflation, rounded to 0.01.
+export function realRates(policy, cpi) {
+  const out = {};
+  for (const [ccy, p] of Object.entries(policy ?? {})) {
+    const c = cpi?.[ccy];
+    if (!c) continue;
+    out[ccy] = { policy: p.rate, inflation: +c.rate.toFixed(2), real: +(p.rate - c.rate).toFixed(2), month: c.date };
+  }
+  return out;
+}
+
+export async function realRateTable({ fetchFn } = {}) {
+  const [p, c] = await Promise.all([policyRates({ fetchFn }), inflationRates({ fetchFn })]);
+  return { source: 'BIS', rates: realRates(p.rates, c.cpi) };
 }
 
 // ── OANDA order and position books ───────────────────────────────────────────

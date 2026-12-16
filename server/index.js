@@ -26,14 +26,16 @@ import { createCtrader, ctraderConfig, tokenStore } from './ctrader.js';
 import { alertsConfig, createBridgeAlerts, orderWatch, telegramSender } from './alerts.js';
 import { decodeEntities, orderFeed, utcUnix } from './newsParse.js';
 import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
+import { transcribe, whisperStatus } from './transcribe.js';
 import { brokerStatus, placeOrder } from './broker.js';
-import { cotReport, cryptoDerivs, oandaBooks, policyRates } from './marketData.js';
+import { cotReport, cryptoDerivs, oandaBooks, policyRates, realRateTable } from './marketData.js';
 import {
   backend, initDb, closeDb, dbStatus,
   saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades,
   loadComments, saveComment, loadShots, saveShot, shotCount, saveDrawings, loadDrawings, drawingCount, saveDays, loadDays,
 } from './db/store.js';
 import { cleanDay } from '../src/utils/dayRecord.js';
+import { eventsIcs, pickEvents } from '../src/utils/ics.js';
 import { cleanDrawing, footprintFromTicks, niceStep } from '../src/utils/drawings.js';
 import { quoteColumns, quotedWalls, wallText } from '../src/utils/depth.js';
 
@@ -521,6 +523,25 @@ function applyCors(req, res) {
 
 const MAX_BODY = 4 * 1024 * 1024;
 
+// Reads a raw request body; resolves null when it is over MAX_BODY.
+function readRaw(req) {
+  return new Promise((resolve) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        resolve(null);
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', () => resolve(null));
+  });
+}
+
 // Reads and parses a JSON request body; resolves null on malformed/oversized input.
 function readJson(req) {
   return new Promise((resolve) => {
@@ -635,6 +656,7 @@ async function handle(req, res) {
       db: dbStatus(),
       dbBackend: backend,
       sentiment: sentimentStatus(),
+      whisper: whisperStatus(),
       // The bridge sends line alerts itself (server/alerts.js): the page then does not.
       drawingAlerts: !!bridgeAlerts,
     });
@@ -718,6 +740,34 @@ async function handle(req, res) {
       });
     } catch (err) {
       return json(res, 502, { ok: false, error: String(err?.message ?? err) });
+    }
+  }
+
+  // Local dictation (server/transcribe.js): raw 16 kHz mono float32 samples in, { text } out.
+  if (url.pathname === '/api/transcribe' && req.method === 'POST') {
+    const buf = await readRaw(req);
+    if (!buf) return json(res, 413, { ok: false, error: 'audio too large' });
+    try {
+      const r = await transcribe(buf);
+      return r.error ? json(res, r.code, { ok: false, error: r.error }) : json(res, 200, { ok: true, text: r.text });
+    } catch (err) {
+      return json(res, 500, { ok: false, error: String(err?.message ?? err).slice(0, 200) });
+    }
+  }
+
+  // The economic calendar for a calendar app: /api/calendar.ics?impact=high,medium&ccy=USD,EUR
+  // (impact defaults to high; no ccy means every currency). Desktop calendar
+  // apps on this machine can subscribe to it; the bridge stays local-only.
+  if (url.pathname === '/api/calendar.ics' && req.method === 'GET') {
+    const list = (k, d) => (url.searchParams.get(k) ?? d).split(',').map((x) => x.trim()).filter(Boolean).slice(0, 20);
+    try {
+      const feed = await newsFeed({ sources: 'calendar' });
+      const events = pickEvents(feed.items, { impacts: list('impact', 'high'), currencies: list('ccy', '') });
+      const body = eventsIcs(events);
+      res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Content-Disposition': 'inline; filename="fx-orbit-calendar.ics"' });
+      return res.end(body);
+    } catch (err) {
+      return json(res, 502, { ok: false, error: String(err?.message ?? err).slice(0, 200) });
     }
   }
 
@@ -812,15 +862,18 @@ async function handle(req, res) {
       const soft = (p) => p.then((v) => v, (err) => ({ error: String(err?.message ?? err).slice(0, 200), off: err?.code === 'off' || err?.code === 'none' }));
       const [base, quote] = symbol.split('/');
       const crypto = !!bookProduct(symbol);
-      const [derivs, cot, books] = await Promise.all([
+      const [derivs, cot, books, real] = await Promise.all([
         crypto ? soft(cryptoDerivs(symbol)) : null,
         soft(cotReport()),
         !crypto && local ? soft(oandaBooks(symbol, { envFile: ENV_FILE })) : null,
+        crypto ? null : soft(realRateTable()),
       ]);
+      const realOf = (c) => (real?.rates?.[c] ? { ccy: c, ...real.rates[c] } : null);
       const pick = (c) => cot?.currencies?.[c] ? { ccy: c, ...cot.currencies[c], weeks: undefined } : null;
       return json(res, 200, {
         ok: true, symbol, derivs,
         cot: cot?.error ? { error: cot.error } : { base: pick(base), quote: crypto ? null : pick(quote) },
+        real: real?.rates && realOf(base) && realOf(quote) ? { base: realOf(base), quote: realOf(quote) } : null,
         crowd: books && !books.error ? { longShare: books.positions?.longShare ?? null, time: books.positions?.time ?? null, source: 'OANDA' }
           : books?.off ? null : books ? { error: books.error } : null,
       });

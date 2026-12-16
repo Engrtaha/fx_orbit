@@ -27,9 +27,11 @@
     "postinstall": "node scripts/setup-git.mjs"
   },
   "dependencies": {
+    "candlestick": "^3.0.0",
     "dukascopy-node": "^1.52.0",
     "lightweight-charts": "^5.2.1",
     "lucide-react": "^1.48.0",
+    "pinets": "^0.13.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.18.4",

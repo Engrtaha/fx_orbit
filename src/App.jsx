@@ -29,6 +29,7 @@ import { startTradeSync } from './data/persistence';
 import { startNewsWatch } from './data/newsWatch';
 import { sendAlert } from './data/alerts';
 import { startDrawingSync } from './data/drawingSync';
+import { startWeeklyReview } from './data/weeklyReview';
 import { DRAWING_ALERT_EVENT, startDrawingAlerts } from './data/drawingAlerts';
 
 const TITLES = {
@@ -96,7 +97,9 @@ function startTrading() {
   const stopNewsWatch = startNewsWatch();
   const stopDrawingSync = startDrawingSync();
   const stopDrawingAlerts = startDrawingAlerts();
+  const stopWeekly = startWeeklyReview(); // only the tab holding the engine lock sends it
   return () => {
+    stopWeekly();
     stopDrawingSync();
     stopDrawingAlerts();
     engine.afterCandle = null;

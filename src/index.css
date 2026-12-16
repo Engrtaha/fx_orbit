@@ -1778,6 +1778,10 @@ select.inp { appearance: none; cursor: pointer; }
 .checklist-rules input { margin-top: 2px; accent-color: var(--cyan); }
 .checklist-refusal { font-size: 12px; color: var(--red); margin: 0 0 12px; }
 .checklist-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.pine-modal { width: min(720px, 96vw); }
+.pine-note, .pine-result { font-size: 12px; color: var(--muted); line-height: 1.5; margin: 10px 0; }
+.pine-code { width: 100%; min-height: 260px; resize: vertical; font: 12px/1.45 ui-monospace, Consolas, monospace; background: var(--panel-2); color: inherit; border: 1px solid var(--border-strong); border-radius: 6px; padding: 8px; }
+.pine-error { font-size: 12px; color: var(--red); margin: 8px 0; white-space: pre-wrap; }
 
 /* Multi-chart layout (ChartsPage.jsx) */
 .chart-grid { display: grid; gap: 12px; }
@@ -1959,3 +1963,18 @@ select.inp { appearance: none; cursor: pointer; }
 .privacy-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
 .privacy-btn[aria-pressed='true'] { color: var(--amber); border-color: var(--amber); }
 @media (max-width: 900px) { .day-grid { grid-template-columns: 1fr; } }
+
+/* History: weekly review, mentor view, day insights, leak guard */
+.weekly-panel, .mentor-panel { margin-bottom: 16px; }
+.weekly-range { font-size: 12px; color: var(--ink); }
+.weekly-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 4px 20px; }
+.weekly-lines, .mentor-list { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.55; display: flex; flex-direction: column; gap: 2px; }
+.weekly-auto { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); cursor: pointer; margin-top: 8px; }
+.mentor-panel > summary { cursor: pointer; list-style: none; }
+.mentor-panel > summary::-webkit-details-marker { display: none; }
+.mentor-panel > summary .panel-title::after { content: ' ▸'; color: var(--muted); }
+.mentor-panel[open] > summary .panel-title::after { content: ' ▾'; }
+.mentor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 4px 20px; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--cyan); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.day-insight { margin: 4px 0 0; font-size: 12.5px; line-height: 1.6; }
+.leak-warn { display: block; margin: 8px 0; }

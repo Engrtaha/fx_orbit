@@ -50,17 +50,19 @@ export function useFootprint({
     if (!chart) return;
     if (!points?.length) {
       if (cvdRef.current) {
+        const pane = cvdRef.current.getPane();
         chart.removeSeries(cvdRef.current);
         cvdRef.current = null;
-        if (chart.panes().length > 1) chart.removePane(1);
+        if (pane.paneIndex() > 0 && !pane.getSeries().length) chart.removePane(pane.paneIndex());
       }
       return;
     }
     if (!cvdRef.current) {
+      const pane = chart.panes().length; // its own pane: a Pine script may hold pane 1
       cvdRef.current = chart.addSeries(HistogramSeries, {
         priceLineVisible: false, lastValueVisible: true, title: 'CVD', priceFormat: { type: 'volume' },
-      }, 1);
-      chart.panes()[1]?.setHeight(compact ? 70 : 100);
+      }, pane);
+      chart.panes()[pane]?.setHeight(compact ? 70 : 100);
     }
     cvdRef.current.setData(points.map((p) => ({
       time: p.time, value: p.value, color: p.value >= 0 ? 'rgba(45, 212, 167, 0.7)' : 'rgba(251, 75, 106, 0.7)',

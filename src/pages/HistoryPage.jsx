@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { timeAgo } from '../utils/time';
 import { TrendingUp, Percent, Layers, Activity, Sigma, Lightbulb, BarChart3, Crosshair, CalendarDays, Clock } from 'lucide-react';
 import { GROUPINGS, VERDICT_MIN, breakdown, equitySeries, journalStats, needsReview, rBuckets, tradeR } from '../utils/tradeStats';
@@ -15,6 +15,12 @@ import { decodeReport } from '../utils/mtImport';
 import { parseTradeFile } from '../utils/fileImport';
 import { usd } from '../utils/format';
 import { EdgeScoreCard, LeakFinder } from '../components/Insights';
+import WeeklyReview from '../components/WeeklyReview';
+import MentorView from '../components/MentorView';
+import { edgeScore } from '../utils/edgeScore';
+import { journalJson, tradesCsv } from '../utils/exportData';
+import { downloadText } from '../utils/download';
+import { allDays, DEFAULT_ROUTINE } from '../data/dayJournal';
 import DayJournal from '../components/DayJournal';
 
 const FILTERS = ['All', 'Open', 'Wins', 'Losses', 'To review'];
@@ -58,8 +64,7 @@ function Journal({ trades }) {
 
 // Closed trades grouped by why they were taken (each trade's entry context).
 // Trades from before recording started read "Not recorded".
-function WhatWorks({ trades, grouping, onGrouping }) {
-  const rows = breakdown(trades, grouping);
+function WhatWorks({ rows, grouping, onGrouping }) {
   return (
     <section className="panel ww-panel rise">
       <div className="panel-head">
@@ -175,7 +180,7 @@ function WhatIfExits({ trades }) {
 export default function HistoryPage() {
   // Re-render when the book changes (same value = no render), not on every
   // price tick; the 30 s clock keeps the "x min ago" column current.
-  const [, setVersion] = useState(engine.tradesVersion);
+  const [version, setVersion] = useState(engine.tradesVersion);
   const [, setNow] = useState(0);
   const [filter, setFilter] = useState('All');
   const [source, setSource] = useState('All Sources');
@@ -217,6 +222,19 @@ export default function HistoryPage() {
 
   const toReview = trades.filter(needsReview);
   const accountSince = Number(loadSettings().accountSince) || 0;
+  // Worked out again only when the book changes (`version`), not on every
+  // render: the page re-renders on its 30 s clock and every filter click.
+  // engine.getTrades() is one array changed in place, so `version` is the key.
+  const initialBalance = Number(loadSettings().initialBalance) || 0;
+  const leaks = useMemo(() => engine.leaks(), [version]); // eslint-disable-line react-hooks/exhaustive-deps -- version: the trades array is changed in place
+  const edge = useMemo(
+    () => edgeScore(trades.filter((t) => !EXTERNAL_SOURCES.has(t.source) && (!accountSince || Number(t.closedAt) >= accountSince)), { initialBalance }),
+    [trades, version, accountSince, initialBalance], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const groupRows = useMemo(() => breakdown(trades, grouping), [trades, version, grouping]); // eslint-disable-line react-hooks/exhaustive-deps
+  const exportCsv = () => downloadText(`fx-orbit-trades-${new Date().toISOString().slice(0, 10)}.csv`, tradesCsv(trades), 'text/csv');
+  const exportJson = () => downloadText(`fx-orbit-journal-${new Date().toISOString().slice(0, 10)}.json`,
+    journalJson({ trades, days: allDays(), routine: loadSettings().dayRoutine ?? DEFAULT_ROUTINE }), 'application/json');
   return (
     <div className="page">
       <ArchiveNotice />
@@ -253,7 +271,9 @@ export default function HistoryPage() {
 
       <Journal trades={trades} />
       <DayJournal trades={trades} />
-      <AskJournal trades={trades} />
+      <AskJournal trades={trades} version={version} />
+      <WeeklyReview />
+      <MentorView trades={trades} onOpen={setDetail} />
 
       <section className="panel eq-panel rise">
         <div className="panel-head">
@@ -297,14 +317,12 @@ export default function HistoryPage() {
         </section>
       </div>
 
-      <WhatWorks trades={trades} grouping={grouping} onGrouping={setGrouping} />
+      <WhatWorks rows={groupRows} grouping={grouping} onGrouping={setGrouping} />
 
       <div className="tc-row">
-        <LeakFinder trades={trades} onShow={(ids) => { setOnlyIds(new Set(ids)); setFilter('All'); setSource('All Sources');
+        <LeakFinder out={leaks} onShow={(ids) => { setOnlyIds(new Set(ids)); setFilter('All'); setSource('All Sources');
           requestAnimationFrame(() => document.querySelector('.hist-controls')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }} />
-        <EdgeScoreCard
-          trades={trades.filter((t) => !EXTERNAL_SOURCES.has(t.source) && (!accountSince || Number(t.closedAt) >= accountSince))}
-          initialBalance={Number(loadSettings().initialBalance) || 0} />
+        <EdgeScoreCard e={edge} />
       </div>
 
       <WhatIfExits trades={trades} />
@@ -314,6 +332,8 @@ export default function HistoryPage() {
           Import trades (MetaTrader, TradingView, cTrader, CSV)
           <input type="file" accept=".htm,.html,.csv,.txt" hidden onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ''; }} />
         </label>
+        <button type="button" className="btn ghost sm" onClick={exportCsv}>Export trades (CSV)</button>
+        <button type="button" className="btn ghost sm" onClick={exportJson}>Export journal (JSON)</button>
         {importNote && <span className="dim" role="status">{importNote}</span>}
       </div>
 

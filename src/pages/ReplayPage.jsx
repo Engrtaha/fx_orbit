@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, createChart } from 'lightweight-charts';
-import { ArrowDownRight, ArrowUpRight, FastForward, Flag, Pause, Play, SkipForward, X } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, EyeOff, FastForward, Flag, Pause, Play, SkipForward, X } from 'lucide-react';
 import { CHART_TIMEFRAMES, atrAt, engine, fmt } from '../data/marketEngine';
 import { money } from '../utils/format';
 import { loadSettings } from '../data/settings';
@@ -17,6 +17,7 @@ import { wheelScrollsPage } from '../utils/chartWheel';
 
 const SPEEDS = [1, 2, 5, 10];
 const LEAD_BARS = 120; // history shown before the start date
+const DRILL_AHEAD = 300; // bars a blind drill leaves to trade after its start
 
 const loadSession = () => {
   try { return JSON.parse(localStorage.getItem(REPLAY_KEY)) ?? []; } catch { return []; }
@@ -59,6 +60,10 @@ export default function ReplayPage() {
   const [attempts, setAttempts] = useState(loadAttempts);
   const [plan, setPlan] = useState({ preset: Object.keys(PROP_PRESETS)[0], balance: 10000, riskPct: 1, limitDays: 30 });
   const running = challenge?.status === 'in progress';
+  // Blind drill: a random instrument and start, with its name and dates hidden
+  // and prices rebased to 100, so the trade is read from the bars alone.
+  const [blind, setBlind] = useState(null); // { id, symbol, tf, at, revealed }
+  const hidden = !!blind && !blind.revealed;
 
   const wrapRef = useRef(null);
   const chartRef = useRef(null);
@@ -69,6 +74,7 @@ export default function ReplayPage() {
   const load = async () => {
     setPlaying(false);
     setOpen(null);
+    setBlind(null);
     setStatus(`Loading ${symbol} ${tf} history…`);
     try {
       const { candles, source } = await fetchBacktestBars(loadSettings().tvBackendUrl, symbol, tf, { deep: true });
@@ -84,6 +90,31 @@ export default function ReplayPage() {
     } catch (err) {
       setStatus(`Could not load history: ${err.message}. The replay needs the bridge.`);
     }
+  };
+
+  const startDrill = async () => {
+    setPlaying(false);
+    setOpen(null);
+    const pool = pairs.map((p) => p.symbol);
+    const sym = pool[Math.floor(Math.random() * pool.length)];
+    setStatus('Loading a blind drill…');
+    try {
+      const { candles } = await fetchBacktestBars(loadSettings().tvBackendUrl, sym, tf, { deep: true });
+      if (candles.length < LEAD_BARS + DRILL_AHEAD) { setStatus(`Not enough ${tf} history for a drill; try 1H or 4H.`); return; }
+      const at = LEAD_BARS + Math.floor(Math.random() * (candles.length - LEAD_BARS - DRILL_AHEAD));
+      const k = 100 / candles[at].close;
+      setBars(candles.map((b) => ({ ...b, open: b.open * k, high: b.high * k, low: b.low * k, close: b.close * k })));
+      setCursor(at);
+      shownRef.current = 0;
+      setBlind({ id: Date.now().toString(36), symbol: sym, tf, at: candles[at].time, scale: k, revealed: false });
+      setStatus('Blind drill: the instrument and dates are hidden and prices start at 100. Reveal when you are done.');
+    } catch (err) {
+      setStatus(`Could not load history: ${err.message}. The replay needs the bridge.`);
+    }
+  };
+  const reveal = () => {
+    setBlind((b) => ({ ...b, revealed: true }));
+    setStatus(`That was ${blind.symbol} ${blind.tf}, from ${new Date(blind.at * 1000).toISOString().slice(0, 10)} (prices still rebased).`);
   };
 
   // Chart created once.
@@ -118,6 +149,11 @@ export default function ReplayPage() {
     else for (let k = shownRef.current + 1; k <= cursor; k++) s.update(upto[k]);
     shownRef.current = cursor;
   }, [bars, cursor]);
+
+  // No time axis or crosshair date while a drill is hidden.
+  useEffect(() => {
+    chartRef.current?.applyOptions({ timeScale: { visible: !hidden }, localization: { timeFormatter: hidden ? () => '' : crosshairTime } });
+  }, [hidden]);
 
   // The open trade's levels on the chart.
   useEffect(() => {
@@ -182,7 +218,7 @@ export default function ReplayPage() {
   };
   const record = (closed) => {
     setSession((cur) => {
-      const nextSession = [...closed.map((t) => ({ ...t, symbol, tf })), ...cur];
+      const nextSession = [...closed.map((t) => (blind ? { ...t, symbol: blind.symbol, tf: blind.tf, blind: true, drill: blind.id } : { ...t, symbol, tf })), ...cur];
       saveSession(nextSession);
       return nextSession;
     });
@@ -199,7 +235,8 @@ export default function ReplayPage() {
 
   const bar = bars[cursor];
   const atr = bars.length > 15 ? atrAt(bars, cursor) : null;
-  const spread = (engine.defs.get(symbol)?.spread ?? 0) * engine.pipFor(symbol);
+  const sym = blind ? blind.symbol : symbol;
+  const spread = (engine.defs.get(sym)?.spread ?? 0) * engine.pipFor(sym) * (blind?.scale ?? 1);
   const place = (side) => {
     if (!bar || open || !(atr > 0)) return;
     const t = openReplayTrade({ side, bar, stopDist: atr * stopAtr, rr, spread });
@@ -214,28 +251,40 @@ export default function ReplayPage() {
   };
   const startChallenge = () => {
     if (!bar) return;
-    setChallenge(newChallenge({ name: plan.preset, rules: PROP_PRESETS[plan.preset], balance: plan.balance, riskPct: plan.riskPct, limitDays: plan.limitDays, symbol, tf, at: bar.time }));
+    setChallenge(newChallenge({ name: plan.preset, rules: PROP_PRESETS[plan.preset], balance: plan.balance, riskPct: plan.riskPct, limitDays: plan.limitDays, symbol: hidden ? 'Blind drill' : sym, tf, at: bar.time }));
   };
   const giveUp = () => settle({ ...challenge, status: 'failed', reason: 'Given up', endedAt: bar?.time ?? null });
   const stats = replayStats(session);
   const verdict = verdictOf(session.filter((t) => t.status === 'closed').map((t) => t.R));
+  // Blind drills against trades where the instrument and date were known.
+  const drills = verdictOf(session.filter((t) => t.status === 'closed' && t.blind).map((t) => t.R));
+  const seen = verdictOf(session.filter((t) => t.status === 'closed' && !t.blind).map((t) => t.R));
+  const rLine = (v) => `${v.n} trades, ${v.avgR >= 0 ? '+' : ''}${v.avgR.toFixed(2)}R per trade${v.n > 1 ? ` ±${(1.64 * v.se).toFixed(2)}` : ''}`;
   const passed = attempts.filter((a) => a.status === 'passed').length;
   const chEquity = challenge ? challengeEquity(challenge) : 0;
-  const dec = engine.defs.get(symbol)?.decimals ?? 5;
+  const dec = blind ? 3 : engine.defs.get(symbol)?.decimals ?? 5;
 
   return (
     <div className="page replay-page">
       <p className="strat-lead rise">Step through past bars and practise your entries. Replay trades stay in this browser and never touch the paper account.</p>
 
       <section className="panel rise replay-controls">
-        <select className="inp sm" aria-label="Instrument" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
-          {pairs.map((p) => <option key={p.symbol}>{p.symbol}</option>)}
-        </select>
-        <select className="inp sm" aria-label="Timeframe" value={tf} onChange={(e) => setTf(e.target.value)}>
-          {CHART_TIMEFRAMES.map((t) => <option key={t}>{t}</option>)}
-        </select>
-        <input className="inp sm" type="date" aria-label="Start date" value={start} onChange={(e) => setStart(e.target.value)} />
+        {hidden ? <span className="pill active">Hidden instrument · {blind.tf} · hidden date</span> : (
+          <>
+            <select className="inp sm" aria-label="Instrument" value={symbol} onChange={(e) => setSymbol(e.target.value)}>
+              {pairs.map((p) => <option key={p.symbol}>{p.symbol}</option>)}
+            </select>
+            <select className="inp sm" aria-label="Timeframe" value={tf} onChange={(e) => setTf(e.target.value)}>
+              {CHART_TIMEFRAMES.map((t) => <option key={t}>{t}</option>)}
+            </select>
+            <input className="inp sm" type="date" aria-label="Start date" value={start} onChange={(e) => setStart(e.target.value)} />
+          </>
+        )}
         <button className="btn primary sm" onClick={load} disabled={running} title={running ? 'Finish or give up the challenge first' : undefined}>Load</button>
+        <button className="btn ghost sm" onClick={startDrill} disabled={running || !!open} title="A random instrument and date, both hidden, prices rebased to 100">
+          <EyeOff size={13} /> Blind drill
+        </button>
+        {hidden && <button className="btn ghost sm" onClick={reveal} disabled={!!open}>Reveal</button>}
         <span className="dim" role="status">{status}</span>
       </section>
 
@@ -251,7 +300,7 @@ export default function ReplayPage() {
           {SPEEDS.map((s) => (
             <button key={s} className={`pill${speed === s ? ' active' : ''}`} aria-pressed={speed === s} onClick={() => setSpeed(s)}>{s}×</button>
           ))}
-          {bar && <span className="dim replay-at">{crosshairTime(bar.time)} · close {fmt(bar.close, dec)}</span>}
+          {bar && <span className="dim replay-at">{hidden ? 'date hidden' : crosshairTime(bar.time)} · close {fmt(bar.close, dec)}</span>}
         </div>
         <div className="replay-bar">
           <span className="k">Stop</span>
@@ -334,6 +383,7 @@ export default function ReplayPage() {
           <span className="panel-sub">
             {stats.count} trades · win {Math.round(stats.winRate * 100)}% · {stats.avgR >= 0 ? '+' : ''}{stats.avgR}R per trade · {stats.totalR >= 0 ? '+' : ''}{stats.totalR}R total
             {stats.count > 0 && ` · ${VERDICT_WORDS[verdict.verdict]}${verdict.n > 1 ? ` (±${(1.64 * verdict.se).toFixed(2)}R)` : ''}`}
+            {drills.n > 0 && <><br />Blind drills: {rLine(drills)} · with the chart known: {rLine(seen)}</>}
           </span>
           {session.length > 0 && (
             <button className="btn ghost xs" onClick={() => { if (window.confirm('Clear all practice trades in this browser?')) { setSession([]); saveSession([]); } }}>Clear</button>
@@ -348,9 +398,9 @@ export default function ReplayPage() {
                 <tbody>
                   {session.slice(0, 50).map((t) => (
                     <tr key={t.id}>
-                      <td>{t.symbol} · {t.tf}</td>
+                      <td>{t.drill && t.drill === blind?.id && hidden ? 'Hidden' : `${t.symbol} · ${t.tf}`}{t.blind ? ' · blind' : ''}</td>
                       <td className={t.side === 'BUY' ? 'up' : 'dn'}>{t.side}</td>
-                      <td className="dim">{crosshairTime(t.openedAt)}</td>
+                      <td className="dim">{t.drill && t.drill === blind?.id && hidden ? '—' : crosshairTime(t.openedAt)}</td>
                       <td className="dim">{t.reason}</td>
                       <td className={`num ${t.R > 0 ? 'up' : 'dn'}`}>{t.R > 0 ? '+' : ''}{t.R}</td>
                     </tr>

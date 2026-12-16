@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ClipboardCheck, X } from 'lucide-react';
 import { engine, fmt } from '../data/marketEngine';
 import { loadSettings } from '../data/settings';
+import { leakLine } from '../utils/leaks';
 
 // Pre-trade checklist: the trader's own rules (Settings → Trading Preferences),
 // each ticked before a paper trade from the chart's position tool opens. Only
@@ -14,6 +15,7 @@ export default function ChecklistDialog({ symbol, side, plan, pending = null, on
   const refusal = pending != null ? engine.orderRefusal(symbol, side, pending) : engine.entryRefusal(symbol, side, 'Manual');
   const ready = ticked.every(Boolean) && !refusal;
   const [tilt] = useState(() => engine.tilt());
+  const [leak] = useState(() => engine.leakFor(symbol, side, 'Manual'));
 
   useEffect(() => {
     first.current?.focus();
@@ -60,6 +62,11 @@ export default function ChecklistDialog({ symbol, side, plan, pending = null, on
             <span className="dim">{tilt.streak ? `${tilt.streak} loss${tilt.streak === 1 ? '' : 'es'} in a row · ` : ''}{tilt.today} placed by hand today</span>
             {tilt.warnings.map((w) => <p key={w} className="tilt-warn">{w}</p>)}
           </div>
+        )}
+        {leak && (
+          <p className="tilt-box hot leak-warn" role="status">
+            This trade falls in a solid leak from your journal: {leakLine(leak)}.
+          </p>
         )}
         {refusal && <p className="checklist-refusal" role="status">Cannot open now: {refusal}.</p>}
         <div className="checklist-actions">

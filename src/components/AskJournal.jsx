@@ -14,8 +14,9 @@ const EXAMPLES = [
 // Ask your journal (utils/journalFacts.js): the app works out the numbers, the
 // AI model from Settings only puts them into words. The numbers it was given
 // are one click away, so an answer can be checked.
-export default function AskJournal({ trades }) {
-  const facts = useMemo(() => journalFacts(trades), [trades]);
+// version: engine.tradesVersion; the trades array is changed in place.
+export default function AskJournal({ trades, version }) {
+  const facts = useMemo(() => journalFacts(trades), [trades, version]); // eslint-disable-line react-hooks/exhaustive-deps
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState(null);
   const [busy, setBusy] = useState(false);

@@ -47,6 +47,11 @@ export const GROUPINGS = {
       return Math.sign(b) === (t.side === 'SELL' ? -1 : 1) ? 'With the news' : 'Against the news';
     },
   },
+  // The candle pattern the last closed 15m bar completed (utils/candlePatterns.js).
+  pattern: {
+    label: 'Candle pattern (15m)',
+    key: (t) => (t.context && 'pattern' in t.context ? t.context.pattern ?? 'No pattern' : NOT_RECORDED),
+  },
   symbol: { label: 'Instrument', key: (t) => t.symbol },
   side: { label: 'Side', key: (t) => (t.side === 'SELL' ? 'Sell' : 'Buy') },
   // The trader's own review (TradeDetail → Journal). A trade with two tags

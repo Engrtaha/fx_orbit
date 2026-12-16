@@ -3,7 +3,8 @@
 // Saved per local day (data/dayJournal.js), shared through the archive.
 import { useEffect, useRef, useState } from 'react';
 import { CalendarCheck, Plus, X } from 'lucide-react';
-import { DEFAULT_ROUTINE, MAX_MISSED, loadDay, localDay, saveDay, syncDays } from '../data/dayJournal';
+import { DEFAULT_ROUTINE, MAX_MISSED, allDays, loadDay, localDay, saveDay, syncDays } from '../data/dayJournal';
+import { INSIGHT_MIN_DAYS, dayInsights } from '../utils/dayInsights';
 import { UNIVERSE, loadSettings, saveSettings } from '../data/settings';
 import { equitySeries, tradeR } from '../utils/tradeStats';
 import { joinText, usd } from '../utils/format';
@@ -54,6 +55,8 @@ export default function DayJournal({ trades }) {
   const rs = closed.map(tradeR).filter((r) => r != null);
   const curve = equitySeries(closed.map((t) => ({ t: t.closedAt, r: Number(t.pnl) || 0 })));
   const done = routine.filter((item) => day.checks?.[item]).length;
+  const ins = dayInsights(trades, { ...allDays(), [key]: day }, routine);
+  const rText = (v) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`);
 
   const addMissed = () => {
     if (day.missed.length >= MAX_MISSED) return;
@@ -153,6 +156,28 @@ export default function DayJournal({ trades }) {
           <button type="button" className="btn ghost sm" onClick={addMissed}><Plus size={12} /> Add</button>
         </div>
       )}
+
+      <div className="day-h">What your days show</div>
+      <p className="day-insight">
+        {ins.enough ? (
+          <>
+            Whole routine done: <b>{ins.full.days} days</b>, {rText(ins.full.avgR)} per trade, {usd(ins.full.pnlPerDay)} a day,
+            {' '}{ins.full.winDays} winning days. Routine not done: <b>{ins.partial.days} days</b>, {rText(ins.partial.avgR)} per trade,
+            {' '}{usd(ins.partial.pnlPerDay)} a day, {ins.partial.winDays} winning days.
+          </>
+        ) : (
+          <span className="dim">
+            Comparing days with and without the whole routine needs {INSIGHT_MIN_DAYS} journaled trading days of each;
+            so far {ins.full.days} and {ins.partial.days}.
+          </span>
+        )}
+        {ins.missed.count > 0 && (
+          <>
+            {' '}Missed trades so far: <b>{ins.missed.count}</b>
+            {ins.missed.withR > 0 && <>, worth {rText(ins.missed.totalR)} by your own estimate (what hesitating cost)</>}.
+          </>
+        )}
+      </p>
     </section>
   );
 }

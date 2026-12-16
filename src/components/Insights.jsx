@@ -1,14 +1,18 @@
 // History page: the leak finder (utils/leaks.js) and the Edge Score
 // (utils/edgeScore.js), both from closed trades already in the journal.
 
+import { useState } from 'react';
 import { Gauge, SearchX } from 'lucide-react';
-import { LEAK_MIN, findLeaks } from '../utils/leaks';
-import { EDGE_MIN, EDGE_PARTS, edgeScore } from '../utils/edgeScore';
+import { loadSettings, saveSettings } from '../data/settings';
+import { LEAK_MIN } from '../utils/leaks';
+import { EDGE_MIN, EDGE_PARTS } from '../utils/edgeScore';
 
 const r2 = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
 
-export function LeakFinder({ trades, onShow }) {
-  const { leaks, fresh, count } = findLeaks(trades);
+// out: findLeaks() result; e: edgeScore() result (both memoised by the page).
+export function LeakFinder({ out, onShow }) {
+  const { leaks, fresh, count } = out;
+  const [guard, setGuard] = useState(() => loadSettings().leakGuard !== false);
   return (
     <section className="panel leak-panel rise">
       <div className="panel-head">
@@ -47,12 +51,16 @@ export function LeakFinder({ trades, onShow }) {
         the next trade. The worst group is taken out before the next is searched. Many groups are compared, so a <i>likely</i> leak
         can still be chance; <i>solid</i> (t ≤ −2) is the one to act on.
       </p>
+      <label className="weekly-auto">
+        <input type="checkbox" checked={guard} onChange={(e) => { setGuard(e.target.checked); saveSettings({ leakGuard: e.target.checked }); }} />
+        Leak guard: auto-trade skips signals that fall in a solid leak, and the pre-trade checklist warns before a trade you place in one.
+        A skipped signal adds no new record, so turn the guard off for a while to see if a leak has gone.
+      </label>
     </section>
   );
 }
 
-export function EdgeScoreCard({ trades, initialBalance }) {
-  const e = edgeScore(trades, { initialBalance });
+export function EdgeScoreCard({ e }) {
   return (
     <section className="panel edge-panel rise">
       <div className="panel-head">
