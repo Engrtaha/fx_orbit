@@ -1,7 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bookColumn, bookStep, depthTotal, heatOf, heatScale, quoteColumns, quotedWalls, restingWalls, sizeText, tickOf } from '../src/utils/depth.js';
-import { BookRecorder, bookProduct, orderBook, stopOrderBooks } from '../server/orderBook.js';
+import { bookColumn, bookStep, columnMean, createWallWatch, depthTotal, heatOf, heatScale, quoteColumns, quotedWalls, restingWalls, sizeText, tickOf, wallText } from '../src/utils/depth.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { BookRecorder, bookFiles, bookProduct, coinbaseFeed, orderBook, stopOrderBooks } from '../server/orderBook.js';
 
 const book = (rows) => new Map(rows);
 
@@ -113,8 +116,9 @@ describe('order book connection', () => {
       socks.push(s);
       return s;
     };
-    const a = orderBook('BTC-USD', { connect });
-    expect(orderBook('BTC-USD', { connect })).toBe(a);
+    const feed = (rec, onError) => coinbaseFeed('BTC-USD', rec, onError, { connect });
+    const a = orderBook('BTC/USD', { feed });
+    expect(orderBook('BTC/USD', { feed })).toBe(a);
     expect(socks).toHaveLength(1);
     socks[0].emit('open');
     expect(socks[0].sent[0].product_ids).toEqual(['BTC-USD']);
@@ -130,7 +134,103 @@ describe('order book connection', () => {
     const n = socks.length;
     vi.advanceTimersByTime(10 * 60_000);
     expect(socks).toHaveLength(n); // idle: closed for good
-    expect(orderBook('BTC-USD', { connect })).not.toBe(a);
+    expect(orderBook('BTC/USD', { feed })).not.toBe(a);
+  });
+
+  it('an alert keeps it running with nobody looking, until it is switched off', () => {
+    vi.useFakeTimers();
+    const stop = vi.fn();
+    const told = [];
+    let rec;
+    const feed = (r) => { rec = r; return { stop }; };
+    orderBook('ETH/USD', { feed, alert: { min: 50, onEvent: (e) => told.push(e) } });
+    rec.onMessage({ type: 'snapshot', bids: [['1000.00', '1'], ['995.00', '80']], asks: [['1000.10', '1']] });
+    vi.advanceTimersByTime(30 * 60_000);
+    expect(stop).not.toHaveBeenCalled();
+    expect(told).toMatchObject([{ kind: 'placed', side: 'buy', price: 995, size: 80 }]);
+    orderBook('ETH/USD', { feed, alert: null });
+    vi.advanceTimersByTime(6 * 60_000);
+    expect(stop).toHaveBeenCalled();
   });
 });
 const snapshotMsg = { type: 'snapshot', bids: [['100.00', '2']], asks: [['100.02', '3']] };
+
+describe('the day in 30-second columns', () => {
+  it('averages sizes, adds trades up', () => {
+    const c = columnMean([
+      { t: 0, blo: 1, b: [2, 4], alo: 5, a: [6], bid: 2, ask: 5, tr: [1, 10, 0, 0] },
+      { t: 2, blo: 2, b: [4], alo: 5, a: [2], bid: 2.5, ask: 5, tr: [3, 20, 2, 9] },
+    ]);
+    expect(c).toMatchObject({ t: 0, blo: 1, b: [1, 4], alo: 5, a: [4], bid: 2.5, ask: 5, tr: [4, 17.5, 2, 9] });
+  });
+
+  it('is kept on disk over a restart, in one piece, and old days are removed', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fxorbit-book-'));
+    try {
+      const t0 = Date.parse('2026-12-16T12:00:00Z');
+      const snap = (p) => ({ type: 'snapshot', bids: [[`${p}.00`, '2']], asks: [[`${p}.02`, '3']] });
+      const r = new BookRecorder({ files: bookFiles(dir, 'BTC/USD'), now: t0 });
+      r.onMessage(snap(43000));
+      for (let k = 0; k < 40; k++) r.sample(t0 + k * 2000); // 80 s: two full half minutes, one begun
+      expect(r.long.map((c) => c.t)).toEqual([t0 / 1000, t0 / 1000 + 30]);
+      const again = new BookRecorder({ files: bookFiles(dir, 'BTC/USD'), now: t0 + 3600e3 });
+      again.onMessage(snap(55000)); // its own step would differ a little: the saved one is kept
+      expect(again.long).toHaveLength(2);
+      expect(again.step).toBe(r.step);
+      // Much later and at another price altogether: a new day, a new scale.
+      const later = bookFiles(dir, 'BTC/USD');
+      later.add({ t: 1, step: 5 }, t0 + 5 * 86400e3);
+      expect(fs.readdirSync(path.join(dir, 'book', 'BTC-USD'))).toEqual(['2026-12-21.jsonl']);
+      fs.appendFileSync(path.join(dir, 'book', 'BTC-USD', '2026-12-21.jsonl'), '{"t": 17'); // cut off mid-write
+      expect(later.load(t0 + 5 * 86400e3)).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('big order alerts', () => {
+  const around = (mid, extra = []) => [
+    book([[mid - 1, 1], ...extra.filter(([p]) => p < mid)]), book([[mid + 1, 1], ...extra.filter(([p]) => p > mid)]),
+  ];
+  const run = (w, mid, extra, t, min = 50) => w(...around(mid, extra), min, t * 1000);
+
+  it('tells once an order has waited, not when it flickers', () => {
+    const w = createWallWatch();
+    expect(run(w, 1000, [[990, 80]], 0)).toEqual([]);
+    expect(run(w, 1000, [], 2)).toEqual([]); // gone at once: never mentioned
+    run(w, 1000, [[990, 80]], 4);
+    expect(run(w, 1000, [[990, 80]], 22)).toEqual([]);
+    expect(run(w, 1000, [[990, 80]], 24)).toMatchObject([{ kind: 'placed', side: 'buy', price: 990, size: 80 }]);
+    expect(run(w, 1000, [[990, 85]], 60)).toEqual([]);
+  });
+
+  it('knows pulled from reached, and says nothing when the price moved away', () => {
+    const told = (mids) => {
+      const w = createWallWatch();
+      run(w, 1000, [[1010, 80]], 0);
+      run(w, 1000, [[1010, 80]], 30);
+      return mids.flatMap(([mid, extra], k) => run(w, mid, extra, 40 + k * 2)).map((e) => e.kind);
+    };
+    expect(told([[1000, []]])).toEqual(['pulled']);
+    expect(told([[1009.5, [[1010, 80]]], [1012, []]])).toEqual(['reached']);
+    expect(told([[985, [[1010, 80]]]])).toEqual([]); // now 2.5% away
+  });
+
+  it('does not repeat a price within 15 minutes, nor send more than 12 an hour', () => {
+    const w = createWallWatch();
+    let n = 0;
+    for (let t = 0; t < 1200; t += 2) n += run(w, 1000, t % 60 < 40 ? [[990, 80]] : [], t).filter((e) => e.kind === 'placed').length;
+    expect(n).toBe(2); // at 20 s and after the quiet time
+    const many = createWallWatch();
+    const all = Array.from({ length: 30 }, (_, k) => [981 + k * 0.6, 80]);
+    run(many, 1000, all, 0);
+    expect(run(many, 1000, all, 30)).toHaveLength(12);
+  });
+
+  it('reads as a sentence', () => {
+    expect(wallText('BTC/USD', { kind: 'placed', side: 'buy', price: 43000, size: 175, mid: 43727 }))
+      .toBe('New big 175 BTC buy order near 43,000 on BTC/USD, 1.66% below the price');
+    expect(wallText('BTC/USD', { kind: 'reached', side: 'sell', price: 44000, size: 60, mid: 44000 })).toContain('The price reached the 60 BTC sell order');
+  });
+});

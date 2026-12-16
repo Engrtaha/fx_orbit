@@ -4,6 +4,35 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-17 — Orders while away, big-order alerts, a clean chart
+
+### Added
+
+- Buy and sell stop orders, dragging an order's line, its stop or its target, and
+  typing its price.
+- The time the app was closed is replayed when it opens: orders fill and open trades
+  close when and where they would have (`engine.replayMissed`).
+- Liquidity page: the last 24 hours, and alerts on big orders.
+- Forex order book from a cTrader demo account, read only, off until its keys are set
+  (`server/ctrader.js`). Tested against a stand-in, not yet against cTrader itself.
+- Clean chart (X).
+- *What works*: the margin of error and a verdict on each group, in R. Auto-trade
+  switches itself off on an instrument whose own record clearly loses.
+- History asks for a review of the trades you placed yourself, one after the other.
+- Bar Replay on every chart timeframe.
+- `npm run stop`; `npm run dev` offers to close a copy that is already running.
+
+### Changed
+
+- Chart labels make room for each other, and the backtest line sits under the chart.
+- A browser opened for the first time starts its own account now, instead of counting
+  everyone's older trades against $100. A used-up account says so.
+
+### Fixed
+
+- After switching instrument the previous one's candles stayed up until the new ones
+  loaded, and a line drawn then was saved at the wrong price.
+
 ## 2026-12-16 (night) — Buyers and sellers on forex charts, bridge restarts itself
 
 ### Added

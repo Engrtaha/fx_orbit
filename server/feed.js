@@ -30,6 +30,7 @@ export function foldBars(bars, sec) {
       last.low = Math.min(last.low, b.low);
       last.close = b.close;
       last.volume = vol4(last.volume + b.volume);
+      if (b.spread != null) last.spread = b.spread; else delete last.spread; // the cost at the close
     } else out.push({ ...b, time });
   }
   return bars.length && bars[0].time % sec ? out.slice(1) : out;

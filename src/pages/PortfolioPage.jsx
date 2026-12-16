@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { PROP_PRESETS, propCheck } from '../utils/propFirm';
 import { money, signed } from '../utils/format';
-import { ArchiveNotice } from '../components/shared';
+import { AccountNotice, ArchiveNotice } from '../components/shared';
 import { readNumber, MAX_RISK_PCT } from '../utils/fields';
 import { useToast } from '../utils/useToast';
 import { Pencil, Save, X, Check, RotateCcw } from 'lucide-react';
 import { engine, fmt } from '../data/marketEngine';
-import { loadSettings, saveSettings, subscribeSettings, accountBalance, inAccount } from '../data/settings';
+import { confirmFreshStart, loadSettings, saveSettings, subscribeSettings, accountBalance, inAccount } from '../data/settings';
 
 
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -121,12 +121,8 @@ export default function PortfolioPage() {
     setEditing(true);
   };
 
-  // History is never deleted: starting fresh only moves the anchor, so trades
-  // closed before now stop counting toward the balance and stats.
   const startFresh = () => {
-    if (!window.confirm('Start the account from now? Trades closed before now stop counting toward the balance and stats. '
-      + 'History is kept, but the app has no button to undo this.')) return;
-    saveSettings({ accountSince: Date.now() });
+    if (!confirmFreshStart()) return;
     notify('Account restarted — only trades closed from now count toward the balance');
   };
 
@@ -145,6 +141,7 @@ export default function PortfolioPage() {
   return (
     <div className="page portfolio-page">
       <ArchiveNotice />
+      <AccountNotice />
       <div className="pf-head">
         <button className="btn ghost sm" onClick={editing ? () => setEditing(false) : startEdit}>
           {editing ? <><X size={13} /> Cancel</> : <><Pencil size={13} /> Edit</>}

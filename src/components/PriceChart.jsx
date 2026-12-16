@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { crosshairTime } from '../utils/time';
 import {
@@ -7,7 +7,7 @@ import {
 import { wheelScrollsPage } from '../utils/chartWheel';
 import {
   Activity, Timer, TrendingUp, MoveUpRight, Minus, Square, CircleDot, ChartBarBig, Type, ArrowBigUp, ArrowBigDown,
-  Anchor, Footprints, Waves, Undo2, Trash2, Keyboard, Sun, Moon, Rows3, List, Camera, Redo2,
+  Anchor, Footprints, Waves, Undo2, Trash2, Keyboard, Sun, Moon, Sparkles, Rows3, List, Camera, Redo2,
 } from 'lucide-react';
 import {
   TIMEFRAMES, backtestReversals, barCloseIn, engine, findReversals, fmt, symbolMarketClosed, tfPeriodMs, volatilityPips,
@@ -26,6 +26,7 @@ import { DrawingsPrimitive } from './chartDrawings';
 import { OverlayPrimitive } from './chartOverlays';
 import ChecklistDialog from './ChecklistDialog';
 import PendingOrders from './PendingOrders';
+import { orderName } from '../data/orders';
 import { isLiveTf } from './chart/chartShared';
 import { FP_SPACING, useFootprint } from './chart/useFootprint';
 import { useChartLayers } from './chart/useChartLayers';
@@ -46,7 +47,7 @@ const FOOTPRINT_NOTE = 'Buy and sell volume are estimated from the smaller bars 
   + 'Amber marks a row where one side traded 3x the other. The pane below is the cumulative delta, reset at 17:00 New York.';
 const VWAP_NOTE = 'Session VWAP: the volume-weighted average price since 17:00 New York, from tick volume.';
 const KEYS_HELP = `Keys: ${Object.values(TOOLS).map((t) => `${t.key.toUpperCase()} ${t.label}`).join(' · ')}`
-  + ' · F Footprint · A VWAP · E EMA cross · Shift+click select several · Del delete selected · Ctrl+Z undo · Ctrl+Y redo · Esc cancel';
+  + ' · F Footprint · A VWAP · E EMA cross · X Clean chart · Shift+click select several · Del delete selected · Ctrl+Z undo · Ctrl+Y redo · Esc cancel';
 
 // The chart's own colours per theme (the sun/moon button; saved in Settings).
 const chartThemeOptions = (theme) => {
@@ -61,6 +62,7 @@ const chartThemeOptions = (theme) => {
   };
 };
 
+const NO_LAYERS = new Set();
 const SHOT_BG = { dark: '#0b1220', light: '#ffffff' };
 
 const UP = 'rgba(45, 212, 167, 0.32)';
@@ -170,7 +172,7 @@ const describePosition = (d) => {
   return [
     `${d.type === 'long' ? 'LONG' : 'SHORT'} 1:${fmt(p.rr, 2)}`,
     `stop ${fmt(p.slPips, 1)} · target ${fmt(p.tpPips, 1)} pips`,
-    `${fmt(p.lots, 3)} lots ≈ $${fmt(p.riskUsd, 2)} risk`,
+    engine.accountEquity() > 0 ? `${fmt(p.lots, 3)} lots ≈ $${fmt(p.riskUsd, 2)} risk` : 'account used up: start fresh in Portfolio',
   ];
 };
 
@@ -189,6 +191,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
   const emaPrevRef = useRef(null);
   const markersRef = useRef(null);
   const revMarksRef = useRef([]); // reversal arrows
+  const orderLinesRef = useRef([]); // waiting orders' lines: {id, part, price, line}
   const tradeMarksRef = useRef([]); // your trades' entry and exit
   const emaMarksRef = useRef([]); // EMA crosses
   const emaCrossRef = useRef(() => {}); // redraws the EMA cross (chart/useEmaCross.js)
@@ -196,8 +199,9 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
   const fpMapRef = useRef(null); // the footprint on screen, for its stacked imbalances
   const refreshRef = useRef(() => {});
   // One markers plugin: reversal arrows, trade marks and EMA crosses together, in time order.
+  const cleanRef = useRef(loadSettings().chartClean);
   const pushMarkers = useCallback(() => {
-    markersRef.current?.setMarkers([...revMarksRef.current, ...tradeMarksRef.current, ...emaMarksRef.current].sort((x, y) => x.time - y.time));
+    markersRef.current?.setMarkers([...(cleanRef.current ? [] : revMarksRef.current), ...tradeMarksRef.current, ...emaMarksRef.current].sort((x, y) => x.time - y.time));
   }, []);
   const [reversals, setReversals] = useState(0);
   const [backtest, setBacktest] = useState(null);
@@ -246,8 +250,11 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
   if (tplFor !== selectedId) { setTplFor(selectedId); setTplPick(''); setTplName(null); }
   const [chartTheme, setChartTheme] = useState(() => (loadSettings().chartTheme === 'light' ? 'light' : 'dark'));
   const [layers, setLayers] = useState(() => new Set(loadSettings().chartLayers));
-  const layersRef = useRef(layers);
-  useEffect(() => { layersRef.current = layers; }, [layers]);
+  // Clean chart hides the overlays, averages and markers without forgetting which were on.
+  const [clean, setClean] = useState(() => loadSettings().chartClean);
+  const shownLayers = clean ? NO_LAYERS : layers;
+  const layersRef = useRef(shownLayers);
+  useEffect(() => { layersRef.current = shownLayers; }, [shownLayers]);
   const [cross, setCross] = useState(() => emaSettings(loadSettings()));
   const fineOn = layers.has('fpfine');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -255,6 +262,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
   useEffect(() => subscribeSettings((next) => {
     setChartTheme(next.chartTheme === 'light' ? 'light' : 'dark');
     setLayers((cur) => (cur.size === next.chartLayers.length && next.chartLayers.every((k) => cur.has(k)) ? cur : new Set(next.chartLayers)));
+    setClean(next.chartClean);
     const c = emaSettings(next);
     setCross((cur) => (cur.on === c.on && cur.short === c.short && cur.long === c.long ? cur : c));
   }), []);
@@ -411,6 +419,9 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
     // that moved is a pan, not a point.
     let down = null;
     let drag = null;
+    let orderDrag = null;
+    const orderAt = (p) => [...orderLinesRef.current].sort((a, b) => (b.part === 'entry') - (a.part === 'entry'))
+      .find((l) => Math.abs((candles.priceToCoordinate(l.price) ?? -99) - p.y) <= 4) ?? null;
     const stop = (e) => { e.stopPropagation(); e.preventDefault(); };
     // Touch the style only when the cursor changes, not on every mouse move.
     const cursor = (c) => { if (el.style.cursor !== c) el.style.cursor = c; };
@@ -424,6 +435,14 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
       if (toolRef.current) return;
       const p = inPane(e);
       const hit = p ? prim.hit(p) : null;
+      const order = p && !hit ? orderAt(p) : null;
+      if (order) { // a waiting order's line: drag it up or down
+        stop(e);
+        orderDrag = { ...order, to: null, all: orderLinesRef.current.filter((l) => l.id === order.id) };
+        chart.applyOptions({ handleScroll: false, handleScale: false });
+        try { el.setPointerCapture(e.pointerId); } catch { /* synthetic event */ }
+        return;
+      }
       if (!hit) return;
       const id = hit.drawing.id;
       const inSelection = id === selectedRef.current || multiRef.current.includes(id);
@@ -450,7 +469,17 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
       if (!group) { setSelectedId(id); setMulti([]); }
       try { el.setPointerCapture(e.pointerId); } catch { /* synthetic event */ }
     };
+    const endOrderDrag = (apply) => {
+      const { id, part, to, all } = orderDrag;
+      orderDrag = null;
+      chart.applyOptions({ handleScroll: true, handleScale: true });
+      const why = apply && to != null ? engine.moveOrder(id, part, to) : null;
+      // Refused or cancelled: the lines go back. Moved: the orders effect draws them anew.
+      if (why || !apply) for (const l of all) l.line.applyOptions({ price: l.price });
+      if (why) setMessage(`Order not moved: ${why}.`);
+    };
     const onUp = (e) => {
+      if (orderDrag) { stop(e); endOrderDrag(true); return; }
       if (drag) {
         stop(e);
         const { id, moved, movedAll } = drag;
@@ -489,6 +518,18 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
       if (d && type === 'text') setSelectedId(d.id);
     };
     const onMove = (e) => {
+      if (orderDrag) {
+        stop(e);
+        const price = candles.coordinateToPrice(local(e).y);
+        if (!(price > 0)) return;
+        orderDrag.to = price;
+        // The whole order moves with its price; its stop and target move alone.
+        for (const l of orderDrag.all) {
+          if (orderDrag.part === 'entry') l.line.applyOptions({ price: l.price + price - orderDrag.price });
+          else if (l.part === orderDrag.part) l.line.applyOptions({ price });
+        }
+        return;
+      }
       if (drag) {
         stop(e);
         const to = logicalPoint(local(e));
@@ -518,7 +559,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
       }
       const p = inPane(e);
       const hit = p && e.buttons === 0 ? prim.hit(p) : null;
-      cursor(hit ? (hit.drawing.locked ? 'pointer' : hit.part === 'body' ? 'move' : 'grab') : '');
+      cursor(hit ? (hit.drawing.locked ? 'pointer' : hit.part === 'body' ? 'move' : 'grab') : p && e.buttons === 0 && orderAt(p) ? 'ns-resize' : '');
     };
     el.addEventListener('pointerdown', onDown, true);
     el.addEventListener('pointerup', onUp, true);
@@ -527,6 +568,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
     // put the drawing back and give the chart its panning again.
     const onCancel = () => {
       down = null;
+      if (orderDrag) endOrderDrag(false);
       if (!drag) return;
       drag = null;
       chart.applyOptions({ handleScroll: true, handleScale: true });
@@ -558,6 +600,13 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
     const cs = candleRef.current;
     if (!cs) return;
     drawnRef.current = false;
+    // Another instrument or timeframe: the old candles go at once. Left up while
+    // the new ones loaded, a line drawn then was saved at the other one's price.
+    if (viewKeyRef.current && viewKeyRef.current !== `${symbol}:${tf}`) {
+      for (const s of [cs, volRef.current, emaRef.current]) s.setData([]);
+      markersRef.current?.setMarkers([]);
+      ovRef.current?.set({ sessions: [], levels: [], fvgs: [], hvns: [], trades: [], news: [] });
+    }
     const settings = loadSettings();
     // Bars the engine already holds live are kept current by the feed (and
     // refetched when a bar closes), so a repaint does not fetch again.
@@ -711,6 +760,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
       if (k === 'f') { setFootprintOn((v) => !v); return; }
       if (k === 'a') { setVwapOn((v) => !v); return; }
       if (k === 'e') { saveSettings({ emaCross: !emaSettings(loadSettings()).on }); return; }
+      if (k === 'x') { saveSettings({ chartClean: !loadSettings().chartClean }); return; }
       if (k === '?') { setShowKeys((v) => !v); return; }
       const hit = Object.keys(TOOLS).find((key) => TOOLS[key].key === k);
       if (hit) { e.preventDefault(); pickTool(toolRef.current === hit ? null : hit); }
@@ -751,13 +801,19 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
     return () => clearInterval(id);
   }, [vwapOn, symbol, tf, redraw]);
 
+  const shownCross = useMemo(() => (clean ? { ...cross, on: false } : cross), [clean, cross]);
   const emaUp = useEmaCross({
-    chartRef, candleRef, emaRef, drawnRef, emaMarksRef, emaCrossRef, pushMarkers, cross, chartId,
+    chartRef, candleRef, emaRef, drawnRef, emaMarksRef, emaCrossRef, pushMarkers, cross: shownCross, chartId,
   });
+  useEffect(() => {
+    cleanRef.current = clean;
+    pushMarkers();
+    emaRef.current?.applyOptions({ visible: !clean && !cross.on });
+  }, [clean, cross.on, pushMarkers]);
 
   useChartLayers({
     chartRef, candleRef, containerRef, ovRef, primRef, fpMapRef, refreshRef, drawnRef, layersRef, tradeMarksRef, toolRef, tfRef,
-    pushMarkers, symbol, tf, layers, chartId, linkGroup, setTradeOpen, setMessage,
+    pushMarkers, symbol, tf, layers: shownLayers, chartId, linkGroup, setTradeOpen, setMessage,
   });
 
   // Close the Overlays menu on a click anywhere else.
@@ -830,22 +886,25 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
     return () => dropLines(cs, lines);
   }, [signal, symbol, dropLines]);
 
-  // Your paper limit orders on this instrument: the price, its stop and target.
-  const ordersKey = engine.orders.filter((o) => o.symbol === symbol).map((o) => o.id).join();
+  // Your waiting orders on this instrument: the price, its stop and target, each draggable.
+  const ordersKey = engine.orders.filter((o) => o.symbol === symbol).map((o) => [o.id, o.price, o.slPips, o.tpPips].join(':')).join();
   useEffect(() => {
     const cs = candleRef.current;
     if (!cs || !ordersKey) return undefined;
     const pip = engine.pipFor(symbol);
     const lines = engine.orders.filter((o) => o.symbol === symbol).flatMap((o) => {
       const dir = o.side === 'BUY' ? 1 : -1;
-      const mk = (price, color, title, lineStyle, lineWidth = 1) => cs.createPriceLine({ price, color, title, lineStyle, lineWidth, axisLabelVisible: true });
+      const mk = (part, price, color, title, lineStyle, lineWidth = 1) => ({
+        id: o.id, part, price, line: cs.createPriceLine({ price, color, title, lineStyle, lineWidth, axisLabelVisible: true }),
+      });
       return [
-        mk(o.price, o.side === 'BUY' ? '#2dd4a7' : '#fb4b6a', `${o.side} LIMIT`, 0, 2),
-        mk(o.price - dir * o.slPips * pip, 'rgba(251, 75, 106, 0.7)', 'limit SL', 1),
-        mk(o.price + dir * o.tpPips * pip, 'rgba(45, 212, 167, 0.7)', 'limit TP', 1),
+        mk('entry', o.price, o.side === 'BUY' ? '#2dd4a7' : '#fb4b6a', orderName(o), 0, 2),
+        mk('sl', o.price - dir * o.slPips * pip, 'rgba(251, 75, 106, 0.7)', 'order SL', 1),
+        mk('tp', o.price + dir * o.tpPips * pip, 'rgba(45, 212, 167, 0.7)', 'order TP', 1),
       ];
     });
-    return () => dropLines(cs, lines);
+    orderLinesRef.current = lines;
+    return () => { orderLinesRef.current = []; dropLines(cs, lines.map((l) => l.line)); };
   }, [ordersKey, symbol, dropLines]);
 
   const clearAll = () => {
@@ -854,19 +913,20 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
     setSelectedId(null);
   };
 
+  const pendingPrice = (d) => +d.points[0].price.toFixed(pair.decimals);
   const openPaperTrade = () => {
     const d = trading;
     setTrading(null);
     if (!d) return;
     const plan = positionPlan(d);
     const side = d.type === 'long' ? 'BUY' : 'SELL';
-    if (d.limit) {
-      const price = d.points[0].price;
-      const refused = engine.limitRefusal(symbol, side, price);
-      const o = refused ? null : engine.placeLimit({ symbol, side, price, slPips: plan.slPips, tpPips: plan.tpPips, context: { checklist: loadSettings().checklist ?? [] } });
+    if (d.pending) {
+      const price = pendingPrice(d);
+      const refused = engine.orderRefusal(symbol, side, price);
+      const o = refused ? null : engine.placeOrder({ symbol, side, price, slPips: plan.slPips, tpPips: plan.tpPips, context: { checklist: loadSettings().checklist ?? [] } });
       setMessage(o
-        ? `${side} limit ${symbol} waits at ${fmt(price, pair.decimals)}: cancel it under the chart`
-        : `Limit order not placed: ${refused ?? 'check its stop and target'}.`);
+        ? `${orderName(o)} ${symbol} waits at ${fmt(price, pair.decimals)}: drag its line to move it, cancel it under the chart`
+        : `Order not placed: ${refused ?? 'check its stop and target'}.`);
       return;
     }
     const why = engine.entryRefusal(symbol, side, 'Manual');
@@ -976,6 +1036,10 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
           onClick={() => setVwapOn((v) => !v)} title={`${VWAP_NOTE} (A)`}>
           <Waves size={13} />{!compact && <span className="draw-lbl">VWAP</span>}
         </button>
+        <button type="button" className={`draw-btn${clean ? ' on' : ''}`} aria-pressed={clean} aria-label="Clean chart"
+          onClick={() => saveSettings({ chartClean: !clean })} title="Only the candles, volume, your drawings and your orders. Press again to bring everything back. (X)">
+          <Sparkles size={13} />{!compact && <span className="draw-lbl">Clean</span>}
+        </button>
         <EmaControl compact={compact} cross={cross} up={emaUp} onChange={saveSettings} />
         <OverlayMenu compact={compact} menuOpen={menuOpen} setMenuOpen={setMenuOpen} layers={layers} toggleLayer={toggleLayer} />
         <span className="draw-sep" />
@@ -1037,20 +1101,6 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
             Simulated bars — not market data. Real {tf} bars load from the TradingView bridge when it is connected.
           </div>
         )}
-        {!compact && backtest?.count > 0 && (
-          <div
-            className={`chart-backtest ${backtest.avgR >= 0 ? 'up' : 'dn'}`}
-            title={'Each marked reversal traded as the engine would: entry at the bar close, stop beyond the swept extreme, '
-              + 'target at the R:R, closed at market after the hold. A bar touching both levels counts as a loss. '
-              + 'A few hundred bars is a small sample — read it as a sanity check, not a promise.'}
-          >
-            Backtest{backtest.live ? '' : ' (simulated bars)'}: {backtest.count} trades
-            {' · '}{Math.round(backtest.winRate * 100)}% won
-            {' · '}avg {backtest.avgR >= 0 ? '+' : ''}{backtest.avgR.toFixed(2)}R
-            {' · '}total {backtest.totalR >= 0 ? '+' : ''}{backtest.totalR.toFixed(1)}R
-            {' '}at {rrLabel(backtest.rr)}, {backtest.maxBars}-bar hold{backtest.book ? ` (${backtest.book})` : ''}
-          </div>
-        )}
         {signal && (
           <div className="chart-sig" style={{ position: 'absolute', top: 28, left: 14, zIndex: 3, pointerEvents: 'none' }}>
             <span className={`chart-sig-side ${signal.side === 'LONG' ? 'up' : 'dn'}`}>{signal.side}</span>
@@ -1061,6 +1111,22 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
           </div>
         )}
       </div>
+
+      {/* Under the chart: over it, it covered the news names. */}
+      {!compact && !clean && backtest?.count > 0 && (
+        <div
+          className={`chart-backtest ${backtest.avgR >= 0 ? 'up' : 'dn'}`}
+          title={'Each marked reversal traded as the engine would: entry at the bar close, stop beyond the swept extreme, '
+            + 'target at the R:R, closed at market after the hold. A bar touching both levels counts as a loss. '
+            + 'A few hundred bars is a small sample — read it as a sanity check, not a promise.'}
+        >
+          Backtest{backtest.live ? '' : ' (simulated bars)'}: {backtest.count} trades
+          {' · '}{Math.round(backtest.winRate * 100)}% won
+          {' · '}avg {backtest.avgR >= 0 ? '+' : ''}{backtest.avgR.toFixed(2)}R
+          {' · '}total {backtest.totalR >= 0 ? '+' : ''}{backtest.totalR.toFixed(1)}R
+          {' '}at {rrLabel(backtest.rr)}, {backtest.maxBars}-bar hold{backtest.book ? ` (${backtest.book})` : ''}
+        </div>
+      )}
 
       <PendingOrders symbol={symbol} />
 
@@ -1073,7 +1139,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
       )}
       {trading && (
         <ChecklistDialog symbol={symbol} side={trading.type === 'long' ? 'BUY' : 'SELL'} plan={positionPlan(trading)}
-          limit={trading.limit ? trading.points[0].price : null}
+          pending={trading.pending ? pendingPrice(trading) : null}
           onCancel={() => setTrading(null)} onConfirm={openPaperTrade} />
       )}
     </section>

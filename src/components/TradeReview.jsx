@@ -10,7 +10,7 @@ import { toJpeg } from '../utils/ai';
 // The trader's review of one trade, a mentor's comments on it, and chart
 // screenshots. The review travels with the trade row; comments and
 // screenshots are their own rows, so two people never overwrite each other.
-export default function TradeReview({ trade, captureChart }) {
+export default function TradeReview({ trade, captureChart, onNext = null }) {
   const [j, setJ] = useState(() => ({ tags: [], mistakes: [], emotion: null, rulesFollowed: null, notes: '', ...trade.journal }));
   const [tagText, setTagText] = useState('');
   const [saved, setSaved] = useState('');
@@ -94,6 +94,7 @@ export default function TradeReview({ trade, captureChart }) {
       <div className="td-review-row">
         <button type="button" className="btn primary sm" onClick={save}><Save size={12} /> Save journal</button>
         {saved && <span className="dim" role="status">{saved}</span>}
+        {saved && onNext && <button type="button" className="btn ghost sm" onClick={onNext}>Next trade to review</button>}
       </div>
 
       <div className="td-review-head"><Camera size={13} /> Screenshots ({shots.length}/3)</div>

@@ -4,6 +4,8 @@
 // exposes small REST endpoints for health checks and one-off fetches.
 
 import { createServer } from 'node:http';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import {
   getCandles,
@@ -17,10 +19,11 @@ import {
 import {
   TF_TO_TV, BUILT_TF, foldBars, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES, BACKTEST_MAX_CANDLES, createResubscriber,
 } from './feed.js';
-import { deepCandles, deepInstrument } from './history.js';
+import { CACHE_DIR, DEEP_BUILT, deepCandles, deepInstrument } from './history.js';
 import { recentTicks } from './ticks.js';
-import { COL_MS, bookProduct, orderBook, stopOrderBooks } from './orderBook.js';
-import { alertsConfig, createBridgeAlerts, telegramSender } from './alerts.js';
+import { COL_MS, LONG_SEC, bookProduct, coinbaseFeed, orderBook, stopOrderBooks } from './orderBook.js';
+import { createCtrader, ctraderConfig, tokenStore } from './ctrader.js';
+import { alertsConfig, createBridgeAlerts, orderWatch, telegramSender } from './alerts.js';
 import { decodeEntities, orderFeed, utcUnix } from './newsParse.js';
 import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
 import { brokerStatus, placeOrder } from './broker.js';
@@ -30,7 +33,7 @@ import {
   loadComments, saveComment, loadShots, saveShot, shotCount, saveDrawings, loadDrawings, drawingCount,
 } from './db/store.js';
 import { cleanDrawing, footprintFromTicks, niceStep } from '../src/utils/drawings.js';
-import { quoteColumns, quotedWalls } from '../src/utils/depth.js';
+import { quoteColumns, quotedWalls, wallText } from '../src/utils/depth.js';
 
 const PORT = Number(process.env.TV_PORT || 5178);
 // '::' = dual-stack, so ws://localhost and ws://127.0.0.1 both resolve
@@ -538,6 +541,44 @@ function readJson(req) {
   });
 }
 
+// This machine's own small files (waiting orders, recorded order books), outside the repo.
+const LOCAL_DIR = process.env.FXORBIT_LOCAL_DIR || path.dirname(CACHE_DIR);
+const waitingOrders = orderWatch(path.join(LOCAL_DIR, 'orders.json'));
+
+// A forex order book, when a cTrader demo account is set up in .env (read only).
+const ctraderCfg = ctraderConfig(process.env, new URL('../.env', import.meta.url));
+const ctrader = ctraderCfg
+  ? createCtrader(ctraderCfg, { store: tokenStore(path.join(LOCAL_DIR, 'ctrader-token.json'), ctraderCfg), log: (m) => console.log(m) }) : null;
+const brokerBook = (symbol) => !!ctrader && !bookProduct(symbol) && /^[A-Z]{3}\/[A-Z]{3}$/.test(symbol);
+
+// The recording of an instrument's book, or null where there is none.
+function bookOf(symbol, opts = {}) {
+  const product = bookProduct(symbol);
+  if (product) return orderBook(symbol, { feed: (rec, onError) => coinbaseFeed(product, rec, onError), dir: LOCAL_DIR, ...opts });
+  // A broker's forex depth spans a few pips: finer rows.
+  if (brokerBook(symbol)) return orderBook(symbol, { feed: (rec, onError) => ctrader.follow(symbol, rec, onError), fraction: 1e-5, dir: LOCAL_DIR, ...opts });
+  return null;
+}
+
+// Big-order alerts: instrument -> least size, set on the Liquidity page and kept
+// on this machine, so they go on after a restart with the browser closed.
+const WALL_ALERTS = path.join(LOCAL_DIR, 'liquidity-alerts.json');
+let wallAlerts = {};
+try { wallAlerts = JSON.parse(readFileSync(WALL_ALERTS, 'utf8')) ?? {}; } catch { /* none set */ }
+let sendTelegram = null; // set when a bot is configured (startBridgeAlerts)
+function armWallAlert(symbol, min) {
+  bookOf(symbol, {
+    alert: min > 0 ? {
+      min,
+      onEvent: (ev) => {
+        const text = wallText(symbol, ev);
+        for (const c of wss.clients) if (c.readyState === 1) c.send(JSON.stringify({ type: 'notice', text }));
+        sendTelegram?.(`FX Orbit · ${text}`).catch((err) => console.log(`[alerts] Telegram failed: ${err.message}`));
+      },
+    } : null,
+  });
+}
+
 const REFUSED = (res, why) => json(res, 403, { ok: false, error: why });
 
 // One browser push is the whole visible book; anything bigger is not the app.
@@ -614,9 +655,11 @@ async function handle(req, res) {
     let warning = null;
     if (cap === BACKTEST_MAX_CANDLES && url.searchParams.get('deep') === '1') {
       try {
-        const instrument = await deepInstrument(symbol, tf);
+        const fold = hasOwn(DEEP_BUILT, tf) ? DEEP_BUILT[tf] : null;
+        const instrument = await deepInstrument(symbol, fold?.from ?? tf);
         if (instrument) {
-          const candles = await deepCandles(symbol, tf, instrument);
+          const bars = await deepCandles(symbol, fold?.from ?? tf, instrument);
+          const candles = fold ? foldBars(bars, fold.sec) : bars;
           if (candles.length > count) return json(res, 200, { ok: true, symbol, tf, source: 'dukascopy', candles });
           warning = `Dukascopy returned only ${candles.length} bars`;
         }
@@ -702,18 +745,23 @@ async function handle(req, res) {
   }
 
   // Liquidity: /api/depth?symbol=BTC/USD&since=<t> gives the recorded order book
-  // (crypto; walls=1 for the biggest orders alone), /api/depth?symbol=EUR/USD the
+  // (crypto, or forex with cTrader; range=day for 24 hours in 30-second columns,
+  // walls=1 for the biggest orders alone), /api/depth?symbol=EUR/USD the
   // size quoted at the best bid and ask over the last 6 hours (FX and metals).
   if (url.pathname === '/api/depth' && req.method === 'GET') {
     const symbol = url.searchParams.get('symbol');
     if (!symbol || symbol.length > 24) return json(res, 400, { ok: false, error: 'missing symbol' });
-    const product = bookProduct(symbol);
-    if (product) {
-      const { rec, error } = orderBook(product);
+    const entry = bookOf(symbol);
+    const crypto = !!bookProduct(symbol);
+    // Forex: the broker's book once it streams, the quoted sizes until then.
+    if (entry && (crypto || entry.rec.ready || entry.rec.columns.length)) {
+      const { rec, error } = entry;
       const since = Number(url.searchParams.get('since')) || 0;
+      const day = url.searchParams.get('range') === 'day';
       return json(res, 200, {
-        ok: true, kind: 'book', source: 'coinbase', step: rec.step, colSec: COL_MS / 1000, ready: rec.ready, error, walls: rec.walls(),
-        ...(url.searchParams.get('walls') === '1' ? {} : { columns: rec.columns.filter((c) => c.t > since) }),
+        ok: true, kind: 'book', source: crypto ? 'coinbase' : 'ctrader', step: rec.step, colSec: day ? LONG_SEC : COL_MS / 1000,
+        ready: rec.ready, error, walls: rec.walls(), alert: wallAlerts[symbol] ?? null,
+        ...(url.searchParams.get('walls') === '1' ? {} : { columns: (day ? rec.long : rec.columns).filter((c) => c.t > since) }),
       });
     }
     try {
@@ -731,6 +779,7 @@ async function handle(req, res) {
       const columns = quoteColumns(ticks, 120, step);
       return json(res, 200, {
         ok: true, kind: 'quotes', source: 'dukascopy', step, colSec: 120, ready: true, walls: quotedWalls(columns, step),
+        broker: entry ? entry.error ?? 'connecting to cTrader' : null,
         ...(url.searchParams.get('walls') === '1' ? {} : { columns }),
       });
     } catch (err) {
@@ -793,6 +842,36 @@ async function handle(req, res) {
       const sh = { id, tradeId, data, caption: String(b?.caption ?? '').slice(0, 200) || null, createdAt: Date.now() };
       return json(res, (await saveShot(sh)) == null ? 503 : 200, { ok: true, item: sh });
     }
+  }
+
+  // A message when an order of at least `min` appears in the book, is reached or
+  // goes away; min 0 switches it off.
+  if (url.pathname === '/api/depth/alert' && req.method === 'POST') {
+    const b = await readJson(req);
+    const symbol = String(b?.symbol ?? '');
+    const min = Number(b?.min);
+    if (!bookProduct(symbol) && !brokerBook(symbol)) return json(res, 400, { ok: false, error: 'that instrument has no live order book' });
+    if (!(min >= 0) || !Number.isFinite(min)) return json(res, 400, { ok: false, error: 'the size must be a number' });
+    wallAlerts = { ...wallAlerts };
+    if (min > 0) wallAlerts[symbol] = min; else delete wallAlerts[symbol];
+    armWallAlert(symbol, min);
+    try {
+      mkdirSync(LOCAL_DIR, { recursive: true });
+      writeFileSync(WALL_ALERTS, JSON.stringify(wallAlerts));
+    } catch (err) {
+      return json(res, 500, { ok: false, error: `not saved: ${err.message}` });
+    }
+    return json(res, 200, { ok: true, alert: min > 0 ? min : null, telegram: !!sendTelegram });
+  }
+
+  // The page's waiting paper orders, so the bridge can send a Telegram message
+  // when one is reached with the browser closed (server/alerts.js).
+  if (url.pathname === '/api/orders' && req.method === 'POST') {
+    const b = await readJson(req);
+    if (!Array.isArray(b?.orders)) return json(res, 400, { ok: false, error: 'expected { orders: [...] }' });
+    const n = waitingOrders.set(b.orders);
+    void bridgeAlerts?.refresh();
+    return json(res, 200, { ok: true, orders: n, telegram: !!bridgeAlerts });
   }
 
   // Chart drawings shared through the archive. GET ?since=<storedAt> returns
@@ -1080,6 +1159,7 @@ server.on('listening', () => {
   void initDb();
   if (sentimentEnabled()) void scoreHeadlines([]); // start loading the model now, not on the first news request
   startBridgeAlerts();
+  for (const [symbol, min] of Object.entries(wallAlerts)) armWallAlert(symbol, Number(min));
 });
 
 // Line alerts from the bridge when Telegram is set in .env (server/alerts.js).
@@ -1087,6 +1167,7 @@ let bridgeAlerts = null;
 function startBridgeAlerts() {
   const cfg = alertsConfig(process.env, new URL('../.env', import.meta.url));
   if (!cfg) return;
+  sendTelegram = telegramSender(cfg);
   bridgeAlerts = createBridgeAlerts({
     loadArmed: async () => (await loadDrawings({ since: 0, limit: MAX_DRAWINGS_TOTAL }) ?? [])
       .filter((r) => !r.deleted)
@@ -1104,7 +1185,8 @@ function startBridgeAlerts() {
       });
       return w;
     },
-    send: telegramSender(cfg),
+    orders: waitingOrders,
+    send: sendTelegram,
     log: (m) => console.log(m),
   });
   bridgeAlerts.start();
@@ -1123,6 +1205,7 @@ function shutdown(signal) {
   }
   void bridgeAlerts?.stop();
   stopOrderBooks();
+  ctrader?.stop();
   server.close(() => { void closeDb().finally(() => process.exit(0)); });
   setTimeout(() => process.exit(0), 3000).unref();
 }

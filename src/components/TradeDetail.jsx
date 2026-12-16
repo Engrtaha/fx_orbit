@@ -69,7 +69,7 @@ function BrokerMirror({ trade }) {
   );
 }
 
-export default function TradeDetail({ trade, onClose }) {
+export default function TradeDetail({ trade, onClose, onNextReview = null }) {
   const wrapRef = useRef(null);
   const chartApi = useRef(null); // for 'Attach this chart' (TradeReview)
   // Bumped when the trade's timeframe turns from simulated walk into real bars
@@ -291,7 +291,7 @@ export default function TradeDetail({ trade, onClose }) {
         </a>
 
         {trade.status === 'closed' && (
-          <TradeReview trade={trade} captureChart={() => chartApi.current?.takeScreenshot() ?? null} />
+          <TradeReview trade={trade} onNext={onNextReview} captureChart={() => chartApi.current?.takeScreenshot() ?? null} />
         )}
 
         {trade.note && (

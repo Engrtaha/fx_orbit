@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
-import { ccyGradient } from '../data/marketEngine';
+import { ccyGradient, engine, fmt } from '../data/marketEngine';
+import { confirmFreshStart } from '../data/settings';
 import { isArchiveLoaded } from '../data/persistence';
 
 export function Badges({ base, quote, size = 24 }) {
@@ -31,6 +32,21 @@ export function Delta({ value, suffix = '%', arrow = true }) {
       {value.toFixed(2)}
       {suffix}
     </span>
+  );
+}
+
+// The balance is gone: every new trade is then sized at almost nothing, which
+// read as "0.000 lots, $0.00 risk" with no reason given.
+export function AccountNotice() {
+  const [equity, setEquity] = useState(() => engine.accountEquity());
+  useEffect(() => engine.subscribe(() => setEquity(engine.accountEquity())), []);
+  if (equity > 0) return null;
+  return (
+    <p className="archive-notice" role="status">
+      The paper account is used up (balance ${fmt(equity, 2)}), so new trades are sized at almost nothing.
+      It counts every trade since the account started, including ones pulled from the shared database.{' '}
+      <button type="button" className="btn ghost sm" onClick={() => { if (confirmFreshStart()) setEquity(engine.accountEquity()); }}>Start fresh from now</button>
+    </p>
   );
 }
 

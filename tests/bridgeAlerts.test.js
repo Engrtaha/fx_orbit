@@ -68,3 +68,42 @@ describe('bridge line alerts', () => {
     await expect(failing('x')).rejects.toThrow('Telegram 401');
   });
 });
+
+describe('waiting orders, announced with the browser closed', () => {
+  it('sends once per price, again after the order is moved, and stores nothing in the archive', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { createBridgeAlerts, orderWatch } = await import('../server/alerts.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fxorbit-orders-'));
+    try {
+      const orders = orderWatch(path.join(dir, 'o.json'));
+      const o = (price) => ({ id: 'L-ABC12', symbol: 'BTC/USD', side: 'BUY', kind: 'limit', price });
+      expect(orders.set([o(43000), { id: 'bad id', symbol: 'BTC/USD', price: 1 }, null])).toBe(1);
+      const sent = [];
+      const saved = [];
+      const a = createBridgeAlerts({
+        loadArmed: async () => [], saveFired: (d) => saved.push(d), orders, watch: async () => ({ stop() {} }), send: async (t) => sent.push(t),
+      });
+      await a.refresh();
+      a.onPrice('BTC/USD', 43100);
+      a.onPrice('BTC/USD', 42990);
+      expect(sent).toEqual(['FX Orbit · BUY LIMIT BTC/USD at 43000 was reached (price 42990). The paper trade is booked when FX Orbit is open.']);
+      await a.refresh();
+      a.onPrice('BTC/USD', 43100);
+      a.onPrice('BTC/USD', 42990);
+      orders.set([o(43000)]); // the page sends its list again before it booked the fill
+      await a.refresh();
+      a.onPrice('BTC/USD', 43100);
+      expect(sent).toHaveLength(1);
+      orders.set([o(42000)]);
+      await a.refresh();
+      a.onPrice('BTC/USD', 42100);
+      a.onPrice('BTC/USD', 41990);
+      expect(sent).toHaveLength(2);
+      expect(saved).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

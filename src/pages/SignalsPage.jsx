@@ -8,6 +8,7 @@ import {
 import {
   engine, fmt, marketClosed, symbolMarketClosed, reopenLabel, TIMEFRAMES,
 } from '../data/marketEngine';
+import { AccountNotice } from '../components/shared';
 import PendingOrders from '../components/PendingOrders';
 import { loadSettings, isTradingPaused, stopTradingForToday, resumeTrading, subscribeSettings } from '../data/settings';
 import { allowedTimeframes, applyActive, bookDirections, loadLibrary, timeframeLabel } from '../data/strategyBook';
@@ -230,6 +231,7 @@ export default function SignalsPage() {
 
   return (
     <div className="page signals-page">
+      <AccountNotice />
       <p className="strat-lead">AI-powered analysis using {strategyName} strategy</p>
 
       <section className="panel sig-controls rise">

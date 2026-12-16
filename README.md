@@ -4,6 +4,7 @@
 
 ```bash
 npm run dev     # Vite on :5173 + TradingView bridge on :5178
+npm run stop    # ends a copy that is still running (npm run dev offers this too)
 ```
 
 First run after a clone: the bridge imports the bundled TradingView library from
@@ -63,6 +64,27 @@ order needs that click and a confirmation. The bridge only ever calls
 `api-fxpractice.oanda.com`, refuses a live (fxtrade) host, and keeps the token
 server-side.
 
+## Forex order book from cTrader (optional)
+
+A cTrader broker streams its own depth of market. With a free demo account the
+Liquidity page and the forex charts can show it instead of the quoted sizes:
+
+1. At https://openapi.ctrader.com add an application and wait for its approval.
+2. Open its *Playground*, choose the scope **accounts** (view only) and get a token.
+3. Put the keys in `.env`, then restart:
+
+```
+CTRADER_CLIENT_ID=...
+CTRADER_CLIENT_SECRET=...
+CTRADER_ACCESS_TOKEN=...
+CTRADER_REFRESH_TOKEN=...
+```
+
+Read only: the bridge connects to cTrader's demo server and has no order message at
+all. It shows one broker's book, not the whole forex market. The token lasts about 30
+days and is renewed by itself; the new one is kept in `~/.cache/fxorbit`. With
+several demo accounts, `CTRADER_ACCOUNT` names the one to use.
+
 ## Practice and review tools
 
 - **Chart drawing tools** (Charts page, above the chart): Trendline, Ray,
@@ -115,14 +137,22 @@ server-side.
   per line); with every rule ticked it opens a paper trade **at the market price
   now** with the box's stop and target distances. Signals and armed strategies
   do not go through the checklist.
-- **Paper limit orders**: draw a Long or Short box with its entry where you want
-  to trade and press *Limit order…*. The order shows on the chart as a line with
-  its stop and target, and in a list under the chart and on Trade Signals, each
-  with *Cancel*. It fills at its own price once the ask (buy) or bid (sell)
-  reaches it, only on live prices and only while the app is open. If the account
-  rules refuse it at that moment (an open trade on the instrument, the daily loss
-  limit, the news pause), it is cancelled and a notice says why. Orders are kept
-  in this browser, not in the shared database.
+- **Paper orders** (limit and stop): draw a Long or Short box with its entry where
+  you want to trade and press *Pending order…*. On the better side of the market
+  it is a limit order, on the other a stop order. It shows on the chart with its
+  stop and target and in a list under the chart and on Trade Signals. Drag its
+  line to move it (stop and target go along), drag the stop or target alone, or
+  type a price in the list. A limit fills at its own price; a stop fills past it
+  when the market jumps, plus slippage. If the account rules refuse it at that
+  moment (an open trade on the instrument, the daily loss limit, the news pause)
+  it is cancelled, and a notice says why. Orders are kept in this browser.
+- **While the app is closed**: the next time it opens, the minutes it missed are
+  fetched and replayed, and orders fill and trades close at the time and price
+  they would have (1-minute bars for about the last 3 days, longer bars before
+  that; a bar that reaches both stop and target counts as a loss). Trailing
+  stops do not trail over that time, and today's settings apply. With Telegram
+  set in `.env`, the bridge sends a message when an order's price is reached
+  with the browser closed; the trade itself is booked by the app.
 - **Volume footprint** (same toolbar): zoomed in, each candle becomes a grid of
   price rows on shared price steps, sell (left) and buy (right) volume in each,
   shaded by volume; the busiest row is boxed, imbalance numbers are bold (red:
@@ -154,6 +184,8 @@ server-side.
   ±2σ (dashed) standard-deviation bands and its value on the price axis, as on
   TradingView. Tick volume again. VWAP, anchored VWAP and the
   volume profile draw nothing on simulated bars (their volume is made up).
+- **Clean chart** (chart toolbar, or X): only the candles, volume, your drawings
+  and your orders. Press again and everything is back as it was.
 - **EMA cross** (chart toolbar, or E; on by default and remembered): two
   exponential moving averages of the close, 9 (blue) and 26 (orange) bars, as
   TradingView's EMA Cross. Short above long reads as an uptrend, below as a
@@ -169,12 +201,16 @@ server-side.
 - **Liquidity** (its own page): a heatmap of where buyers (green) and sellers
   (red) wait, over time, with the trades as circles and bars for what is waiting
   now. For crypto it is Coinbase's whole order book, sampled every 2 seconds.
-  Past books are not published, so it starts when you open the page (or a crypto
-  chart); the bridge keeps the last hour and stops 5 minutes after the last look.
-  Forex and metals have no shared order book: there the page shows the size
-  Dukascopy quoted at its best bid and ask over the last 6 hours, and says so.
-  Indices and stocks publish neither for free. Orders can be pulled before the
-  price reaches them.
+  Past books are not published, so it is recorded while the page or a crypto
+  chart is open, or an alert is on: the last hour in full and the last 24 hours in
+  30-second columns, kept on this machine (`~/.cache/fxorbit/book`).
+  *Alert on orders from* sends a notice (and a Telegram message, when set in
+  `.env`) when an order that big has waited 20 seconds within 2% of the price,
+  when the price reaches it, and when it goes away first. At most 12 an hour.
+  Forex and metals have no shared order book: the page shows the size Dukascopy
+  quoted at its best bid and ask over the last 6 hours, and says so, unless a
+  cTrader account is set up (below). Indices and stocks publish neither for free.
+  Orders can be pulled before the price reaches them.
 - **Multi-chart layout**: one, two or four charts on the Charts page, each with
   its own instrument and timeframe; the layout is remembered. In a two or four
   chart layout the crosshair is linked: hover one chart and the others show the
@@ -318,5 +354,7 @@ All optional. Set them before `npm run dev`.
 | `FXORBIT_POLL` | `1` forces Vite to poll for file changes, `0` forbids it. |
 | `OANDA_PRACTICE_TOKEN` / `OANDA_PRACTICE_ACCOUNT` | Turn on the OANDA practice mirror (see above). |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | Line alerts sent by the bridge, also with the browser closed (see *Alerts on lines*). Read from the environment or `.env` (only these keys are read from it). `FXORBIT_BRIDGE_ALERTS=off` turns it off. |
+| `CTRADER_CLIENT_ID` / `_SECRET` / `CTRADER_ACCESS_TOKEN` / `_REFRESH_TOKEN` | A forex order book from a cTrader demo account, read only (see above). |
+| `FXORBIT_LOCAL_DIR` | Where this machine's own files go: recorded order books, alerts, waiting orders (default `~/.cache/fxorbit`). |
 | `OLLAMA_BIN` / `OLLAMA_HOST` | Where `npm run dev` finds and serves Ollama for local AI. |
 | `FH_BASE` / `AV_BASE` / `FF_BASE` | Override the Finnhub, Alpha Vantage and ForexFactory URLs (for a proxy or a test server). Your news API key is sent to whatever `FH_BASE`/`AV_BASE` names, so only point them at a server you trust. |

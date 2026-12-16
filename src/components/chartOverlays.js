@@ -7,6 +7,7 @@
 // hands it over with set(); draw() only paints it.
 
 import { timeToLogical } from '../utils/drawings';
+import { placeLabels } from '../utils/overlays';
 
 const FONT = "10px 'JetBrains Mono', monospace";
 // Per chart theme: on the white chart the amber, grey and violet labels take
@@ -21,6 +22,7 @@ const INK = {
     levels: { PDH: '#b45309', PDL: '#b45309', PDC: '#475569', PWH: '#6d28d9', PWL: '#6d28d9' },
   },
 };
+const CAPTION_PX = 24; // the symbol and timeframe line over the chart (PriceChart.jsx)
 const GREEN = '#2dd4a7';
 const RED = '#fb4b6a';
 
@@ -127,12 +129,18 @@ export class OverlayPrimitive {
   drawLines({ ctx, x, y, size, fmt }) {
     const pal = this.pal;
     ctx.lineWidth = 1;
+    // Names are collected here and drawn last, over every line, each where there
+    // is room for it (placeLabels); the list below is in order of importance.
+    const names = { trades: [], walls: [], levels: [], hvns: [], news: [] };
+    const name = (list, text, lx, ly, color, { back = pal.tag, dir = 0 } = {}) => {
+      const w = ctx.measureText(text).width + 8;
+      // Kept on the chart: a name at the right edge opens to the left.
+      list.push({ text, x: Math.max(0, lx < 0 ? size.width + lx - w : Math.min(lx, size.width - w)), y: ly, w, color, back, dir });
+    };
     // Previous day / week levels across the chart, named at the right.
-    ctx.textAlign = 'right';
-    // Labels at least 11 px apart, top to bottom, so close levels stay readable.
-    const placed = this.levels.map((l) => ({ l, ly: y(l.price) })).filter((p) => p.ly != null).sort((a, b) => a.ly - b.ly);
-    for (let i = 1; i < placed.length; i++) placed[i].ty = Math.max(placed[i].ly, (placed[i - 1].ty ?? placed[i - 1].ly) + 11);
-    for (const { l, ly, ty = ly } of placed) {
+    for (const l of this.levels) {
+      const ly = y(l.price);
+      if (ly == null) continue;
       const color = pal.levels[l.label] ?? pal.muted;
       ctx.strokeStyle = color;
       ctx.globalAlpha = 0.75;
@@ -143,10 +151,8 @@ export class OverlayPrimitive {
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
-      ctx.fillStyle = color;
-      ctx.fillText(`${l.label} ${fmt.format(l.price)}`, size.width - 6, ty - 3);
+      name(names.levels, `${l.label} ${fmt.format(l.price)}`, -4, ly - 8, color);
     }
-    ctx.textAlign = 'left';
     // High volume nodes, named at the left; the first is the busiest (the POC).
     const hline = (ly, color, dash, alpha) => {
       ctx.strokeStyle = color;
@@ -159,22 +165,14 @@ export class OverlayPrimitive {
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
     };
-    const tag = (lx, ly, label, color, back = pal.tag) => {
-      ctx.fillStyle = back;
-      ctx.fillRect(lx, ly - 7, ctx.measureText(label).width + 8, 14);
-      ctx.fillStyle = color;
-      ctx.fillText(label, lx + 4, ly + 3);
-    };
     this.hvns.forEach((n, k) => {
       const ly = y(n.price);
       if (ly == null) return;
       hline(ly, pal.hvn, [], k ? 0.5 : 0.85);
-      tag(6, ly - 8, `${k ? 'HVN' : 'HVN · POC'} ${fmt.format(n.price)}`, pal.hvn);
+      name(names.hvns, `${k ? 'HVN' : 'HVN · POC'} ${fmt.format(n.price)}`, 6, ly - 8, pal.hvn);
     });
     // Sellers (red) above the price, buyers (green) below it: thicker for bigger.
     const most = Math.max(...this.walls.map((w) => w.size), 0);
-    let labelY = -Infinity; // labels 15 px apart, top to bottom, drawn over every line
-    const labels = [];
     for (const w of [...this.walls].sort((p, q) => q.price - p.price)) {
       const ly = y(w.price);
       if (ly == null) continue;
@@ -182,10 +180,8 @@ export class OverlayPrimitive {
       ctx.lineWidth = 1 + 2 * (w.size / most);
       hline(ly, color, [8, 4], 0.7);
       ctx.lineWidth = 1;
-      labelY = Math.max(ly, labelY + 15);
-      labels.push([labelY, `${w.label} at ${fmt.format(w.price)}`, color]);
+      name(names.walls, `${w.label} at ${fmt.format(w.price)}`, size.width * 0.38, ly, '#06121f', { back: color });
     }
-    for (const [ly, label, color] of labels) tag(size.width * 0.38, ly, label, '#06121f', color);
     // Trades: stop and target from entry to exit (or now), and a line from the
     // fill to the exit, green for a win and red for a loss.
     for (const t of this.trades) {
@@ -222,18 +218,10 @@ export class OverlayPrimitive {
       }
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
-      if (t.open) {
-        const label = `${t.side} open`;
-        const w = ctx.measureText(label).width + 8;
-        ctx.fillStyle = pal.tag;
-        ctx.fillRect(x1 + 4, ye - 16, w, 13);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillText(label, x1 + 8, ye - 6);
-      }
+      if (t.open) name(names.trades, `${t.side} open`, x1 + 4, ye - 9, '#38bdf8');
     }
-    // News: a dashed line at each high-impact release, its name in a tag at
-    // the top (three rows, so neighbours do not overprint).
-    this.news.forEach((n, k) => {
+    // News: a dashed line at each high-impact release, its name at the top.
+    this.news.forEach((n) => {
       const nx = x(n.time);
       if (nx == null || nx < 0 || nx > size.width) return;
       ctx.strokeStyle = pal.news;
@@ -245,12 +233,16 @@ export class OverlayPrimitive {
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
-      const ty = 30 + (k % 3) * 15;
-      const w = ctx.measureText(n.label).width + 8;
-      ctx.fillStyle = pal.tag;
-      ctx.fillRect(nx + 2, ty - 10, w, 13);
-      ctx.fillStyle = pal.news;
-      ctx.fillText(n.label, nx + 6, ty);
+      name(names.news, n.label, nx + 2, CAPTION_PX + 8, pal.news, { dir: 1 });
+    });
+    const all = Object.values(names).flat();
+    placeLabels(all, { top: CAPTION_PX, bottom: size.height }).forEach((ly, i) => {
+      if (ly == null) return;
+      const n = all[i];
+      ctx.fillStyle = n.back;
+      ctx.fillRect(n.x, ly - 7, n.w, 14);
+      ctx.fillStyle = n.color;
+      ctx.fillText(n.text, n.x + 4, ly + 3);
     });
   }
 }

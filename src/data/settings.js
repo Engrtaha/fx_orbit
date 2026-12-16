@@ -134,12 +134,16 @@ const defaults = {
   chartLayers: ['trades', 'news', 'stacked', 'divergence', ...NEW_LAYERS],
   // 1 once layers added later (NEW_LAYERS) were switched on in an older saved set.
   chartLayersRev: 0,
+  // Clean chart: candles, volume, your drawings and orders only.
+  chartClean: false,
   // The chart's EMA cross indicator and its two lengths (utils/emaCross.js).
   emaCross: true,
   emaShort: 9,
   emaLong: 26,
   pairs: [...DEFAULT_ENABLED],
   autoTrade: [],
+  // symbol -> when auto-trade was last switched on there (ms): its record is judged from then.
+  autoTradeSince: {},
   tradingPausedUntil: 0,
   // Why trading is paused: '' for the user's own Stop button, or the reason
   // the engine paused it (the daily loss limit).
@@ -280,6 +284,27 @@ export function saveSettings(patch) {
   store(SETTINGS_KEY, next);
   emitSettings();
   return next;
+}
+
+// A browser opened for the first time starts its own account now. The shared
+// archive holds everyone's older trades, and counting those against a fresh $100
+// put the balance far below zero before the first trade. Only when nothing is
+// saved yet: an existing record without a start date keeps counting it all.
+export function startNewAccount() {
+  try {
+    if (localStorage.getItem(SETTINGS_KEY) != null) return;
+  } catch { return; }
+  store(SETTINGS_KEY, { accountSince: Date.now() });
+  emitSettings();
+}
+
+// History is never deleted: starting fresh only moves the anchor, so trades
+// closed before now stop counting. Returns whether the user went ahead.
+export function confirmFreshStart() {
+  if (!window.confirm('Start the account from now? Trades closed before now stop counting toward the balance and stats. '
+    + 'History is kept, but the app has no button to undo this.')) return false;
+  saveSettings({ accountSince: Date.now() });
+  return true;
 }
 
 export function isTradingPaused(at = Date.now()) {

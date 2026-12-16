@@ -1,21 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ColorType, CrosshairMode, LineSeries, createChart } from 'lightweight-charts';
-import { Layers3 } from 'lucide-react';
+import { Bell, BellOff, Layers3 } from 'lucide-react';
 import { engine, fmt } from '../data/marketEngine';
 import { loadSettings } from '../data/settings';
-import { fetchDepth } from '../data/tvClient';
+import { fetchDepth, setDepthAlert } from '../data/tvClient';
 import { HeatLayer, LADDER_PX } from '../components/heatLayer';
 import { wheelScrollsPage } from '../utils/chartWheel';
 import { depthTotal, heatScale, sizeText, sizeUnit } from '../utils/depth';
 
 // Where buyers and sellers wait, as a heatmap over time (a "bookmap"). Crypto:
 // Coinbase's whole order book, recorded by the bridge while it is being
-// watched. FX and metals: no shared book exists, so the size quoted at the best
-// bid and ask. Indices and stocks: neither is published for free.
+// watched. FX and metals: a cTrader broker's book when an account is set up
+// (README); otherwise, as no shared book exists, the size quoted at the best bid
+// and ask. Indices and stocks: neither is published for free.
 
 const PICK_KEY = 'fxorbit-liquidity-symbol';
-const MAX_COLS = 1800;
-const REACH = [0.25, 0.5, 1]; // percent of the price shown on each side
+const MAX_COLS = { hour: 1800, day: 2880 };
+// Percent of the price shown on each side: a broker's forex book is a few pips deep.
+const REACH = { coinbase: [0.25, 0.5, 1], ctrader: [0.02, 0.05, 0.1] };
 const HAS_DATA = new Set(['Crypto', 'Major', 'Cross', 'Exotic', 'Metal']);
 const COL_PX = 4; // a column's width once the map is full
 
@@ -29,25 +31,38 @@ function firstPick(pairs) {
     ?? usable.find((p) => p.symbol === loadSettings().defaultPair) ?? usable[0])?.symbol ?? null;
 }
 
-// The columns for one instrument, kept up to date from the bridge.
-function useDepth(symbol, book) {
-  const [state, setState] = useState({ columns: [], step: null, walls: [], error: null, loading: true });
+// The columns for one instrument, kept up to date from the bridge. `kind` is
+// 'book' (waiting orders) or 'quotes' (sizes at the best price), as it answers.
+function useDepth(symbol, crypto, range) {
+  const [state, setState] = useState({
+    columns: [], step: null, walls: [], error: null, loading: true, kind: crypto ? 'book' : 'quotes', source: crypto ? 'coinbase' : 'dukascopy', alert: null, broker: null,
+  });
   useEffect(() => {
     let cancelled = false;
     let busy = false;
     let columns = [];
     let step = null;
+    let kind = null;
+    let nextAt = 0;
     const load = async () => {
-      if (busy) return;
+      if (busy || Date.now() < nextAt) return;
       busy = true;
       try {
-        const r = await fetchDepth(symbol, book ? { since: columns.at(-1)?.t ?? 0 } : {});
+        const r = await fetchDepth(symbol, { since: kind === 'book' ? columns.at(-1)?.t ?? 0 : 0, range });
         if (cancelled) return;
         // The quotes come whole; the book comes as what is new. After a bridge
-        // restart its rows can have another height: start over.
-        columns = book && r.step === step ? [...columns, ...r.columns].slice(-MAX_COLS) : r.columns;
+        // restart its rows can have another height, and a broker's book can take
+        // over from the quotes: start over.
+        const more = r.kind === 'book' && kind === 'book' && r.step === step;
+        if (!more && r.kind === 'book' && kind !== null && columns.length) { columns = []; kind = null; return; }
+        columns = more ? [...columns, ...r.columns].slice(-MAX_COLS[range]) : r.columns;
         step = r.step;
-        setState({ columns, step, walls: r.walls ?? [], error: r.error ?? null, loading: book && !r.ready });
+        kind = r.kind;
+        nextAt = Date.now() + (kind === 'book' ? (range === 'day' ? 10_000 : 0) : 15_000);
+        setState({
+          columns, step, walls: r.walls ?? [], error: r.error ?? null, loading: kind === 'book' && !r.ready, kind, source: r.source ?? (crypto ? 'coinbase' : 'dukascopy'),
+          alert: r.alert ?? null, broker: r.broker ?? null,
+        });
       } catch (err) {
         if (!cancelled) setState((s) => ({ ...s, error: err.message, loading: false }));
       } finally {
@@ -55,18 +70,55 @@ function useDepth(symbol, book) {
       }
     };
     void load();
-    const id = setInterval(() => { void load(); }, book ? 2_000 : 15_000);
+    const id = setInterval(() => { void load(); }, 2_000);
     return () => { cancelled = true; clearInterval(id); };
-  }, [symbol, book]);
+  }, [symbol, crypto, range]);
   return state;
+}
+
+// A message when a big order appears in the book, is reached or goes away.
+function DepthAlert({ symbol, unit, alert, walls }) {
+  const [min, setMin] = useState(null); // what is typed; null: the saved size, or a fitting one
+  const [note, setNote] = useState('');
+  const [armed, setArmed] = useState(null); // what was just set here, until the bridge's answer catches up
+  const on = armed ?? alert;
+  // The middle one of the big orders now: big for this instrument, not one in a thousand.
+  const sizes = walls.map((w) => w.size).sort((a, b) => a - b);
+  const typed = min ?? (on || null) ?? (sizes.length ? +sizes[Math.floor(sizes.length / 2)].toPrecision(2) : '');
+  const set = async (value) => {
+    try {
+      const r = await setDepthAlert(symbol, value);
+      setArmed(r.alert ?? 0);
+      setNote(!value ? 'Alert off.' : `Alert on: a note here${r.telegram ? ' and a Telegram message, also with the browser closed' : '. For Telegram messages, set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env'}.`);
+    } catch (err) {
+      setNote(`Not saved: ${err.message}`);
+    }
+  };
+  return (
+    <span className="liq-alert">
+      <label title="Tells you when an order this big has waited 20 seconds within 2% of the price, when the price reaches it, and when it goes away first">
+        Alert on orders from
+        <input type="number" min="0" step="any" aria-label={`Least order size in ${unit}`} value={typed} onChange={(e) => setMin(e.target.value)} /> {unit}
+      </label>
+      <button type="button" className={`draw-btn${on ? ' on' : ''}`} aria-pressed={!!on} disabled={!on && !(Number(typed) > 0)}
+        onClick={() => set(on ? 0 : Number(typed))}>
+        {on ? <Bell size={13} /> : <BellOff size={13} />} {on ? 'Alert on' : 'Alert off'}
+      </button>
+      {note && <span className="dim" role="status">{note}</span>}
+    </span>
+  );
 }
 
 function Heatmap({ pair }) {
   const { symbol, base, decimals } = pair;
-  const book = pair.group === 'Crypto';
-  const { columns, step, walls, error, loading } = useDepth(symbol, book);
-  const [hide, setHide] = useState(book ? 50 : 0);
-  const [reach, setReach] = useState(0.5);
+  const [range, setRange] = useState('hour');
+  const { columns, step, walls, error, loading, kind, source, alert, broker } = useDepth(symbol, pair.group === 'Crypto', range);
+  const book = kind === 'book';
+  const [hidden, setHide] = useState(null);
+  const hide = hidden ?? (source === 'coinbase' ? 50 : 0);
+  const [reachPick, setReach] = useState(null);
+  const choices = REACH[source] ?? REACH.coinbase;
+  const reach = choices.includes(reachPick) ? reachPick : choices[1];
   const [hover, setHover] = useState(null); // { t, price }
   const boxRef = useRef(null);
   const chartRef = useRef(null);
@@ -81,7 +133,7 @@ function Heatmap({ pair }) {
       crosshair: { mode: CrosshairMode.Normal },
       grid: { vertLines: { visible: false }, horzLines: { visible: false } },
       rightPriceScale: { borderColor: 'rgba(148, 163, 184, 0.12)' },
-      timeScale: { borderColor: 'rgba(148, 163, 184, 0.12)', timeVisible: true, secondsVisible: book, rightOffsetPixels: LADDER_PX + 8, minBarSpacing: 0.2, maxBarSpacing: 24 },
+      timeScale: { borderColor: 'rgba(148, 163, 184, 0.12)', timeVisible: true, secondsVisible: book && range === 'hour', rightOffsetPixels: LADDER_PX + 8, minBarSpacing: 0.2, maxBarSpacing: 24 },
       localization: { timeFormatter: clock },
     });
     const line = chart.addSeries(LineSeries, {
@@ -108,7 +160,7 @@ function Heatmap({ pair }) {
     el.addEventListener('pointerdown', hold, true);
     const release = wheelScrollsPage(el);
     return () => { el.removeEventListener('pointerdown', hold, true); release(); chart.remove(); chartRef.current = null; };
-  }, [symbol, book, decimals]);
+  }, [symbol, book, range, decimals]);
 
   useEffect(() => {
     const c = chartRef.current;
@@ -169,9 +221,17 @@ function Heatmap({ pair }) {
 
       <div className="liq-controls">
         {book && (
+          <label>Time
+            <select className="draw-select" aria-label="Time range" value={range} onChange={(e) => setRange(e.target.value)}>
+              <option value="hour">Last hour</option>
+              <option value="day">Last 24 hours</option>
+            </select>
+          </label>
+        )}
+        {book && (
           <label>Show
             <select className="draw-select" aria-label="Price range" value={reach} onChange={(e) => setReach(Number(e.target.value))}>
-              {REACH.map((r) => <option key={r} value={r}>±{r}%</option>)}
+              {choices.map((r) => <option key={r} value={r}>±{r}%</option>)}
             </select>
           </label>
         )}
@@ -188,21 +248,24 @@ function Heatmap({ pair }) {
         )}
       </div>
 
+      {book && <DepthAlert symbol={symbol} unit={unit} alert={alert} walls={walls} />}
       <p className="liq-readout num" role="status">{error ?? readout}</p>
       <div className="liq-map" ref={boxRef} role="img"
         aria-label={`${symbol} liquidity heatmap: size ${word} by buyers (green, below the price) and sellers (red, above it) over time`}>
-        {!columns.length && <p className="liq-wait">{error ?? (loading ? 'Loading the market\'s orders…' : 'Nothing recorded yet.')}</p>}
+        {!columns.length && <p className="liq-wait">{error ?? (loading ? 'Loading the market\'s orders…' : range === 'day' ? 'The first 30 seconds are being recorded.' : 'Nothing recorded yet.')}</p>}
       </div>
 
       {book ? (
         <p className="dim liq-note">
-          Every order waiting on Coinbase, sampled every 2 seconds. Past order books are not published, so the map starts when you open it
-          and the bridge keeps the last hour while it is in use. Orders can be pulled before the price reaches them.
+          {source === 'coinbase' ? 'Every order waiting on Coinbase' : 'The order book of your cTrader broker, one of many in forex'}, sampled every 2 seconds.
+          Past order books are not published, so it is recorded while this page or a chart of it is open, or an alert is on: the last 24 hours are kept,
+          with gaps where nothing was recorded. Orders can be pulled before the price reaches them.
         </p>
       ) : (
         <p className="dim liq-note">
           Not an order book: {base === 'XAU' || base === 'XAG' ? 'metals trade' : 'forex trades'} between banks, with no shared list of waiting orders.
           This is the size Dukascopy quoted at its best buy and sell price, averaged over each 2 minutes of the last 6 hours. The real market is deeper.
+          {broker && <b> Your cTrader book is not showing: {broker}.</b>}
         </p>
       )}
 
@@ -254,7 +317,7 @@ export default function LiquidityPage() {
       <section className="panel liq-panel rise">
         <div className="panel-head">
           <span className="panel-title"><Layers3 size={14} /> {symbol ?? 'Liquidity'}</span>
-          <span className="panel-sub">{pair?.group === 'Crypto' ? 'Live order book · Coinbase' : 'Quoted size · Dukascopy'} · indices and stocks publish neither</span>
+          <span className="panel-sub">{pair?.group === 'Crypto' ? 'Live order book · Coinbase' : 'Broker order book with cTrader, else quoted size from Dukascopy'} · indices and stocks publish neither</span>
         </div>
         {pair ? <Heatmap key={symbol} pair={pair} /> : <p className="dim">Enable a crypto, forex or metal instrument in Settings to see its liquidity.</p>}
       </section>

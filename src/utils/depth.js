@@ -14,7 +14,7 @@ export const size3 = (v) => (v > 0 ? +v.toPrecision(3) : 0);
 const rowOf = (price, step) => Math.floor(price / step + 1e-6);
 
 // The row height for a price: about 0.01% of it, never finer than the tick.
-export const bookStep = (mid, tick = 0) => Math.max(niceStep(mid * 1e-4) ?? 0, tick);
+export const bookStep = (mid, tick = 0, fraction = 1e-4) => Math.max(niceStep(mid * fraction) ?? 0, tick);
 
 // The smallest price step in a list of price strings ('0.04367' → 0.00001).
 export function tickOf(prices) {
@@ -49,11 +49,11 @@ export function bookColumn(bids, asks, step, t, tr = null) {
 // The biggest orders waiting within `reach` of the price, up to `max` a side:
 // rows of the book holding at least three times the typical row, each at its
 // single biggest price.
-export function restingWalls(bids, asks, { reach = 0.03, max = 3 } = {}) {
+export function restingWalls(bids, asks, { reach = 0.03, max = 3, fraction = 5e-4 } = {}) {
   const best = bestOf(bids, asks);
   if (!best) return [];
   const mid = (best.bid + best.ask) / 2;
-  const step = niceStep(mid * 5e-4);
+  const step = niceStep(mid * fraction);
   const side = (book, name) => {
     const rows = new Map();
     for (const [p, q] of book) {
@@ -71,6 +71,91 @@ export function restingWalls(bids, asks, { reach = 0.03, max = 3 } = {}) {
       .map((r) => ({ side: name, price: r.price, size: size3(r.size) }));
   };
   return [...side(bids, 'buy'), ...side(asks, 'sell')];
+}
+
+// Several columns as one: the average size on each row, the trades added up.
+export function columnMean(columns) {
+  const sum = depthTotal(columns);
+  const n = columns.length;
+  const tr = [0, 0, 0, 0];
+  for (const c of columns) {
+    if (!c.tr) continue;
+    for (const i of [0, 2]) { tr[i] += c.tr[i]; tr[i + 1] += c.tr[i] * c.tr[i + 1]; }
+  }
+  const last = columns[n - 1];
+  return {
+    t: columns[0].t, blo: sum.blo, b: sum.b.map((v) => size3(v / n)), alo: sum.alo, a: sum.a.map((v) => size3(v / n)), bid: last.bid, ask: last.ask,
+    tr: tr[0] + tr[2] > 0 ? [size3(tr[0]), tr[0] ? tr[1] / tr[0] : 0, size3(tr[2]), tr[2] ? tr[3] / tr[2] : 0] : null,
+  };
+}
+
+// Watches a book for orders of at least `min` within `reach` of the price. Call
+// it once per sample; it returns what is worth telling:
+//   placed:  that much has waited at one price for REST_MS (a flicker has not)
+//   reached: the price got to it
+//   pulled:  it went away before the price got there
+// One price is announced once in COOL_MS, and at most MAX_PER_HOUR events in all.
+const REST_MS = 20_000;
+const COOL_MS = 15 * 60_000;
+const MAX_PER_HOUR = 12;
+export function createWallWatch({ reach = 0.02, fraction = 5e-4 } = {}) {
+  const seen = new Map(); // 'buy:row' -> { since, size, price, side, told }
+  const quiet = new Map(); // 'buy:row' -> until
+  let sent = [];
+  let step = null;
+  return (bids, asks, min, now = Date.now()) => {
+    const best = bestOf(bids, asks);
+    if (!best) return [];
+    const mid = (best.bid + best.ask) / 2;
+    step ??= niceStep(mid * fraction);
+    const rows = new Map();
+    for (const [book, side] of [[bids, 'buy'], [asks, 'sell']]) {
+      for (const [p, q] of book) {
+        if (Math.abs(p - mid) > mid * reach) continue;
+        const k = `${side}:${rowOf(p, step)}`;
+        const r = rows.get(k) ?? { side, size: 0, price: p, most: 0 };
+        r.size += q;
+        if (q > r.most) { r.most = q; r.price = p; }
+        rows.set(k, r);
+      }
+    }
+    const out = [];
+    const tell = (event) => {
+      sent = sent.filter((t) => now - t < 3600e3);
+      if (sent.length >= MAX_PER_HOUR) return false;
+      sent.push(now);
+      out.push({ ...event, size: size3(event.size), mid });
+      return true;
+    };
+    for (const [k, r] of rows) {
+      if (r.size < min) continue;
+      const s = seen.get(k);
+      if (!s) { seen.set(k, { since: now, size: r.size, price: r.price, side: r.side, told: false }); continue; }
+      s.size = Math.max(s.size, r.size);
+      if (!s.told && now - s.since >= REST_MS && now >= (quiet.get(k) ?? 0)) {
+        s.told = tell({ kind: 'placed', side: r.side, price: r.price, size: r.size });
+        quiet.set(k, now + COOL_MS);
+      }
+    }
+    for (const [k, s] of seen) {
+      if ((rows.get(k)?.size ?? 0) >= 0.4 * min) continue;
+      seen.delete(k);
+      if (!s.told) continue;
+      const reached = s.side === 'buy' ? best.bid <= s.price + step : best.ask >= s.price - step;
+      // Out of range because the price moved away: nothing happened to it.
+      if (!reached && Math.abs(s.price - mid) > mid * (reach - fraction)) continue;
+      tell({ kind: reached ? 'reached' : 'pulled', side: s.side, price: s.price, size: s.size });
+    }
+    return out;
+  };
+}
+
+// "New big 175 BTC buy order near 43,000 on BTC/USD, 1.66% below the price"
+export function wallText(symbol, { kind, side, price, size, mid }) {
+  const what = `${sizeText(size)} ${sizeUnit(symbol.split('/')[0])} ${side} order near ${price.toLocaleString('en-US', { maximumSignificantDigits: 7 })} on ${symbol}`;
+  if (kind === 'reached') return `The price reached the ${what}`;
+  if (kind === 'pulled') return `Gone before the price got there: the ${what}`;
+  return `New big ${what}, ${Math.abs((price / mid - 1) * 100).toFixed(2)}% ${side === 'buy' ? 'below' : 'above'} the price`;
 }
 
 // Forex and metals have no shared book. This is the nearest real thing: the

@@ -8,7 +8,7 @@ import {
 import { backtestCovers, backtestStrategy, engine, fmt, FORWARD_MIN_TRADES, hashStr, seededRand, SESSIONS, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
 import { fetchBacktestBars, fetchHighImpactEvents } from '../data/tvClient';
 import { swapCost } from '../data/costs';
-import { UNIVERSE, loadSettings } from '../data/settings';
+import { UNIVERSE, loadSettings, subscribeSettings } from '../data/settings';
 import {
   ORIGINS, addStrategy, applyActive, armStrategy, bookDirections, findStrategy, forModel, fromModel, loadLibrary, mergeStrategies,
   normalizeStrategy, removeStrategy, saveLibrary, timeframeLabel, updateStrategy,
@@ -318,6 +318,8 @@ export default function StrategiesPage() {
   const visionOk = aiSupportsVision(aiS);
 
   useEffect(() => engine.subscribe((list) => setPairs(list)), []);
+  // The engine can switch auto-trade off on an instrument that keeps losing.
+  useEffect(() => subscribeSettings((s) => setAutoSet(new Set(s.autoTrade))), []);
   // The engine records forward tests (and may disarm a book) on its own.
   useEffect(() => {
     const reload = () => setLibrary(loadLibrary());

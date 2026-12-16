@@ -161,9 +161,9 @@ test('volume profile: value area high and low, HVN and the share can be set and 
   expect(errors).toEqual([]);
 });
 
-test('paper limit order: placed from the position tool, kept over a reload, cancelled', async ({ page, context }) => {
+test('paper orders: placed from the position tool, dragged, kept over a reload, cancelled', async ({ page, context }) => {
   const errors = watchErrors(page);
-  await start(page, context, { defaultPair: 'BTC/USD', emaCross: false });
+  await start(page, context, { defaultPair: 'BTC/USD', emaCross: false, chartClean: true });
   await page.setViewportSize({ width: 1400, height: 1100 });
   await page.goto('/#/charts');
   await expect(page.locator('.chart-sim')).toHaveCount(0, { timeout: 20_000 });
@@ -175,15 +175,44 @@ test('paper limit order: placed from the position tool, kept over a reload, canc
   await click(0.5, 0.72);
   await click(0.6, 0.76);
   await painted(page);
-  await click(0.55, 0.7);
-  await page.getByRole('button', { name: /Limit order/ }).click();
+  await page.getByRole('button', { name: 'Drawings list' }).click();
+  await page.locator('.draw-list .dl-name').click();
+  await page.getByRole('button', { name: /Pending order/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Pre-trade checklist' });
   await expect(dialog).toContainText('Paper BUY BTC/USD limit at');
   await dialog.getByRole('button', { name: 'Place limit order' }).click();
-  const orders = page.getByRole('list', { name: 'Limit orders waiting' });
+  const orders = page.getByRole('list', { name: 'Orders waiting' });
   await expect(orders).toContainText('BUY LIMIT');
   await expect(orders).toContainText('pips away');
+
+  // Its line: the cursor says where it can be dragged. Target, order, stop from the top.
+  await page.keyboard.press('Delete'); // the box it came from would be grabbed first
+  await page.locator('.draw-list').getByRole('button', { name: 'Close drawings list' }).click();
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('fxorbit-limit-orders'))[0]);
+  const placed = await saved();
+  const cursor = () => page.locator('.chart-wrap').evaluate((e) => e.style.cursor);
+  const rows = [];
+  for (let y = 0.3; y < 0.85; y += 0.01) {
+    await page.mouse.move(box.x + 300, box.y + box.height * y);
+    if (await cursor() === 'ns-resize' && (!rows.length || y - rows.at(-1) > 0.02)) rows.push(y);
+  }
+  expect(rows).toHaveLength(3);
+  const at = box.y + box.height * rows[1] + 2;
+  await page.mouse.move(box.x + 300, at);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, at + 12, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await saved()).price).toBeLessThan(placed.price);
+  expect((await saved()).slPips).toBe(placed.slPips); // its stop and target moved along
+  // Up over the market it would no longer be a limit order: refused, and put back.
+  const now = await saved();
+  const price = page.getByLabel(/^Price of BUY LIMIT/);
+  await price.fill(String(now.price * 2));
+  await price.press('Enter');
+  await expect(page.getByText(/Not moved: a buy limit must stay below/)).toBeVisible();
+  await expect(price).toHaveValue(String(now.price));
   await page.locator('.chart-panel').screenshot({ path: 'test-results/live-limit.png' });
+
   // Leaving the page with an order on the chart used to repaint a removed chart.
   await page.goto('/#/signals');
   await expect(orders).toContainText('BTC/USD');
@@ -191,9 +220,59 @@ test('paper limit order: placed from the position tool, kept over a reload, canc
   await page.goto('/#/charts');
   await page.reload();
   await expect(orders).toContainText('BUY LIMIT', { timeout: 20_000 });
-  await orders.getByRole('button', { name: /Cancel BUY limit/ }).click();
+  await orders.getByRole('button', { name: /Cancel BUY LIMIT/ }).click();
   await expect(orders).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('fxorbit-limit-orders'))).toBe('[]');
+  expect(errors).toEqual([]);
+});
+
+test('clean chart hides overlays and averages, and brings them back as they were', async ({ page, context }) => {
+  const errors = watchErrors(page);
+  await start(page, context, { defaultPair: 'EUR/USD', emaCross: true });
+  await page.setViewportSize({ width: 1400, height: 1100 });
+  await page.goto('/#/charts');
+  await expect(page.locator('.chart-sim')).toHaveCount(0, { timeout: 20_000 });
+  const clean = page.getByRole('button', { name: 'Clean chart' });
+  const ema = page.locator('.ema-pick b');
+  await expect(ema).toContainText(/trend/);
+  await expect(page.locator('.chart-backtest')).toBeVisible();
+  await clean.click();
+  await expect(clean).toHaveAttribute('aria-pressed', 'true');
+  await expect(ema).toHaveText('');
+  await expect(page.locator('.chart-backtest')).toHaveCount(0);
+  await page.reload();
+  await expect(clean).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('.chart-head').first().click();
+  await page.keyboard.press('x');
+  await expect(ema).toContainText(/trend/);
+  const s = await page.evaluate(() => JSON.parse(localStorage.getItem('fxorbit-settings')));
+  expect(s.emaCross).toBe(true);
+  expect(s.chartLayers).toContain('hvn');
+  expect(errors).toEqual([]);
+});
+
+test('an account below zero says so and can start fresh; a trade placed by hand asks for its review', async ({ page, context }) => {
+  const errors = watchErrors(page);
+  const now = Date.now();
+  const lost = {
+    id: 'T-LOST-1', symbol: 'XAU/USD', side: 'BUY', status: 'closed', source: 'Manual', lots: 1,
+    entry: 2400, sl: 2390, tp: 2420, exit: 2390, pips: -100, pnl: -1000, openedAt: now - 2 * 3600e3, closedAt: now - 3600e3,
+  };
+  await start(page, context, { initialBalance: 100 }, { trades: [lost] });
+  await page.goto('/#/portfolio');
+  const notice = page.getByText('The paper account is used up (balance $-900.00)');
+  await expect(notice).toBeVisible({ timeout: 20_000 });
+  await page.goto('/#/history');
+  await expect(page.locator('.review-strip')).toContainText('1 trade you placed has no review yet');
+  await page.locator('.review-strip button').click();
+  await page.getByRole('button', { name: 'Followed the plan' }).click();
+  await page.getByRole('button', { name: 'Save journal' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.review-strip')).toHaveCount(0);
+  await page.goto('/#/portfolio');
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Start fresh from now' }).click();
+  await expect(notice).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -222,6 +301,15 @@ test('liquidity page: the crypto order book, and quoted size for forex, said pla
   await map.hover({ position: { x: 400, y: 400 } });
   await expect(page.locator('.liq-readout')).toContainText(/UTC · [\d,.]+ · buyers .* · sellers/);
   await page.locator('.liq-panel').screenshot({ path: 'test-results/live-liquidity.png' });
+  // The alert: a fitting size is offered; it stays on over a change of range.
+  const alert = page.locator('.liq-alert');
+  await expect(alert.getByRole('spinbutton')).toHaveValue('55');
+  await alert.getByRole('spinbutton').fill('60');
+  await alert.getByRole('button').click();
+  await expect(alert).toContainText('Alert on: a note here');
+  await page.getByLabel('Time range').selectOption('day');
+  await expect(alert.getByRole('button')).toHaveAttribute('aria-pressed', 'true');
+  await expect(alert.getByRole('spinbutton')).toHaveValue('60');
   await page.locator('.pair-chip', { hasText: 'XAU/USD' }).click();
   await expect(page.locator('.liq-panel')).toContainText('Not an order book', { timeout: 20_000 });
   await expect(page.locator('.liq-walls')).toContainText('Biggest buy sizes quoted');

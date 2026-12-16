@@ -79,11 +79,18 @@ export async function syncTrades() {
 export function startTradeSync() {
   let timer = null;
   let hydrated = false;
+  let failed = 0;
+  engine.bookReady = false; // no order may fill before the open trades are known
 
   const tick = async () => {
     if (!hydrated) {
-      if ((await hydrateTrades()) === null) return;
+      if ((await hydrateTrades()) === null) {
+        failed += 1;
+        if (failed >= 3) engine.bookReady = true; // the archive is down: trade on without it
+        return;
+      }
       hydrated = true;
+      engine.bookReady = true;
     }
     await syncTrades();
   };
@@ -92,5 +99,6 @@ export function startTradeSync() {
   timer = setInterval(() => { void tick(); }, SYNC_MS);
   return () => {
     if (timer) clearInterval(timer);
+    engine.bookReady = true;
   };
 }

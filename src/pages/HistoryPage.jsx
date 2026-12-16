@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { timeAgo } from '../utils/time';
 import { TrendingUp, Percent, Layers, Activity, Sigma, Lightbulb, BarChart3, Crosshair, CalendarDays, Clock } from 'lucide-react';
-import { GROUPINGS, breakdown, equitySeries, journalStats, rBuckets, tradeR } from '../utils/tradeStats';
+import { GROUPINGS, VERDICT_MIN, breakdown, equitySeries, journalStats, needsReview, rBuckets, tradeR } from '../utils/tradeStats';
 import { EquityChart, ExcursionScatter, RHistogram } from '../components/TradeCharts';
 import { HourGrid, PnlCalendar } from '../components/Heatmaps';
 import { engine, fmt } from '../data/marketEngine';
@@ -12,7 +12,8 @@ import { whatIfGrid } from '../utils/whatIf';
 import TradeDetail from '../components/TradeDetail';
 import { decodeReport, parseMtHistory } from '../utils/mtImport';
 
-const FILTERS = ['All', 'Open', 'Wins', 'Losses'];
+const FILTERS = ['All', 'Open', 'Wins', 'Losses', 'To review'];
+const VERDICTS = { few: 'too few trades', unclear: 'unclear', losing: 'losing', winning: 'making money' };
 // Every source the engines book under (marketEngine.js, newsEngine.js).
 const SOURCES = ['All Sources', 'Manual', 'AI Signal', 'Trade Signal', 'News AI', 'Strategy', 'MT5 Import'];
 
@@ -70,7 +71,7 @@ function WhatWorks({ trades, grouping, onGrouping }) {
         : (
           <table className="ww-table">
             <thead>
-              <tr><th>{GROUPINGS[grouping].label}</th><th className="num">Trades</th><th className="num">Win rate</th><th className="num">Avg R</th><th className="num">Avg P&amp;L</th><th className="num">Total P&amp;L</th></tr>
+              <tr><th>{GROUPINGS[grouping].label}</th><th className="num">Trades</th><th className="num">Win rate</th><th className="num">Avg R</th><th>Verdict</th><th className="num">Avg P&amp;L</th><th className="num">Total P&amp;L</th></tr>
             </thead>
             <tbody>
               {rows.map((r) => (
@@ -78,7 +79,8 @@ function WhatWorks({ trades, grouping, onGrouping }) {
                   <td>{r.key}</td>
                   <td className="num">{r.count}</td>
                   <td className="num">{Math.round(r.winRate * 100)}%</td>
-                  <td className={`num ${r.avgR == null ? '' : r.avgR >= 0 ? 'up' : 'down'}`}>{r.avgR == null ? '—' : `${r.avgR >= 0 ? '+' : ''}${r.avgR.toFixed(2)}R`}</td>
+                  <td className={`num ${r.avgR == null ? '' : r.avgR >= 0 ? 'up' : 'down'}`}>{r.avgR == null ? '—' : `${r.avgR >= 0 ? '+' : ''}${r.avgR.toFixed(2)}R ± ${r.se.toFixed(2)}`}</td>
+                  <td className={r.verdict === 'losing' ? 'down' : r.verdict === 'winning' ? 'up' : 'dim'}>{VERDICTS[r.verdict]}</td>
                   <td className={`num ${r.avgPnl >= 0 ? 'up' : 'down'}`}>{r.avgPnl >= 0 ? '+' : ''}{fmt(r.avgPnl, 2)}</td>
                   <td className={`num ${r.pnl >= 0 ? 'up' : 'down'}`}>{r.pnl >= 0 ? '+' : ''}{fmt(r.pnl, 2)}</td>
                 </tr>
@@ -86,6 +88,10 @@ function WhatWorks({ trades, grouping, onGrouping }) {
             </tbody>
           </table>
         )}
+      <p className="dim sweep-note">
+        Judged in R, each trade's own risk, so a lot-size mistake does not count against a setup. A verdict needs {VERDICT_MIN} trades and
+        an average clearly away from zero. Auto-trade switches itself off on an instrument whose own record reads losing.
+      </p>
     </section>
   );
 }
@@ -195,10 +201,12 @@ export default function HistoryPage() {
     if (filter === 'Open' && t.status !== 'open') return false;
     if (filter === 'Wins' && !(t.status === 'closed' && t.pnl > 0)) return false;
     if (filter === 'Losses' && !(t.status === 'closed' && t.pnl <= 0)) return false;
+    if (filter === 'To review' && !needsReview(t)) return false;
     if (source !== 'All Sources' && t.source !== source) return false;
     return true;
   });
 
+  const toReview = trades.filter(needsReview);
   const accountSince = Number(loadSettings().accountSince) || 0;
   return (
     <div className="page">
@@ -290,6 +298,13 @@ export default function HistoryPage() {
         {importNote && <span className="dim" role="status">{importNote}</span>}
       </div>
 
+      {toReview.length > 0 && (
+        <p className="review-strip">
+          {toReview.length} trade{toReview.length === 1 ? '' : 's'} you placed {toReview.length === 1 ? 'has' : 'have'} no review yet.{' '}
+          <button type="button" className="btn ghost sm" onClick={() => setDetail(toReview[0])}>Review the latest</button>
+        </p>
+      )}
+
       <div className="hist-controls">
         <div className="pills">
           {FILTERS.map((f) => (
@@ -357,7 +372,10 @@ export default function HistoryPage() {
         </table>
       </section>
 
-      {detail && <TradeDetail trade={detail} onClose={() => setDetail(null)} />}
+      {detail && (
+        <TradeDetail key={detail.id} trade={detail} onClose={() => setDetail(null)}
+          onNextReview={toReview.some((t) => t.id !== detail.id) ? () => setDetail(toReview.find((t) => t.id !== detail.id)) : null} />
+      )}
     </div>
   );
 }

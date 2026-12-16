@@ -519,6 +519,8 @@ table.watch { width: 100%; border-collapse: collapse; }
 .watch tbody tr { transition: background 0.18s ease; }
 .table-scroll { overflow-x: auto; }
 .archive-notice { margin: 0 0 12px; padding: 9px 14px; border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 10px; color: var(--amber); font-size: 12.5px; }
+.archive-notice .btn { margin-left: 6px; }
+.review-strip { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
 .hist-scope { margin: -4px 0 12px; font-size: 12px; }
 .watch tbody tr:hover { background: rgba(34, 211, 238, 0.045); }
 .watch td.up { color: var(--green); font-weight: 600; }
@@ -1581,10 +1583,9 @@ select.inp { appearance: none; cursor: pointer; }
   padding: 4px 10px; border-radius: 6px; font-size: 10.5px; font-family: var(--mono);
   color: var(--amber); background: rgba(251, 191, 36, 0.1); border: 1px solid rgba(251, 191, 36, 0.35);
 }
-.chart-backtest { position: absolute; top: 28px; right: 70px; z-index: 3; font-size: 10px; letter-spacing: 0.04em; font-family: var(--mono); padding: 3px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.18); }
+.chart-backtest { width: fit-content; margin: 8px 14px 0; font-size: 10px; letter-spacing: 0.04em; font-family: var(--mono); padding: 3px 8px; border-radius: 6px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.18); }
 .chart-backtest.up { color: #2dd4a7; }
 .chart-backtest.dn { color: #fb4b6a; }
-@media (max-width: 720px) { .chart-backtest { position: static; display: inline-block; margin: 6px 14px 0; } }
 
 /* ── Telegram bot page ─────────────────────────────────────────────────────── */
 .tg-preview {
@@ -1879,6 +1880,10 @@ select.inp { appearance: none; cursor: pointer; }
   border: 1px solid var(--border); border-radius: 8px; color: var(--ink);
 }
 .pending-orders .draw-btn { margin-left: auto; }
+.pending-orders input {
+  width: 96px; font: 600 11.5px var(--mono); color: var(--ink); background: rgba(3, 6, 12, 0.6);
+  border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 6px;
+}
 
 /* ── Liquidity heatmap (LiquidityPage.jsx) ───────────────────────────────── */
 .liq-panel { padding: 16px 18px; }
@@ -1892,6 +1897,12 @@ select.inp { appearance: none; cursor: pointer; }
 .liq-legend i { display: inline-block; width: 54px; height: 8px; border-radius: 3px; vertical-align: middle; margin-left: 4px; }
 .liq-legend .buy { background: linear-gradient(90deg, rgba(45, 212, 167, 0.1), rgb(45, 212, 167) 70%, #bdf1e2); }
 .liq-legend .sell { background: linear-gradient(90deg, rgba(251, 75, 106, 0.1), rgb(251, 75, 106) 70%, #fdb7c3); }
+.liq-alert { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; font-size: 11.5px; color: var(--muted); }
+.liq-alert label { display: inline-flex; align-items: center; gap: 6px; }
+.liq-alert input {
+  width: 92px; font: 11.5px var(--mono); color: var(--ink); background: rgba(3, 6, 12, 0.6);
+  border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 6px;
+}
 .liq-readout { margin: 10px 0 6px; min-height: 18px; font-size: 11.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .liq-map { position: relative; height: 560px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #050914; }
 .liq-wait { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--muted); font-size: 12px; }

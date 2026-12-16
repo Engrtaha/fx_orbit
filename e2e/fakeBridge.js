@@ -61,6 +61,7 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 
 export async function fakeBridge(context, { trades = [] } = {}) {
   const now = Math.floor(Date.now() / 1000);
+  let alert = null; // the big-order alert set on the Liquidity page
   const calendar = [
     { id: 'cal-1', feed: 'calendar', kind: 'release', time: now - 3 * 3600, impact: 'high', currency: 'USD', title: 'CPI m/m' },
     { id: 'cal-2', feed: 'calendar', kind: 'release', time: now + 6 * 3600, impact: 'high', currency: 'EUR', title: 'ECB rate decision' },
@@ -79,7 +80,13 @@ export async function fakeBridge(context, { trades = [] } = {}) {
         const count = Math.min(5000, Number(url.searchParams.get('count')) || 300);
         return json({ ok: true, source: 'tradingview', candles: bars(symbol, tf, count) });
       }
-      case '/api/depth': return json(depth(url.searchParams.get('symbol'), Number(url.searchParams.get('since')) || 0, url.searchParams.get('walls') === '1'));
+      case '/api/depth': return json({ ...depth(url.searchParams.get('symbol'), Number(url.searchParams.get('since')) || 0, url.searchParams.get('walls') === '1'), alert });
+      case '/api/depth/alert': {
+        const { min } = JSON.parse(req.postData() ?? '{}');
+        alert = min > 0 ? min : null;
+        return json({ ok: true, alert, telegram: false });
+      }
+      case '/api/orders': return json({ ok: true, orders: 0, telegram: false });
       case '/api/news': return json({ ok: true, items: calendar });
       case '/api/trades': return json(get ? { ok: true, db: 'up', trades } : { ok: true });
       case '/api/drawings': return json(get ? { ok: true, drawings: [], more: false } : { ok: true, stored: 0, accepted: 0 });

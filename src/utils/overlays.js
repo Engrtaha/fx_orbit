@@ -11,6 +11,25 @@ const DAY = 86400;
 const KZ_SHORT = { 'London Open Kill Zone': 'LO KZ', 'NY AM Session': 'NY AM', 'NY Silver Bullet': 'SB', 'NY PM Session': 'NY PM' };
 const WEEK = 7 * DAY;
 
+// Where chart labels go so that none covers another. labels: [{x, y, w, dir}] in
+// order of importance (pixels, y the middle, 14 px tall); `dir` 1 moves a label
+// down to find room, -1 up, 0 tries both. Returns each one's y, or null for a
+// label with no room within `reach` px: its line stays, only the name goes.
+// Nothing is put above `top` (the chart's own caption) or below `bottom`.
+export function placeLabels(labels, { top = 0, bottom = Infinity, height = 15, reach = 90 } = {}) {
+  const taken = [];
+  const free = (x, y, w) => y - height / 2 >= top && y + height / 2 <= bottom
+    && taken.every((t) => x >= t.x + t.w || x + w <= t.x || Math.abs(y - t.y) >= height);
+  return labels.map(({ x, y, w, dir = 0 }) => {
+    for (let d = 0; d <= reach; d += 3) {
+      for (const at of dir ? [y + dir * d] : [y + d, y - d]) {
+        if (free(x, at, w)) { taken.push({ x, y: at, w }); return at; }
+      }
+    }
+    return null;
+  });
+}
+
 // The last bar opened at or before t, or null before the first.
 export function barAt(bars, t) {
   if (!bars.length || t < bars[0].time) return null;

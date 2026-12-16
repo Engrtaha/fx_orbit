@@ -32,7 +32,7 @@ const req = (p, { method = 'GET', headers = {}, body } = {}) => new Promise((res
 describe.skipIf(!vendorBuilt)('bridge process', () => {
   beforeAll(async () => {
     proc = spawn(process.execPath, ['server/index.js'], {
-      env: { ...process.env, TV_PORT: String(port), FXORBIT_DB_FILE: path.join(dir, 'bridge.db'), TV_ALLOW_LAN: '1' },
+      env: { ...process.env, TV_PORT: String(port), FXORBIT_DB_FILE: path.join(dir, 'bridge.db'), TV_ALLOW_LAN: '1', FXORBIT_LOCAL_DIR: path.join(dir, 'local') },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     await new Promise((resolve, reject) => {

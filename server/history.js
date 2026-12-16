@@ -17,6 +17,10 @@ import { hasOwn } from './security.js';
 import { toTvSymbol, vol4 } from './feed.js';
 
 const DEEP_TF = { '1m': 'm1', '5m': 'm5', '15m': 'm15', '1H': 'h1', '4H': 'h1' };
+// Dukascopy has no such bars: folded from finer ones (feed.js foldBars).
+export const DEEP_BUILT = {
+  '2m': { from: '1m', sec: 120 }, '3m': { from: '1m', sec: 180 }, '10m': { from: '5m', sec: 600 }, '30m': { from: '15m', sec: 1800 },
+};
 // How far back each timeframe goes (≈ 50k bars at most). The first fetch of
 // 2 years of 15m takes ~3 minutes (built from per-day minute files); later
 // fetches read the disk cache and only download the new days.

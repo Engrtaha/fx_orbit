@@ -72,6 +72,23 @@ export const GROUPINGS = {
 };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+// Whether results in R say anything yet. 'losing' or 'winning' needs VERDICT_MIN
+// trades and an average at least 1.64 standard errors from zero (about 5% chance
+// of a fair coin looking that good or bad); anything else is 'few' or 'unclear'.
+export const VERDICT_MIN = 30;
+export function verdictOf(rs) {
+  const n = rs.length;
+  const avgR = n ? rs.reduce((a, r) => a + r, 0) / n : 0;
+  const se = n > 1 ? Math.sqrt(rs.reduce((a, r) => a + (r - avgR) ** 2, 0) / (n - 1) / n) : 0;
+  const verdict = n < VERDICT_MIN ? 'few' : avgR + 1.64 * se < 0 ? 'losing' : avgR - 1.64 * se > 0 ? 'winning' : 'unclear';
+  return { n, avgR, se, verdict };
+}
+
+// A trade you placed yourself that has no review yet. Trades opened by a signal
+// or a strategy are judged by their numbers, not by what you felt.
+const HAND_PLACED = new Set(['Manual', 'News AI', 'MT5 Import']);
+export const needsReview = (t) => t.status === 'closed' && HAND_PLACED.has(t.source) && !t.journal;
+
 export function breakdown(trades, grouping = 'source') {
   const keyOf = (GROUPINGS[grouping] ?? GROUPINGS.source).key;
   const groups = new Map();
@@ -79,11 +96,11 @@ export function breakdown(trades, grouping = 'source') {
     if (t?.status !== 'closed') continue;
     const r = tradeR(t);
     for (const k of [].concat(keyOf(t))) {
-      const g = groups.get(k) ?? { key: k, count: 0, wins: 0, pnl: 0, rSum: 0, rCount: 0 };
+      const g = groups.get(k) ?? { key: k, count: 0, wins: 0, pnl: 0, rs: [] };
       g.count += 1;
       if (Number(t.pnl) > 0) g.wins += 1;
       g.pnl += Number(t.pnl) || 0;
-      if (r != null) { g.rSum += r; g.rCount += 1; }
+      if (r != null) g.rs.push(r);
       groups.set(k, g);
     }
   }
@@ -94,7 +111,9 @@ export function breakdown(trades, grouping = 'source') {
       winRate: g.count ? g.wins / g.count : 0,
       pnl: +g.pnl.toFixed(2),
       avgPnl: g.count ? +(g.pnl / g.count).toFixed(2) : 0,
-      avgR: g.rCount ? +(g.rSum / g.rCount).toFixed(2) : null,
+      avgR: g.rs.length ? +verdictOf(g.rs).avgR.toFixed(2) : null,
+      se: +verdictOf(g.rs).se.toFixed(2),
+      verdict: verdictOf(g.rs).verdict,
     }))
     .sort((a, b) => b.count - a.count);
 }

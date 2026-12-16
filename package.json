@@ -7,6 +7,8 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "predev": "node scripts/stop.mjs --ask",
+    "stop": "node scripts/stop.mjs",
     "dev": "concurrently -k -n web,tv,ai -c blue,magenta,green \"npm:dev:web\" \"npm:dev:tv\" \"npm:dev:ai\"",
     "dev:web": "vite",
     "dev:tv": "node --watch --watch-preserve-output server/index.js",

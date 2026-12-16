@@ -8,7 +8,9 @@
 // line alerts (it reads `drawingAlerts: true` from /api/status). Same rule as
 // the browser: src/utils/lineAlerts.js.
 
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { envValues } from './env.js';
 import { alertClock, crossings } from '../src/utils/lineAlerts.js';
 import { TOOLS, cleanDrawing } from '../src/utils/drawings.js';
 
@@ -17,29 +19,46 @@ const CRYPTO = /^(BTC|ETH|SOL|BNB|XRP|DOGE|ADA)\//;
 const STOCKS = new Set(['AAPL', 'NVDA', 'TSLA', 'MSFT', 'AMZN', 'META']);
 export const groupOf = (symbol) => (STOCKS.has(symbol) ? 'Stock' : CRYPTO.test(symbol) ? 'Crypto' : 'FX');
 
-// Only these two keys are read from .env (it holds other secrets the bridge
-// has no use for); the process environment wins.
 export function alertsConfig(env = process.env, envFile = null) {
-  const file = {};
-  if (envFile) {
-    try {
-      for (const line of readFileSync(envFile, 'utf8').split(/\r?\n/)) {
-        const m = line.match(/^\s*(TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID|FXORBIT_BRIDGE_ALERTS)\s*=\s*(.*)\s*$/);
-        if (m) file[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2').trim();
-      }
-    } catch { /* no .env */ }
-  }
-  const get = (k) => String(env[k] ?? file[k] ?? '').trim();
-  if (get('FXORBIT_BRIDGE_ALERTS') === 'off') return null;
-  const token = get('TELEGRAM_BOT_TOKEN');
-  const chat = get('TELEGRAM_CHAT_ID');
+  const v = envValues(['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'FXORBIT_BRIDGE_ALERTS'], env, envFile);
+  if (v.FXORBIT_BRIDGE_ALERTS === 'off') return null;
+  const token = v.TELEGRAM_BOT_TOKEN;
+  const chat = v.TELEGRAM_CHAT_ID;
   return /^\d+:[\w-]{20,}$/.test(token) && /^-?\d+$|^@\w+$/.test(chat) ? { token, chat } : null;
 }
 
 const fmtPrice = (v) => String(+Number(v).toPrecision(7));
-export const alertMessage = ({ drawing, price, level, direction }) =>
+export const alertMessage = ({ drawing, price, level, direction }) => (drawing.order
+  ? `FX Orbit · ${drawing.order} ${drawing.symbol} at ${fmtPrice(level)} was reached (price ${fmtPrice(price)}). The paper trade is booked when FX Orbit is open.`
+  :
   `FX Orbit · Drawing alert: ${drawing.symbol} crossed ${direction} the ${TOOLS[drawing.type].label.toLowerCase()} `
-  + `at ${fmtPrice(level)} (price ${fmtPrice(price)})`;
+  + `at ${fmtPrice(level)} (price ${fmtPrice(price)})`);
+
+// The page's waiting paper orders, for a message when their price is reached
+// with the browser closed. Kept in a file of this machine's own, never in the
+// shared database: a collaborator's bridge must not announce them too. The page
+// books the trade itself (engine.replayMissed); nothing here trades.
+export function orderWatch(file) {
+  const read = () => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return { orders: [], told: [] }; } };
+  const write = (s) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify(s)); };
+  return {
+    set(list) {
+      const orders = (Array.isArray(list) ? list : []).slice(0, 50)
+        .filter((o) => /^L-[A-Z0-9-]{4,40}$/.test(String(o?.id)) && /^[\w/.]{2,24}$/.test(String(o.symbol)) && Number(o.price) > 0)
+        .map((o) => ({ id: o.id, symbol: o.symbol, price: Number(o.price), name: `${o.side === 'SELL' ? 'SELL' : 'BUY'} ${o.kind === 'stop' ? 'STOP' : 'LIMIT'}` }));
+      // Already announced at this price: not again until it is moved.
+      const told = (read().told ?? []).filter((k) => orders.some((o) => `${o.id}:${o.price}` === k));
+      write({ orders, told });
+      return orders.length;
+    },
+    armed() {
+      const { orders = [], told = [] } = read();
+      return orders.filter((o) => !told.includes(`${o.id}:${o.price}`))
+        .map((o) => ({ id: o.id, symbol: o.symbol, type: 'hline', points: [{ time: 0, price: o.price }], alert: { armed: true }, order: o.name }));
+    },
+    fired(d) { const s = read(); write({ ...s, told: [...(s.told ?? []), `${d.id}:${d.points[0].price}`] }); },
+  };
+}
 
 export function telegramSender({ token, chat }, fetchImpl = fetch) {
   return async (text) => {
@@ -56,7 +75,7 @@ export function telegramSender({ token, chat }, fetchImpl = fetch) {
 // loadArmed() -> armed line drawings; saveFired(drawing) stores the disarmed
 // copy; watch(symbols, onPrice(symbol, price), onLost) -> {stop()} streams
 // prices; send(text) delivers. All injected, so tests run with no network.
-export function createBridgeAlerts({ loadArmed, saveFired, watch, send, now = () => Date.now(), log = () => {} }) {
+export function createBridgeAlerts({ loadArmed, saveFired, orders = null, watch, send, now = () => Date.now(), log = () => {} }) {
   const lastSide = new Map();
   const prices = new Map();
   let armed = [];
@@ -72,7 +91,8 @@ export function createBridgeAlerts({ loadArmed, saveFired, watch, send, now = ()
     for (const hit of fired) {
       armed = armed.filter((d) => d.id !== hit.drawing.id); // once, even before the archive answers
       const at = now();
-      const disarmed = cleanDrawing({ ...hit.drawing, alert: { armed: false, firedAt: at, firedPrice: hit.price }, updatedAt: at });
+      if (hit.drawing.order) orders.fired(hit.drawing);
+      const disarmed = hit.drawing.order ? null : cleanDrawing({ ...hit.drawing, alert: { armed: false, firedAt: at, firedPrice: hit.price }, updatedAt: at });
       Promise.resolve(disarmed && saveFired(disarmed)).catch((err) => log(`[alerts] could not store the fired alert: ${err.message}`));
       const text = alertMessage(hit);
       log(`[alerts] ${text}`);
@@ -82,7 +102,7 @@ export function createBridgeAlerts({ loadArmed, saveFired, watch, send, now = ()
 
   const refresh = async () => {
     try {
-      armed = (await loadArmed()).filter((d) => d.alert?.armed && TOOLS[d.type]?.alert);
+      armed = [...(await loadArmed()), ...(orders?.armed() ?? [])].filter((d) => d.alert?.armed && TOOLS[d.type]?.alert);
     } catch (err) {
       log(`[alerts] could not read the drawings: ${err.message}`);
       return;

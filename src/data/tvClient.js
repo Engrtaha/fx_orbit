@@ -67,6 +67,13 @@ export async function fetchBacktestBars(baseUrl, symbol, tf, { count = 5000, dee
   return { candles: body.candles, source: body.source ?? 'tradingview', warning: body.warning ?? null };
 }
 
+// An alert on orders of at least `min` in an instrument's book (0: off).
+export async function setDepthAlert(symbol, min) {
+  return fetchJson(bridge(loadSettings().tvBackendUrl || 'http://localhost:5178', '/api/depth/alert'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol, min }),
+  });
+}
+
 export const OLD_BRIDGE = 'The data bridge is still the old version. Close every FX Orbit terminal window, then run npm run dev again.';
 
 // What is waiting in the market (the bridge's /api/depth): the crypto order
@@ -83,6 +90,25 @@ export async function fetchDepth(symbol, params = {}) {
     if (err instanceof TypeError) throw new Error('The bridge is not running. Start FX Orbit with npm run dev.');
     throw err;
   }
+}
+
+// Keeps the bridge's copy of the waiting orders current, for its Telegram
+// message when a price is reached with the browser closed. Returns a stop function.
+export function shareOrders() {
+  let sent = null;
+  const push = async () => {
+    const body = JSON.stringify({ orders: engine.orders.map(({ id, symbol, side, kind, price }) => ({ id, symbol, side, kind, price })) });
+    if (body === sent) return;
+    try {
+      await fetchJson(bridge(loadSettings().tvBackendUrl || 'http://localhost:5178', '/api/orders'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+      });
+      sent = body;
+    } catch { /* bridge offline: tried again */ }
+  };
+  void push();
+  const id = setInterval(() => { void push(); }, 5_000);
+  return () => clearInterval(id);
 }
 
 // High-impact calendar releases the bridge has archived (oldest first), for a
@@ -126,6 +152,15 @@ export async function sendBrokerOrder(baseUrl, order) {
 // them (signal levels, reversal detection, armed strategies); the feed itself
 // only streams 1-minute bars.
 engine.historyLoader = (symbol, tf) => fetchTvHistory(loadSettings().tvBackendUrl, symbol, tf);
+
+// The bars from `since` to now, the finest that reach back that far, for the
+// orders and trades nobody watched meanwhile (engine.upToDate).
+engine.catchUpLoader = async (symbol, since, now) => {
+  const gap = (now - since) / 1000;
+  const [tf, stepSec] = [['1m', 60], ['5m', 300], ['15m', 900], ['1H', 3600]].find(([, sec]) => gap / sec < 4500) ?? ['1H', 3600];
+  const { candles } = await fetchBacktestBars(loadSettings().tvBackendUrl, symbol, tf, { deep: false, count: Math.min(5000, Math.ceil(gap / stepSec) + 3) });
+  return { bars: candles, stepSec };
+};
 
 function teardown() {
   clearTimeout(retryTimer);
@@ -175,6 +210,8 @@ function connect(baseUrl, symbols, key) {
       engine.applyTvCandle(msg.symbol, msg.tf, msg.candle);
     } else if (msg.type === 'tick') {
       engine.applyTvTick(msg.symbol, msg);
+    } else if (msg.type === 'notice') { // a big-order alert (Liquidity page)
+      window.dispatchEvent(new CustomEvent('fxorbit-drawing-alert', { detail: { text: msg.text } }));
     } else if (msg.type === 'error') {
       if (msg.symbol) engine.setTvLive(msg.symbol, false);
       setStatus({ state: 'open', url: baseUrl, lastError: msg.message });

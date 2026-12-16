@@ -91,7 +91,7 @@ export function useChartLayers({
         return null;
       });
       if (cancelled || !r) return;
-      if (group !== 'Crypto') nextAt = Date.now() + 60_000;
+      if (r.kind === 'quotes') nextAt = Date.now() + 60_000;
       const word = r.kind === 'quotes' ? 'quoted' : 'orders';
       ovRef.current?.set({
         walls: (r.walls ?? []).map((w) => ({ ...w, label: `${w.side === 'buy' ? 'Buy' : 'Sell'} ${word} ${sizeText(w.size)} ${sizeUnit(base)}` })),

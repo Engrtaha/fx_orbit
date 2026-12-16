@@ -106,9 +106,10 @@ export function newsBias(symbol, at = Date.now()) {
   return Math.tanh(sum / 3);
 }
 
-engine.entryBlock = (symbol) => !!blackoutFor(symbol);
-engine.entryBlockReason = (symbol) => {
-  const b = blackoutFor(symbol);
+// `at`: the moment an order filled while the app was closed (engine.replayMissed).
+engine.entryBlock = (symbol, at) => !!blackoutFor(symbol, at);
+engine.entryBlockReason = (symbol, at) => {
+  const b = blackoutFor(symbol, at);
   return b ? `entries on ${symbol} pause around high-impact news — ${blackoutText(b)}` : null;
 };
 engine.newsBiasFor = (symbol) => newsBias(symbol);

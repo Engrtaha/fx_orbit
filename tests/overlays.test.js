@@ -137,3 +137,16 @@ describe('footprint reads', () => {
     ]);
   });
 });
+
+describe('chart labels make room for each other', () => {
+  it('keeps the important one, moves the next, drops one with no room', async () => {
+    const { placeLabels } = await import('../src/utils/overlays.js');
+    const at = (x, y, w, dir) => ({ x, y, w, dir });
+    expect(placeLabels([at(0, 50, 40), at(10, 50, 40), at(100, 50, 40)])).toEqual([50, 65, 50]); // the third is beside them
+    expect(placeLabels([at(0, 30, 40, 1), at(0, 30, 40, 1)], { top: 24 })).toEqual([33, 48]); // below the caption
+    const full = placeLabels(Array.from({ length: 30 }, () => at(0, 50, 40)), { top: 0, bottom: 100 });
+    const used = full.filter((v) => v != null).sort((a, b) => a - b);
+    expect(full).toContain(null);
+    used.slice(1).forEach((v, k) => expect(v - used[k]).toBeGreaterThanOrEqual(15));
+  });
+});

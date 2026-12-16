@@ -5,6 +5,7 @@ import { CHART_TIMEFRAMES, engine } from '../data/marketEngine';
 import { loadSettings } from '../data/settings';
 import { activeSignalFor, subscribeSignals } from '../data/signalEngine';
 import PriceChart from '../components/PriceChart';
+import { AccountNotice } from '../components/shared';
 
 // 1, 2 or 4 charts; each cell keeps its own instrument and timeframe.
 const LAYOUT_KEY = 'fxorbit-chart-layout';
@@ -76,6 +77,7 @@ export default function ChartsPage() {
 
   return (
     <div className="page charts-page">
+      <AccountNotice />
       <div className="strat-lead" style={{ display: 'flex', alignItems: 'center' }}>
         <CandlestickChart size={12} style={{ verticalAlign: -2, marginRight: 6 }} />
         Real-time charts for every instrument enabled in your universe

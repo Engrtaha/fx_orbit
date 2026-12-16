@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { money, signed } from '../utils/format';
-import { ArchiveNotice } from '../components/shared';
+import { AccountNotice, ArchiveNotice } from '../components/shared';
 import StrengthMeter from '../components/StrengthMeter';
 import { CorrelationPanel, ExposurePanel } from '../components/RiskPanels';
 import { Link } from 'react-router-dom';
@@ -75,6 +75,7 @@ export default function DashboardPage() {
   return (
     <div className="page dash-page">
       <ArchiveNotice />
+      <AccountNotice />
       <div className="dash-hero rise">
         <div>
           <h2 className="dash-hello">{greeting(now.getHours())}, {firstName}!</h2>

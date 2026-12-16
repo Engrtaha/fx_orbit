@@ -238,9 +238,9 @@ export function DrawingEditBar({
             title="Opens a paper trade at the market price now, with this box's stop and target distances, after your checklist">
             <ClipboardCheck size={13} /> Paper trade…
           </button>
-          <button type="button" className="draw-btn" onClick={() => setTrading({ ...selected, limit: true })}
-            title="Places a paper limit order at this box's entry price, with its stop and target. It waits on the chart and fills when the price gets there.">
-            <Hourglass size={13} /> Limit order…
+          <button type="button" className="draw-btn" onClick={() => setTrading({ ...selected, pending: true })}
+            title="Places a paper order at this box's entry price, with its stop and target: a limit order on the better side of the market, a stop order on the other. It waits on the chart and fills when the price gets there.">
+            <Hourglass size={13} /> Pending order…
           </button>
         </>
       )}

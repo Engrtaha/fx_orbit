@@ -22,7 +22,7 @@ const ReplayPage = lazy(() => import('./pages/ReplayPage'));
 import { engine } from './data/marketEngine';
 import { subscribeSettings } from './data/settings';
 import { loadLibrary } from './data/strategyBook';
-import { syncTvFeed } from './data/tvClient';
+import { shareOrders, syncTvFeed } from './data/tvClient';
 import { tickSignals, syncSignalOutcomes } from './data/signalEngine';
 import { startTradeSync } from './data/persistence';
 import { startNewsWatch } from './data/newsWatch';
@@ -91,6 +91,7 @@ function startTrading() {
   // A limit order filled or cancelled at its price: the same notice a drawing alert shows.
   engine.onOrderEvent = (text) => window.dispatchEvent(new CustomEvent(DRAWING_ALERT_EVENT, { detail: { text } }));
   const stopTradeSync = startTradeSync();
+  const stopOrderShare = shareOrders();
   const stopNewsWatch = startNewsWatch();
   const stopDrawingSync = startDrawingSync();
   const stopDrawingAlerts = startDrawingAlerts();
@@ -103,6 +104,7 @@ function startTrading() {
     unsubSettings();
     clearInterval(sigTimer);
     stopTradeSync();
+    stopOrderShare();
     stopNewsWatch();
   };
 }

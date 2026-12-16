@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, createChart } from 'lightweight-charts';
 import { ArrowDownRight, ArrowUpRight, FastForward, Pause, Play, SkipForward, X } from 'lucide-react';
-import { atrAt, engine, fmt } from '../data/marketEngine';
+import { CHART_TIMEFRAMES, atrAt, engine, fmt } from '../data/marketEngine';
 import { loadSettings } from '../data/settings';
 import { fetchBacktestBars } from '../data/tvClient';
 import { REPLAY_KEY, closeReplayTrade, openReplayTrade, replayStats, stepReplayTrade } from '../utils/replay';
 import { crosshairTime } from '../utils/time';
 import { wheelScrollsPage } from '../utils/chartWheel';
 
-const TFS = ['15m', '1H', '4H', '1D'];
 const SPEEDS = [1, 2, 5, 10];
 const LEAD_BARS = 120; // history shown before the start date
 
@@ -28,7 +27,7 @@ export default function ReplayPage() {
   const [params] = useSearchParams();
   const pairs = engine.getSnapshot();
   const [symbol, setSymbol] = useState(() => params.get('symbol') || loadSettings().defaultPair || pairs[0]?.symbol || 'EUR/USD');
-  const [tf, setTf] = useState(() => (TFS.includes(params.get('tf')) ? params.get('tf') : '1H'));
+  const [tf, setTf] = useState(() => (CHART_TIMEFRAMES.includes(params.get('tf')) ? params.get('tf') : '1H'));
   const [start, setStart] = useState(() => {
     const at = Number(params.get('at'));
     const d = at > 0 ? new Date(at) : new Date(Date.now() - 90 * 86400e3);
@@ -62,7 +61,9 @@ export default function ReplayPage() {
       setBars(candles);
       setCursor(Math.max(first, Math.min(LEAD_BARS, candles.length - 1)));
       shownRef.current = 0;
-      setStatus(`${candles.length} bars from ${source === 'dukascopy' ? 'Dukascopy' : 'TradingView'}`);
+      // Short timeframes reach back weeks, not years.
+      const late = candles[0].time > from + 86400 ? ` · this timeframe starts on ${new Date(candles[0].time * 1000).toISOString().slice(0, 10)}` : '';
+      setStatus(`${candles.length} bars from ${source === 'dukascopy' ? 'Dukascopy' : 'TradingView'}${late}`);
     } catch (err) {
       setStatus(`Could not load history: ${err.message}. The replay needs the bridge.`);
     }
@@ -167,7 +168,7 @@ export default function ReplayPage() {
           {pairs.map((p) => <option key={p.symbol}>{p.symbol}</option>)}
         </select>
         <select className="inp sm" aria-label="Timeframe" value={tf} onChange={(e) => setTf(e.target.value)}>
-          {TFS.map((t) => <option key={t}>{t}</option>)}
+          {CHART_TIMEFRAMES.map((t) => <option key={t}>{t}</option>)}
         </select>
         <input className="inp sm" type="date" aria-label="Start date" value={start} onChange={(e) => setStart(e.target.value)} />
         <button className="btn primary sm" onClick={load}>Load</button>

@@ -6,12 +6,12 @@ import { loadSettings } from '../data/settings';
 // Pre-trade checklist: the trader's own rules (Settings → Trading Preferences),
 // each ticked before a paper trade from the chart's position tool opens. Only
 // hand-placed trades pass through here; signals and armed strategies do not.
-// limit: the entry price of a limit order; null trades at the market.
-export default function ChecklistDialog({ symbol, side, plan, limit = null, onCancel, onConfirm }) {
+// pending: the entry price of a waiting order; null trades at the market.
+export default function ChecklistDialog({ symbol, side, plan, pending = null, onCancel, onConfirm }) {
   const [rules] = useState(() => loadSettings().checklist ?? []);
   const [ticked, setTicked] = useState(() => rules.map(() => false));
   const first = useRef(null);
-  const refusal = limit != null ? engine.limitRefusal(symbol, side, limit) : engine.entryRefusal(symbol, side, 'Manual');
+  const refusal = pending != null ? engine.orderRefusal(symbol, side, pending) : engine.entryRefusal(symbol, side, 'Manual');
   const ready = ticked.every(Boolean) && !refusal;
 
   useEffect(() => {
@@ -30,10 +30,10 @@ export default function ChecklistDialog({ symbol, side, plan, limit = null, onCa
           <button type="button" className="td-close" onClick={onCancel} aria-label="Close"><X size={16} /></button>
         </div>
         <p className="checklist-plan">
-          Paper {side} {symbol} {limit != null ? `limit at ${fmt(limit, engine.getState(symbol)?.decimals ?? 5)}` : 'at the market price now'} · stop {fmt(plan.slPips, 1)} pips · target {fmt(plan.tpPips, 1)} pips
+          Paper {side} {symbol} {pending != null ? `${engine.orderKind(symbol, side, pending) ?? 'order'} at ${fmt(pending, engine.getState(symbol)?.decimals ?? 5)}` : 'at the market price now'} · stop {fmt(plan.slPips, 1)} pips · target {fmt(plan.tpPips, 1)} pips
           (1:{fmt(plan.rr, 2)}) · {fmt(plan.lots, 3)} lots from your risk per trade.
-          {limit != null
-            ? ' It waits on the chart until the price gets there, and fills only while FX Orbit is open. Lots are set at the fill.'
+          {pending != null
+            ? ' It waits on the chart until the price gets there. If FX Orbit is closed at that moment, it is filled at that time and price when you open it again. Lots are set at the fill.'
             : ' The box\'s distances are used; the fill is the live price, not the drawn entry.'}
         </p>
         {rules.length ? (
@@ -56,7 +56,7 @@ export default function ChecklistDialog({ symbol, side, plan, limit = null, onCa
           <button type="button" className="btn ghost sm" onClick={onCancel}>Cancel</button>
           <button type="button" className="btn primary sm" disabled={!ready} onClick={onConfirm}
             ref={rules.length ? null : first}>
-            {limit != null ? 'Place limit order' : 'Open paper trade'}
+            {pending != null ? `Place ${engine.orderKind(symbol, side, pending) ?? ''} order` : 'Open paper trade'}
           </button>
         </div>
       </div>
