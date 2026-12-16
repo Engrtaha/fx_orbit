@@ -607,6 +607,7 @@ describe('trades are only managed on live prices', () => {
     engine.setTvLive('XAU/USD', true);
     const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 20, tpPips: 40 });
     engine.setTvLive('XAU/USD', false);
+    engine.getState('XAU/USD').lastLiveMid = null; // no feed price yet (earlier tests leave one)
     engine.getState('XAU/USD').mid += 300;
     engine.applyUniverse(['US100']);
     expect(t.exitReason).toBe('Pair disabled');

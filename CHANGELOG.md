@@ -4,6 +4,17 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-17 — No trade opens or closes at the starting price
+
+### Fixed
+
+- A 15-minute (or higher) bar marked a symbol live before the feed sent any
+  price, so signals opened or closed at the catalog's starting price (gold
+  2384 against ~3600) and booked phantom TP and SL hits; 83 such trades were
+  removed from the shared database. `lastLivePrice` now counts only a price
+  the feed sent (1m bar or tick), and a disabled pair closes at that price or
+  flat at entry, never at the starting price.
+
 ## 2026-12-17 — Results beyond ±20R left out of the statistics
 
 ### Fixed

@@ -624,3 +624,34 @@ describe('signal exits read real 1m wicks', () => {
     }
   });
 });
+
+describe('a higher-timeframe bar is not a price', () => {
+  // 24 Nov to 13 Dec: signals opened on live prices closed at the catalog seed
+  // (gold 2384 against ~3600) when a 15m bar had marked the symbol live before
+  // any 1m bar or tick arrived.
+  it('never closes a signal at the seed', async () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100' });
+    const st = engine.getState('XAU/USD');
+    for (const sig of mod.activeSignals()) if (sig.symbol === 'XAU/USD') mod.discardSignal(sig.id);
+    const keep = { tv: st.tv, declaredLive: st.declaredLive, lastLiveMid: st.lastLiveMid, liveTfs: st.liveTfs, mid: st.mid, candles: st.candlesByTf.get('15m') };
+    try {
+      Object.assign(st, { tv: true, lastLiveMid: 3600 });
+      const sig = mod.saveSignal(sigResult('XAU/USD', 'LONG', 3600, 20, 40), 'ai');
+      expect(sig).not.toBeNull();
+      // A fresh page: the feed's first message is a 15m bar; s.mid is the seed.
+      engine.setTvLive('XAU/USD', false);
+      Object.assign(st, { lastLiveMid: null, mid: 2384.55 });
+      const t = Math.floor(Date.now() / 1000 / 900) * 900;
+      engine.applyTvCandle('XAU/USD', '15m', { time: t, open: 3600, high: 3601, low: 3599, close: 3600, volume: 1 });
+      expect(st.tv).toBe(true);
+      expect(engine.lastLivePrice(st)).toBeNull();
+      await mod.tickSignals();
+      expect(mod.activeSignalFor('XAU/USD')?.id).toBe(sig.id); // still open, no exit at 2384
+      mod.discardSignal(sig.id);
+    } finally {
+      st.candlesByTf.set('15m', keep.candles);
+      delete keep.candles;
+      Object.assign(st, keep);
+    }
+  });
+});

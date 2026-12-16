@@ -280,7 +280,7 @@ class MarketEngine {
       // walk's mark is fiction, so it closes flat at entry.
       const s = this.states.get(sym);
       for (const t of this.trades) {
-        if (t.status === 'open' && t.symbol === sym) this.closeTrade(t, s.tv ? s.mid : t.entry, 'Pair disabled');
+        if (t.status === 'open' && t.symbol === sym) this.closeTrade(t, this.lastLivePrice(s) ?? t.entry, 'Pair disabled');
       }
       this.dropOrders((o) => o.symbol === sym);
       this.states.delete(sym);
@@ -416,11 +416,15 @@ class MarketEngine {
     return s.alwaysOpen ? true : !marketClosed().closed;
   }
 
+  // A price the feed sent (1m bar or tick). s.mid alone counts only when the
+  // symbol was declared live outright (setTvLive / markAllTv(true): tests and
+  // scripts standing in for the feed; the app only ever declares symbols not
+  // live). s.tv alone is not enough: a higher-timeframe bar sets it before any
+  // price arrives, while s.mid is still the catalog seed (gold 2384 against
+  // ~3600), and signals then closed at the seed.
   lastLivePrice(s) {
     if (Number.isFinite(s?.lastLiveMid) && s.lastLiveMid > 0) return s.lastLiveMid;
-    // Tests and direct feed ticks can mark a state live without a 1m history.
-    // A higher-timeframe backfill alone must not turn the seeded mid into a fill.
-    return s?.tv && s.liveTfs.size === 0 && Number.isFinite(s.mid) && s.mid > 0 ? s.mid : null;
+    return s?.tv && s.declaredLive && s.liveTfs.size === 0 && Number.isFinite(s.mid) && s.mid > 0 ? s.mid : null;
   }
 
   closeWeekendPositions(s) {
@@ -468,6 +472,7 @@ class MarketEngine {
       }
     }
     s.tv = live;
+    s.declaredLive = live;
   }
 
   // There is deliberately no sim → live "rebase" of open trades. Every position
