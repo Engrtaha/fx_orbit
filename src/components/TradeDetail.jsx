@@ -9,6 +9,7 @@ import { engine, fmt } from '../data/marketEngine';
 import { usd } from '../utils/format';
 import { contractSize, loadSettings } from '../data/settings';
 import { fetchBrokerStatus, sendBrokerOrder } from '../data/tvClient';
+import { deleteTradeForGood } from '../data/persistence';
 import { Badges } from './shared';
 import TradeReview from './TradeReview';
 import { pickTf, sliceWindow, nearestTime } from '../utils/tradeWindow';
@@ -30,6 +31,33 @@ function Cell({ k, children }) {
     <div className="td-cell">
       <div className="k">{k}</div>
       <div className="v">{children}</div>
+    </div>
+  );
+}
+
+// Deletes a closed trade for good (a phantom or a bad import), after a
+// confirmation that names it. Offered first on a trade flagged suspect.
+function DeleteTrade({ trade, onDone }) {
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (trade.status !== 'closed') return null;
+  const del = async () => {
+    const why = trade.context?.suspect ? `suspect: ${trade.context.suspect}` : 'deleted from the trade window';
+    if (!window.confirm(`Delete ${trade.id} (${trade.symbol} ${trade.side}, ${usd(trade.pnl, false)}) for good?\n\nIt leaves the balance, History and the shared database, and cannot be restored from the app.`)) return;
+    setBusy(true);
+    try {
+      await deleteTradeForGood(trade.id, why);
+      onDone();
+    } catch (err) {
+      setMsg(`Not deleted: ${err.message}`);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="td-broker">
+      {trade.context?.suspect && <span>This close was far from the market price ({trade.context.suspect}).</span>}
+      <button className="btn ghost sm" onClick={del} disabled={busy}>{busy ? 'Deleting…' : 'Delete trade'}</button>
+      {msg && <span className="dim">{msg}</span>}
     </div>
   );
 }
@@ -286,6 +314,7 @@ export default function TradeDetail({ trade, onClose, onNextReview = null }) {
         </div>
 
         <BrokerMirror trade={trade} />
+        <DeleteTrade trade={trade} onDone={onClose} />
 
         <a className="btn ghost sm td-replay" onClick={onClose}
           href={`#/replay?symbol=${encodeURIComponent(trade.symbol)}&tf=${encodeURIComponent(view.tf === '1m' || view.tf === '5m' ? '15m' : view.tf)}&at=${trade.openedAt - 3 * 86400e3}`}>

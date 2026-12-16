@@ -1,3 +1,7 @@
+# Text files are stored and checked out with LF on every machine (Windows
+# git's autocrlf otherwise rewrites them as CRLF and shows them as changed).
+* text=auto eol=lf
+
 # The shared SQLite archive: never diff it as text. Merges go through
 # scripts/merge-db.mjs (registered by `npm install` / `npm run db:merge-setup`),
 # which combines both sides' trades, headlines and deletions.

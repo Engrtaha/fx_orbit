@@ -8,7 +8,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "predev": "node scripts/check-deps.mjs && node scripts/stop.mjs",
+    "predev": "node scripts/check-deps.mjs && node scripts/stop.mjs && node scripts/check-db.mjs --warn",
     "stop": "node scripts/stop.mjs",
     "dev": "concurrently -k -n web,tv,ai -c blue,magenta,green \"npm:dev:web\" \"npm:dev:tv\" \"npm:dev:ai\"",
     "dev:web": "vite",
@@ -25,6 +25,8 @@
     "db:merge-file": "node scripts/db-export.mjs merge",
     "db:delete-trade": "node scripts/delete-trade.mjs",
     "db:check": "node scripts/check-db.mjs",
+    "db:sync": "node scripts/db-sync.mjs",
+    "whisper:setup": "node scripts/whisper-setup.mjs",
     "db:merge-setup": "node scripts/setup-git.mjs",
     "postinstall": "node scripts/setup-git.mjs"
   },

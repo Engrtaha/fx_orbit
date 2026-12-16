@@ -52,6 +52,21 @@ export async function hydrateTrades() {
   }
 }
 
+// Removes a closed trade for good: the bridge records the id (deleted_trades)
+// so no tab or merge brings it back, then this tab drops it. Throws on failure.
+export async function deleteTradeForGood(id, reason) {
+  const t = engine.getTrades().find((x) => x.id === id);
+  if (!t || t.status !== 'closed') throw new Error('only a closed trade can be deleted');
+  await fetchJson(`${bridgeUrl()}/api/trades/delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, reason }),
+  });
+  engine.trades = engine.trades.filter((x) => x.id !== id);
+  engine.tradesVersion += 1;
+  engine.emit();
+}
+
 let syncing = false;
 
 export async function syncTrades() {

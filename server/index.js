@@ -31,7 +31,7 @@ import { brokerStatus, placeOrder } from './broker.js';
 import { cotReport, cryptoDerivs, oandaBooks, policyRates, realRateTable } from './marketData.js';
 import {
   backend, initDb, closeDb, dbStatus,
-  saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades,
+  saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades, deleteTrade,
   loadComments, saveComment, loadShots, saveShot, shotCount, saveDrawings, loadDrawings, drawingCount, saveDays, loadDays,
 } from './db/store.js';
 import { cleanDay } from '../src/utils/dayRecord.js';
@@ -1018,6 +1018,17 @@ async function handle(req, res) {
     }).filter((r) => r.updatedAt > 0);
     const stored = await saveDays(rows);
     return json(res, stored == null ? 503 : 200, { ok: stored != null, stored: stored ?? 0, accepted: rows.length });
+  }
+
+  // Removes a trade for good (the trade window's Delete): the id is recorded so
+  // no tab, and no merge from the other machine, can bring it back.
+  if (url.pathname === '/api/trades/delete' && req.method === 'POST') {
+    const body = await readJson(req);
+    const id = typeof body?.id === 'string' ? body.id.trim().slice(0, 64) : '';
+    if (!id) return json(res, 400, { ok: false, error: 'expected { id, reason }' });
+    const reason = typeof body.reason === 'string' ? body.reason.slice(0, 200) : null;
+    const removed = await deleteTrade(id, reason);
+    return json(res, removed == null ? 503 : 200, { ok: removed != null, removed: !!removed });
   }
 
   if (url.pathname === '/api/trades' && req.method === 'POST') {

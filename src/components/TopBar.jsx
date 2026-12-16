@@ -29,7 +29,10 @@ export default function TopBar({ eyebrow = 'FxOrbit Terminal', title = 'Market A
 
   // The badge used to be decoration; it has to report the feed the prices
   // actually came from, otherwise a dead bridge looks like a live terminal.
-  const live = pairs.some((p) => p.tv);
+  // A higher-timeframe bar marks a pair tv before any price, so the badge asks
+  // whether a real price arrived (engine.feedStatus).
+  const waiting = pairs.filter((p) => engine.feedStatus(engine.getState(p.symbol)) !== 'live').map((p) => p.symbol);
+  const live = waiting.length < pairs.length;
   const closed = marketClosed();
   // Crypto never shuts, so the weekend close only closes the terminal when no
   // always-open instrument is enabled.
@@ -40,7 +43,7 @@ export default function TopBar({ eyebrow = 'FxOrbit Terminal', title = 'Market A
     : closed.closed
       ? `Weekend — FX and index desks hold Friday's last print until ${reopenLabel(closed.reopensAt)}; crypto pairs stream 24/7.`
       : live
-        ? `TradingView bridge is streaming quotes on ${tv.url}`
+        ? `TradingView bridge is streaming quotes on ${tv.url}${waiting.length ? ` — no fresh price yet for ${waiting.join(', ')}` : ''}`
         : tv.state === 'connecting' || tv.state === 'open'
           ? `Bridge reachable at ${tv.url} — waiting for the first candles`
           : tv.state === 'idle'

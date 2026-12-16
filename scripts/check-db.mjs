@@ -7,7 +7,8 @@
 //     against ~3600);
 //   - a result beyond ±20R on a trade this app booked (imports keep their own);
 //   - a deleted id that is back in the book; a file SQLite calls damaged.
-// Usage: node scripts/check-db.mjs [file]   (default data/fxorbit.db)
+// Usage: node scripts/check-db.mjs [file] [--warn]   (default data/fxorbit.db)
+// --warn (npm run dev runs it so): reports, but never stops the app starting.
 
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync } from 'node:fs';
@@ -40,22 +41,24 @@ export function findProblems(rows, deleted = new Set()) {
 }
 
 function main() {
-  const file = process.argv[2] || 'data/fxorbit.db';
+  const warn = process.argv.includes('--warn');
+  const file = process.argv.slice(2).find((a) => !a.startsWith('--')) || 'data/fxorbit.db';
   if (!existsSync(file)) { console.log(`${file}: no database, nothing to check.`); return 0; }
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     const integrity = db.prepare('PRAGMA integrity_check').get();
-    if (Object.values(integrity)[0] !== 'ok') { console.log(`${file}: damaged (${Object.values(integrity)[0]})`); return 1; }
+    if (Object.values(integrity)[0] !== 'ok') { console.log(`${file}: damaged (${Object.values(integrity)[0]})`); return warn ? 0 : 1; }
     const has = (name) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
     if (!has('trade_history')) { console.log(`${file}: no trades yet.`); return 0; }
     const rows = db.prepare('SELECT * FROM trade_history').all();
     const deleted = new Set(has('deleted_trades') ? db.prepare('SELECT id FROM deleted_trades').all().map((r) => r.id) : []);
     const problems = findProblems(rows, deleted);
+    if (warn && !problems.length) return 0; // quiet on a healthy start
     for (const p of problems) console.log(p);
     console.log(problems.length
-      ? `${problems.length} of ${rows.length} trades need a look. Remove a bad one with npm run db:delete-trade -- <id> "<reason>".`
+      ? `${problems.length} of ${rows.length} trades need a look. Delete one from its trade window (History), or npm run db:delete-trade -- <id> "<reason>".`
       : `${file}: ${rows.length} trades, all plausible.`);
-    return problems.length ? 1 : 0;
+    return problems.length && !warn ? 1 : 0;
   } finally {
     db.close();
   }

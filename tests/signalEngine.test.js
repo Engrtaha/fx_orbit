@@ -166,6 +166,10 @@ describe('Qwen signal adapter', () => {
   });
 });
 
+// A signal's trade is closed by the engine (its tick checks TP/SL on the live
+// price), then tickSignals hands the result to the signal: the app's order.
+const settle = async () => { engine.tick(); await mod.tickSignals(); };
+
 describe('active signal lifecycle', () => {
   beforeEach(() => {
     for (const sig of [...mod.activeSignals()]) mod.discardSignal(sig.id);
@@ -210,7 +214,7 @@ describe('active signal lifecycle', () => {
       expect(await mod.generateAiSignal('EUR/USD', '15m', null, { fast: true })).toBeNull();
 
       st.mid = plan.tp;
-      await mod.tickSignals();
+      await settle();
       expect(mod.recentOutcomes(10).find((o) => o.id === plan.id)).toMatchObject({ status: 'tp', pips: 80 });
       expect(mod.activeSignalFor('US100')).toBeNull();
     } finally {
@@ -249,7 +253,7 @@ describe('active signal lifecycle', () => {
   it('keeps a signal open while price stays between SL and TP', async () => {
     const before = mod.activeSignals().length;
     const outcomesBefore = mod.recentOutcomes(50).filter((o) => o.symbol === 'US100').length;
-    await mod.tickSignals();
+    await settle();
     expect(mod.activeSignals()).toHaveLength(before);
     expect(mod.recentOutcomes(50).filter((o) => o.symbol === 'US100')).toHaveLength(outcomesBefore);
   });
@@ -262,7 +266,7 @@ describe('active signal lifecycle', () => {
     const oldId = saved.id;
 
     st.mid = plan.tp + 10 * st.pip; // gap through take profit
-    await mod.tickSignals();
+    await settle();
 
     const hit = mod.recentOutcomes(10).find((o) => o.symbol === 'XAU/USD' && o.status === 'tp');
     expect(hit).toBeDefined();
@@ -313,11 +317,11 @@ describe('active signal lifecycle', () => {
     st.score = -2;
     const plan = sigResult('EUR/USD', 'SHORT', st.mid, 40, 60);
     const sig = mod.saveSignal(plan, 'ai');
-    sig.markedAt = Date.now() - 2 * 3600_000; // laptop asleep for two hours
+    // Laptop asleep for two hours: the engine last checked the signal's trade then.
+    engine.getTrades().find((t) => t.id === sig.id).checkedAt = Date.now() - 2 * 3600_000;
     const live = mod.activeSignalFor('EUR/USD');
-    live.markedAt = sig.markedAt;
     st.mid = plan.sl + 300 * st.pip; // price far past the stop on wake
-    await mod.tickSignals();
+    await settle();
     const hit = mod.recentOutcomes(10).find((o) => o.id === sig.id || o.symbol === 'EUR/USD' && o.status === 'sl');
     expect(hit.exitPrice).toBeCloseTo(live.sl, 6);
   });
@@ -329,7 +333,7 @@ describe('active signal lifecycle', () => {
     const oldId = mod.saveSignal(plan, 'ai').id;
 
     st.mid = plan.sl + 10 * st.pip; // gap through the stop
-    await mod.tickSignals();
+    await settle();
 
     // A stop is a market order: the 10-pip gap is lost on top of the planned 40,
     // and the short sold at the bid, so the spread is lost too.
@@ -353,7 +357,7 @@ describe('active signal lifecycle', () => {
     const tradesBefore = engine.getTrades().length;
 
     vi.setSystemTime(new Date('2026-10-10T16:00:00Z'));
-    await mod.tickSignals();
+    await settle();
 
     const hit = mod.recentOutcomes(10).find((o) => o.id === plan.id);
     expect(hit).toMatchObject({ status: 'weekend', exitPrice: exit, pips: 12 });
@@ -361,7 +365,7 @@ describe('active signal lifecycle', () => {
     expect(booked).toMatchObject({ status: 'closed', exitReason: 'Weekend Close', pips: 12, source: 'Trade Signal' });
     expect(booked.pnl).toBeGreaterThan(0);
     expect(mod.activeSignalFor('US100')).toBeNull();
-    expect(engine.getTrades()).toHaveLength(tradesBefore + 1);
+    expect(engine.getTrades()).toHaveLength(tradesBefore); // its trade was booked when the signal was saved
   });
 
   it('blocks new FX signals and generation throughout the weekend', async () => {
@@ -376,6 +380,9 @@ describe('active signal lifecycle', () => {
     vi.setSystemTime(new Date('2026-10-09T20:59:00Z'));
     const st = engine.getState('US100');
     const plan = mod.saveSignal(sigResult('US100', 'LONG', st.mid, 50, 80), 'ai');
+    // Legacy: saved before signals opened their own trade.
+    delete plan.trade;
+    engine.trades = engine.trades.filter((t) => t.id !== plan.id);
     delete plan.lastPrice;
     engine.setTvLive('US100', false);
     st.lastLiveMid = null;
@@ -383,7 +390,7 @@ describe('active signal lifecycle', () => {
     const tradesBefore = engine.getTrades().length;
 
     vi.setSystemTime(new Date('2026-10-10T16:00:00Z'));
-    await mod.tickSignals();
+    await settle();
 
     expect(mod.activeSignalFor('US100')).toBeNull();
     expect(mod.recentOutcomes(10).find((o) => o.id === plan.id)).toBeUndefined();
@@ -397,13 +404,12 @@ describe('active signal lifecycle', () => {
     const plan = mod.saveSignal(sigResult('XAU/USD', 'SHORT', st.mid, 50, 80), 'ai');
     const exit = plan.entry - 12 * st.pip;
     engine.applyTvTick('XAU/USD', { price: exit });
-    await mod.tickSignals(); // retain Friday's live mark on the signal
+    await settle(); // retain Friday's live mark on the signal
     expect(plan.lastPrice).toBe(exit);
-    engine.setTvLive('XAU/USD', false);
-    st.lastLiveMid = null;
+    engine.setTvLive('XAU/USD', false); // the engine keeps the last real price (lastLiveMid)
 
     vi.setSystemTime(new Date('2026-10-10T16:00:00Z'));
-    await mod.tickSignals();
+    await settle();
 
     const hit = mod.recentOutcomes(10).find((o) => o.id === plan.id);
     expect(hit).toMatchObject({ status: 'weekend', exitPrice: exit, pips: 12 });
@@ -420,7 +426,7 @@ describe('active signal lifecycle', () => {
     st.mid = plan.tp + st.pip;
     st.lastLiveMid = st.mid;
 
-    await mod.tickSignals();
+    await settle();
 
     const hit = mod.recentOutcomes(10).find((o) => o.id === plan.id);
     expect(hit).toMatchObject({ status: 'tp', pips: 400 });
@@ -561,12 +567,12 @@ describe('signals stay active until TP or SL', () => {
 
     vi.setSystemTime(new Date(Date.parse('2026-10-12T16:00:00Z') + 30 * 24 * 3600e3));
     s.mid = sig.entry + 7 * engine.pipFor('EUR/USD');
-    await mod.tickSignals();
+    await settle();
     expect(mod.activeSignalFor('EUR/USD')?.id).toBe(sig.id);
     expect(mod.recentOutcomes(20).find((o) => o.id === sig.id)).toBeUndefined();
 
     s.mid = sig.tp;
-    await mod.tickSignals();
+    await settle();
     const out = mod.recentOutcomes(20).find((o) => o.id === sig.id);
     expect(out.status).toBe('tp');
     expect(mod.activeSignalFor('EUR/USD')?.id).not.toBe(sig.id);
@@ -610,14 +616,13 @@ describe('signal exits read real 1m wicks', () => {
     try {
       Object.assign(st, { tv: true, lastLiveMid: 1.2, mid: 1.2, liveTfs: new Set(['1m']) });
       const sig = mod.saveSignal(sigResult('EUR/USD', 'LONG', 1.2, 20, 40), 'ai');
-      const m1 = st.candlesByTf.get('1m');
-      const t = Math.floor(Date.now() / 1000) + 60;
-      m1.push({ time: t, open: 1.2, high: sig.tp + st.pip, low: 1.2, close: 1.2, volume: 1 });
+      // The feed's 1m bar: the engine checks the signal's trade against its wick.
+      const t = (st.candlesByTf.get('1m')?.at(-1)?.time ?? Math.floor(Date.now() / 60_000) * 60) + 60; // the next minute
+      engine.applyTvCandle('EUR/USD', '1m', { time: t, open: 1.2, high: sig.tp + st.pip, low: 1.2, close: 1.2, volume: 1 });
       await mod.tickSignals();
       const hit = mod.recentOutcomes(10).find((o) => o.id === sig.id);
       expect(hit).toMatchObject({ status: 'tp', pips: 40 });
       expect(hit.exitPrice).toBeCloseTo(sig.tp, 10);
-      m1.pop();
     } finally {
       Object.assign(st, keep);
       for (const s of mod.activeSignals()) if (s.symbol === 'EUR/USD') mod.discardSignal(s.id);
@@ -645,7 +650,7 @@ describe('a higher-timeframe bar is not a price', () => {
       engine.applyTvCandle('XAU/USD', '15m', { time: t, open: 3600, high: 3601, low: 3599, close: 3600, volume: 1 });
       expect(st.tv).toBe(true);
       expect(engine.lastLivePrice(st)).toBeNull();
-      await mod.tickSignals();
+      await settle();
       expect(mod.activeSignalFor('XAU/USD')?.id).toBe(sig.id); // still open, no exit at 2384
       mod.discardSignal(sig.id);
     } finally {
@@ -653,5 +658,25 @@ describe('a higher-timeframe bar is not a price', () => {
       delete keep.candles;
       Object.assign(st, keep);
     }
+  });
+});
+
+describe('a signal is a paper trade from the start', () => {
+  it('opens one trade, counts it once, and takes its result when the engine closes it', async () => {
+    for (const sig of [...mod.activeSignals()]) mod.discardSignal(sig.id);
+    const st = engine.getState('US100');
+    const sig = mod.saveSignal(sigResult('US100', 'LONG', st.mid, 50, 80), 'ai');
+    const t = engine.getTrades().find((x) => x.id === sig.id);
+    expect(t).toMatchObject({ status: 'open', source: 'Trade Signal', side: 'BUY', entry: sig.entry, sl: sig.sl, tp: sig.tp });
+    expect(engine.openPositions().filter((p) => p.symbol === 'US100')).toHaveLength(1);
+    const booked = engine.getTrades().length;
+    engine.applyTvTick('US100', { price: sig.tp });
+    await settle();
+    expect(t).toMatchObject({ status: 'closed', exitReason: 'TP Hit' });
+    expect(mod.recentOutcomes(10).find((o) => o.id === sig.id)).toMatchObject({ status: 'tp', exitPrice: sig.tp, pips: t.pips });
+    expect(engine.getTrades().filter((x) => x.id === sig.id)).toHaveLength(1); // not booked a second time
+    expect(mod.syncSignalOutcomes()).toBe(0);
+    expect(engine.getTrades().length).toBeGreaterThanOrEqual(booked); // the next signal may have opened its own
+    for (const s of [...mod.activeSignals()]) mod.discardSignal(s.id);
   });
 });

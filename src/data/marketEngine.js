@@ -55,6 +55,9 @@ const HISTORY_RETRY_MS = 30_000;
 // and daily bars at midnight UTC.
 export const tfPeriodMs = (tf) => (TF_MINUTES[tf] ?? 1) * 60000;
 
+// engine.feedStatus as a suffix for a symbol's label (Signals picker, chart caption).
+export const FEED_NOTE = { live: '', stale: ' — no fresh price', waiting: ' — waiting for the feed' };
+
 export const barCloseIn = (tf, now = Date.now(), symbol = null) => {
   if (tf === '1W') return weekCloseAt(now, symbol) - now;
   const period = tfPeriodMs(tf);
@@ -366,6 +369,9 @@ class MarketEngine {
         }
         continue;
       }
+      // Feed down: positions still close for the weekend, at the last real price
+      // the feed sent (none: they stay open; the walk below is never a fill).
+      this.closeWeekendPositions(s);
       const stepVol = s.vol * 0.12;
       const prev = s.liveCandle.close;
       const next = Math.max(prev * (1 + (Math.random() - 0.5) * 2 * stepVol), s.pip * 10);
@@ -1381,7 +1387,8 @@ class MarketEngine {
     t.pnl = +(pnl + swapUsd).toFixed(2);
     t.exitReason = reason;
     this.tradesVersion += 1;
-    this.onTradeEvent?.('trade_closed', t);
+    // A signal's trade alerts as the signal (signalEngine sends signal_closed).
+    if (t.source !== 'Trade Signal') this.onTradeEvent?.('trade_closed', t);
     if (t.source === 'Strategy' && t.strategyId) this.forwardCheck(t.strategyId);
     if (t.source === 'AI Signal') this.autoTradeCheck(t.symbol);
   }
@@ -1480,6 +1487,37 @@ class MarketEngine {
     return t;
   }
 
+  // A saved signal is a paper trade from its first second (signalEngine.saveSignal
+  // checked the limits and priced it on the live market). The engine manages its
+  // exits like any trade's (TP, SL, weekend, missed minutes) and the signal
+  // follows it. Returns the trade, or null.
+  openSignalTrade(sig) {
+    if (!sig?.id || !this.states.get(sig.symbol) || this.trades.some((t) => t.id === sig.id)) return null;
+    const trade = {
+      id: sig.id,
+      symbol: sig.symbol,
+      side: sig.side === 'SHORT' ? 'SELL' : 'BUY',
+      lots: Number(sig.lots) || 0,
+      entry: sig.entry,
+      sl: sig.sl,
+      tp: sig.tp,
+      openedAt: Number(sig.createdAt) || this.now(),
+      openTick: this.tickCount,
+      source: 'Trade Signal',
+      strategyId: sig.strategyRules?.id ?? null,
+      status: 'open',
+      note: sig.summary || null,
+      maxHoldMs: null, // a signal is held until TP, SL, the weekend or a manual close
+      context: { ...sig.context, initialSl: sig.sl },
+    };
+    this.trades.unshift(trade);
+    this.tradesVersion += 1;
+    this.emit();
+    return trade;
+  }
+
+  // Signals saved before they opened a trade (sig.trade unset) are still booked
+  // here, as one closed trade, when they close.
   bookSignalOutcome(outcome) {
     if (!outcome?.id || this.trades.some((t) => t.id === outcome.id)) return null;
     const pips = Number(outcome.pips) || 0;

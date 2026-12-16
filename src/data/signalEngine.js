@@ -278,11 +278,13 @@ export function activeSignalFor(symbol) {
 // cannot import this module (it imports the engine), so the check is handed in.
 engine.hasActiveSignal = (symbol) => !!activeSignalFor(symbol);
 // Active signals count toward the same-currency limit like open trades do.
-engine.activeSignalSides = () => state().active.map((s) => ({ symbol: s.symbol, side: s.side }));
+// A signal with its own trade (sig.trade) is counted through that trade.
+const untraded = () => state().active.filter((s) => !s.trade);
+engine.activeSignalSides = () => untraded().map((s) => ({ symbol: s.symbol, side: s.side }));
 // Open signals as positions: for the daily loss limit (engine.dailyResult) and
 // every page that lists what is open (engine.openPositions). A signal joins the
 // trade book only when it closes (engine.bookSignalOutcome).
-engine.activeSignalPositions = () => state().active.map((s) => ({
+engine.activeSignalPositions = () => untraded().map((s) => ({
   id: s.id, symbol: s.symbol, side: s.side === 'SHORT' ? 'SELL' : 'BUY', entry: s.entry, sl: s.sl, tp: s.tp, lots: s.lots,
   status: 'open', source: 'Trade Signal', openedAt: s.createdAt, signal: true,
 }));
@@ -292,6 +294,12 @@ export function discardSignal(id) {
   const sig = st.active.find((s) => s.id === id);
   if (!sig) return null;
   st.active = st.active.filter((s) => s.id !== id);
+  // Its still-open trade goes with it: a discarded signal was never scored, so
+  // it leaves no result (and no position blocking the pair).
+  if (sig.trade && engine.trades.some((t) => t.id === id && t.status === 'open')) {
+    engine.trades = engine.trades.filter((t) => t.id !== id);
+    engine.tradesVersion += 1;
+  }
   emit();
   return sig;
 }
@@ -369,6 +377,8 @@ export function saveSignal(result, mode = 'ai') {
       tf: result.tf ?? null,
     },
   };
+  // The signal's paper trade: the engine manages its exits from here on.
+  if (engine.openSignalTrade(sig)) sig.trade = true;
   state().active = [...state().active, sig];
   emit();
   // Every new signal passes through here — the generate button and every
@@ -413,9 +423,32 @@ async function closeSignal(sig, outcome, price, { regenerate: regenerateNext = t
   return closed;
 }
 
+// The engine closed a signal's trade (TP, SL, weekend, a manual or desk close):
+// the signal takes its result and, after a TP or SL, the next one is generated.
+const STATUS_OF = { 'TP Hit': 'tp', 'SL Hit': 'sl', 'Weekend Close': 'weekend', 'Manual Close': 'manual' };
+async function finishFromTrade(sig, t, { regenerate: regenerateNext = true } = {}) {
+  const st = state();
+  if (!st.active.some((s) => s.id === sig.id)) return null;
+  const status = STATUS_OF[t.exitReason] ?? 'manual';
+  const closed = { ...sig, status, exitPrice: t.exit, pips: t.pips, closedAt: Number(t.closedAt) || Date.now() };
+  st.active = st.active.filter((s) => s.id !== sig.id);
+  st.closed = [closed, ...st.closed].slice(0, MAX_CLOSED);
+  emit();
+  void sendAlert('signal_closed', { ...closed, exit: t.exit, pnl: t.pnl, exitReason: t.exitReason });
+  if (regenerateNext && (status === 'tp' || status === 'sl') && !symbolMarketClosed(sig.symbol).closed) await regenerate(sig);
+  return closed;
+}
+
+const tradeOf = (sig) => engine.getTrades().find((t) => t.id === sig.id) ?? null;
+
 export async function closeSignalManually(id) {
   const sig = state().active.find((s) => s.id === id);
   if (!sig) return null;
+  if (sig.trade) {
+    const t = tradeOf(sig);
+    if (t?.status === 'open' && !engine.closeTradeManually(t)) return null; // no live price
+    return t?.status === 'closed' ? finishFromTrade(sig, t, { regenerate: false }) : null;
+  }
   const s = engine.getState(sig.symbol);
   const price = engine.lastLivePrice(s) ?? (finite(sig.lastPrice) ? sig.lastPrice : null);
   if (price == null) return null;
@@ -432,6 +465,17 @@ export async function tickSignals() {
     for (const sig of [...state().active]) {
       const s = engine.getState(sig.symbol);
       const livePrice = engine.lastLivePrice(s);
+      if (sig.trade) {
+        const t = tradeOf(sig);
+        if (t?.status === 'closed') await finishFromTrade(sig, t);
+        else if (!t && engine.bookReady !== false) discardSignal(sig.id); // its trade is gone: nothing to follow
+        else if (livePrice != null && sig.lastPrice !== livePrice) {
+          sig.lastPrice = livePrice; // the progress bar's mark; exits are the engine's
+          sig.markedAt = Date.now();
+          marksChanged = true;
+        }
+        continue;
+      }
       const price = livePrice ?? (finite(sig.lastPrice) ? sig.lastPrice : null);
       if (price == null) {
         // A disabled pair can leave a legacy FX signal with no cached mark. It

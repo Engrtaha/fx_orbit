@@ -4,6 +4,33 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-17 — Signals are trades; one-command database sync
+
+### Changed
+
+- A saved signal opens its paper trade at once. The engine manages its exits
+  like any trade's (TP, SL, weekend, minutes missed while the app was closed)
+  and the signal takes the result; the separate signal exit code now serves
+  only signals saved before this change.
+- Open positions close for the weekend at the last real price even with the
+  feed down (they used to stay open; signals already did this).
+- The top bar's LIVE badge needs a real price, and its tooltip and the chart
+  caption name pairs still waiting for the feed.
+- The macOS (WebKit) browser tests also run on pushes that change the page.
+
+### Added
+
+- `npm run db:sync`: commits this machine's database, pulls and merges the
+  other's row by row, checks it and pushes.
+- Delete in a closed trade's window, recorded so it cannot come back.
+- `npm run dev` warns about phantom-shaped trades on start (`db:check --warn`).
+- `npm run whisper:setup`: installs local dictation and checks it works.
+
+### Fixed
+
+- `package-lock.json` showed as changed on Windows from line endings alone
+  (`.gitattributes`: `* text=auto eol=lf`); `.serena/` is ignored.
+
 ## 2026-12-17 — Guards on the shared trade book
 
 ### Added

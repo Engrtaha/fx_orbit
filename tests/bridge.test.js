@@ -83,6 +83,16 @@ describe.skipIf(!vendorBuilt)('bridge process', () => {
     expect((await post('shots', { data: 'data:image/jpeg;base64,AAAA' })).status).toBe(409); // three per trade
   });
 
+  it('deletes a trade for good: a stale tab cannot send it back', async () => {
+    const t = { id: 'T-DEL', symbol: 'XAU/USD', side: 'BUY', status: 'closed', lots: 0.01, entry: 3000, sl: 2990, exit: 2384, pnl: -6, openedAt: 1, closedAt: 2 };
+    const post = (path, body) => req(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    await post('/api/trades', { trades: [t] });
+    expect((await post('/api/trades/delete', {})).status).toBe(400);
+    expect((await post('/api/trades/delete', { id: 'T-DEL', reason: 'phantom' })).body).toMatchObject({ ok: true, removed: true });
+    await post('/api/trades', { trades: [t] }); // the stale tab
+    expect((await req('/api/trades?limit=50')).body.trades.some((x) => x.id === 'T-DEL')).toBe(false);
+  });
+
   it('shares drawings: newer rows win, deletes travel, bad rows are dropped', async () => {
     const post = (drawings) => req('/api/drawings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ drawings }) });
     const line = { id: 'D-BRIDGE', symbol: 'EUR/USD', type: 'trendline', points: [{ time: 1, price: 1.1 }, { time: 2, price: 1.2 }], createdAt: 1, updatedAt: 100 };

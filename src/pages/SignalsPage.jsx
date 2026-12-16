@@ -6,7 +6,7 @@ import {
   X, RefreshCw, Pause, Play, Check,
 } from 'lucide-react';
 import {
-  engine, fmt, marketClosed, symbolMarketClosed, reopenLabel, TIMEFRAMES,
+  engine, fmt, marketClosed, symbolMarketClosed, reopenLabel, TIMEFRAMES, FEED_NOTE,
 } from '../data/marketEngine';
 import { AccountNotice } from '../components/shared';
 import PendingOrders from '../components/PendingOrders';
@@ -51,9 +51,6 @@ const strategyRulesFor = (d) => {
   };
 };
 
-// The instrument picker says when a pair has no real price to trade on.
-const FEED_NOTE = { live: '', stale: ' — no fresh price', waiting: ' — waiting for the feed' };
-
 export default function SignalsPage() {
   const [pairs, setPairs] = useState(() => engine.getSnapshot());
   const [settings, setSettings] = useState(() => loadSettings());
@@ -77,7 +74,8 @@ export default function SignalsPage() {
   useEffect(() => subscribeSignals(() => setSigV((v) => v + 1)), []);
 
   const liveSigs = activeSignals();
-  const openTrades = engine.getTrades().filter((t) => t.status === 'open');
+  // A live signal's own trade is shown once, in the signals panel below.
+  const openTrades = engine.getTrades().filter((t) => t.status === 'open' && !liveSigs.some((s) => s.id === t.id));
   const outcomes = recentOutcomes(6);
   const paused = isTradingPaused();
 

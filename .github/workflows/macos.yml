@@ -1,12 +1,28 @@
 name: macOS
 
-# The browser tests in WebKit (Safari's engine) on macOS: once a day rather than
-# on every push, as a Mac runner can take 10+ minutes to be free. Run it by hand
-# (Actions → macOS → Run workflow) after a change to scrolling or layout.
+# The browser tests in WebKit (Safari's engine) on macOS, where the student
+# trades: on every push that touches the page (a Mac runner can take 10+ minutes
+# to be free, so server-only and docs pushes skip it), and once a day.
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'e2e/**'
+      - 'index.html'
+      - 'public/**'
+      - 'vite.config.*'
+      - 'playwright.config.*'
+      - 'package.json'
+      - 'package-lock.json'
   schedule:
     - cron: '17 1 * * *' # 01:17 UTC
   workflow_dispatch:
+
+# A newer push makes the older Mac run pointless.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

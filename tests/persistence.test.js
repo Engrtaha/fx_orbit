@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { engine } from '../src/data/marketEngine';
-import { hydrateTrades, isArchiveLoaded, startTradeSync, syncTrades } from '../src/data/persistence';
+import { deleteTradeForGood, hydrateTrades, isArchiveLoaded, startTradeSync, syncTrades } from '../src/data/persistence';
 
-const json = (body) => new Response(JSON.stringify(body), {
-  status: 200,
+const json = (body, status = 200) => new Response(JSON.stringify(body), {
+  status,
   headers: { 'Content-Type': 'application/json' },
 });
 
@@ -91,6 +91,28 @@ describe('trade versions', () => {
     engine.setJournal(engine.getTrades()[0], { notes: 'late entry' });
     await syncTrades();
     expect(posts[1].trades[0].updatedAt).toBeGreaterThan(5000);
+    engine.trades = [];
+  });
+});
+
+describe('delete for good', () => {
+  it('asks the bridge, then drops the trade; refuses an open one', async () => {
+    engine.trades = [];
+    engine.loadTrades([
+      { id: 'T-D1', symbol: 'XAU/USD', side: 'BUY', status: 'closed', lots: 0.1, entry: 3000, exit: 2384, pips: -6160, pnl: -616, openedAt: 1, closedAt: 2 },
+      { id: 'T-D2', symbol: 'XAU/USD', side: 'BUY', status: 'open', lots: 0.1, entry: 3000, openedAt: 3 },
+    ]);
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => { calls.push([url, JSON.parse(opts.body)]); return json({ ok: true, removed: true }); }));
+    await deleteTradeForGood('T-D1', 'phantom');
+    expect(calls[0][0]).toMatch(/\/api\/trades\/delete$/);
+    expect(calls[0][1]).toEqual({ id: 'T-D1', reason: 'phantom' });
+    expect(engine.getTrades().map((t) => t.id)).toEqual(['T-D2']);
+    await expect(deleteTradeForGood('T-D2', 'x')).rejects.toThrow(/closed/);
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ok: false, error: 'database down' }, 503)));
+    engine.loadTrades([{ id: 'T-D3', symbol: 'XAU/USD', side: 'BUY', status: 'closed', lots: 0.1, entry: 1, exit: 2, openedAt: 4, closedAt: 5 }]);
+    await expect(deleteTradeForGood('T-D3', 'x')).rejects.toThrow('database down');
+    expect(engine.getTrades().some((t) => t.id === 'T-D3')).toBe(true); // kept when the bridge refused
     engine.trades = [];
   });
 });

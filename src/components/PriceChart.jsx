@@ -10,7 +10,7 @@ import {
   Anchor, Footprints, Waves, Undo2, Trash2, Keyboard, Sun, Moon, Sparkles, Rows3, List, Camera, Redo2, ChartCandlestick, FileCode,
 } from 'lucide-react';
 import {
-  TIMEFRAMES, backtestReversals, barCloseIn, engine, findReversals, fmt, symbolMarketClosed, tfPeriodMs, volatilityPips,
+  TIMEFRAMES, backtestReversals, barCloseIn, engine, findReversals, fmt, symbolMarketClosed, tfPeriodMs, volatilityPips, FEED_NOTE,
 } from '../data/marketEngine';
 import { money } from '../utils/format';
 import { loadSettings, saveSettings, subscribeSettings } from '../data/settings';
@@ -1132,7 +1132,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
           letterSpacing: '0.1em', textTransform: 'uppercase',
         }}>
           <Activity size={11} />
-          {symbol} · {tf}{!compact && <> · Volatility {fmt(volatilityPips(pair), 1)} pips</>}
+          {symbol} · {tf}{FEED_NOTE[engine.feedStatus(engine.getState(symbol))]}{!compact && <> · Volatility {fmt(volatilityPips(pair), 1)} pips</>}
           {!compact && <>{' · '}{reversals ? `${reversals} reversal${reversals === 1 ? '' : 's'} marked (SWP sweep · RSI exhaustion)` : 'no reversals in view'}</>}
         </div>
         {simulated && (

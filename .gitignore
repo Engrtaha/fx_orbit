@@ -37,3 +37,5 @@ telegram features checking.pdf
 
 # npm run db:export copies (local backups, not shared)
 backups/
+# Serena (code assistant) project cache
+.serena/

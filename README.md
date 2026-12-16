@@ -58,9 +58,12 @@ machine instead. Same library as the headline model; the model
 (`Xenova/whisper-base`, multilingual, about 80 MB) downloads on first use:
 
 ```bash
-npm i --no-save @huggingface/transformers   # per machine; npm ci removes it
+npm run whisper:setup        # per machine: installs the library (~460 MB), downloads the model, checks it
 FXORBIT_WHISPER=1 npm run dev
 ```
+
+The library is not saved to `package.json`, so `npm ci`, a fresh clone or an
+`npm install` removes it; run `npm run whisper:setup` again then.
 
 `/api/status` reports `whisper.ready`. The first clip after a start can take a
 while; later ones take a few seconds.
@@ -457,6 +460,12 @@ If you pull while the app is running, reload the browser page afterwards. The pa
 keeps its own copy of the trade book and would save that copy back over what you
 pulled. Trade ids are `T-` + time + random, so two machines never mint the same id.
 The news archive keeps the newest 5000 items.
+
+**Keep two machines the same:** `npm run db:sync` on either one commits its
+`data/fxorbit.db` (that file only), pulls and merges the other side's row by row,
+checks the result and pushes it. Run it on both machines, one after the other,
+and both hold every trade. It needs push access to the repository; without it,
+hand the file over as below.
 
 A copy to keep or to hand over without git: `npm run db:export` writes a
 consistent copy to `backups/fxorbit-YYYYMMDD-HHMM.db` (safe while the bridge
