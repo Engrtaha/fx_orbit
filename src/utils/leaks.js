@@ -9,7 +9,7 @@
 // Many groups are compared, so a "likely" leak can still be chance; "solid"
 // (Welch t at or beyond -2) is the one to act on.
 
-import { GROUPINGS, tradeR } from './tradeStats.js';
+import { GROUPINGS, R_MAX, rOutliers, statR } from './tradeStats.js';
 
 export const LEAK_MIN = 20;       // trades in a group before it can be a leak
 export const FRESH_MIN = 10;      // trades in the last 30 days for a new leak
@@ -78,8 +78,8 @@ const publicLeak = ({ members, ...leak }) => ({ ...leak, confidence: confidenceO
 export function findLeaks(trades, { now = Date.now() } = {}) {
   const items = (trades ?? [])
     .filter((t) => t?.status === 'closed')
-    .map((t) => ({ t, r: tradeR(t) }))
-    .filter((it) => it.r != null && Number.isFinite(it.r));
+    .map((t) => ({ t, r: statR(t) }))
+    .filter((it) => it.r != null);
   const leaks = [];
   let pool = items;
   while (leaks.length < MAX_LEAKS) {
@@ -108,7 +108,7 @@ export function findLeaks(trades, { now = Date.now() } = {}) {
     }
   }
   fresh.sort((a, b) => a.avgR * a.n - b.avgR * b.n);
-  return { leaks, fresh: fresh.slice(0, 3), count: items.length };
+  return { leaks, fresh: fresh.slice(0, 3), count: items.length, outliers: rOutliers(trades) };
 }
 
 // The first SOLID leak a would-be trade falls in, or null. probe: the trade as
@@ -121,7 +121,7 @@ const r2 = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
 export const leakLine = (l) => `${l.label} ${l.key}: ${l.n} trades averaging ${r2(l.avgR)} against ${r2(l.restAvgR)} for the rest`;
 
 // Plain text for the MCP server and anything else that reads words.
-export function leaksText({ leaks, fresh, count }) {
+export function leaksText({ leaks, fresh, count, outliers = 0 }) {
   if (count < LEAK_MIN) return `Only ${count} closed trades with a stop; the leak finder needs groups of ${LEAK_MIN}.`;
   const lines = leaks.length
     ? leaks.map((l, i) => `${i + 1}. ${l.label} = ${l.key}: ${l.n} trades, average ${r2(l.avgR)} against ${r2(l.restAvgR)} for the rest`
@@ -131,6 +131,7 @@ export function leaksText({ leaks, fresh, count }) {
     lines.push(`New in the last ${FRESH_DAYS} days: ${f.label} = ${f.key}, ${f.n} trades averaging ${r2(f.avgR)}`
       + (f.prevAvgR == null ? ' (not traded before).' : ` (before: ${r2(f.prevAvgR)} over ${f.prevN}).`));
   }
+  if (outliers) lines.push(`${outliers} trade${outliers === 1 ? '' : 's'} with a result beyond ±${R_MAX}R (a stop recorded almost at the entry) left out.`);
   lines.push('Many groups are compared, so a "likely" leak can be chance; "solid" ones are worth acting on.');
   return lines.join('\n');
 }

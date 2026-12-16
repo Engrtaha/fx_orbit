@@ -14,6 +14,18 @@ export function tradeR(t) {
   return ((Number(t.exit) - Number(t.entry)) * dir) / risk + (Number(t.context?.swapR) || 0);
 }
 
+// A stop recorded a hair from the entry (moved to breakeven and saved as the
+// first stop, or an import without the real one) makes R explode: one such
+// trade outweighs hundreds. Statistics leave out results beyond ±R_MAX; the
+// trade's own R (detail, export) is still shown as it is.
+export const R_MAX = 20;
+export function statR(t) {
+  const r = tradeR(t);
+  return r != null && Number.isFinite(r) && Math.abs(r) <= R_MAX ? r : null;
+}
+// Closed trades left out of the R statistics for an unbelievable R.
+export const rOutliers = (trades) => (trades ?? []).filter((t) => t?.status === 'closed' && tradeR(t) != null && statR(t) == null).length;
+
 const NOT_RECORDED = 'Not recorded';
 const NOT_TAGGED = 'Not journaled';
 // A |bias| below this is too faint to call a direction.
@@ -100,7 +112,7 @@ export function breakdown(trades, grouping = 'source') {
   const groups = new Map();
   for (const t of trades ?? []) {
     if (t?.status !== 'closed') continue;
-    const r = tradeR(t);
+    const r = statR(t);
     for (const k of [].concat(keyOf(t))) {
       const g = groups.get(k) ?? { key: k, count: 0, wins: 0, pnl: 0, rs: [] };
       g.count += 1;
@@ -129,7 +141,7 @@ export function breakdown(trades, grouping = 'source') {
 // made, and the longest run of losses — the streak an account must survive.
 export function journalStats(trades) {
   const closed = (trades ?? []).filter((t) => t?.status === 'closed').sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0));
-  const rs = closed.map(tradeR).filter((r) => r != null);
+  const rs = closed.map(statR).filter((r) => r != null);
   const wins = rs.filter((r) => r > 0);
   const losses = rs.filter((r) => r <= 0);
   const avgWinR = wins.length ? wins.reduce((a, r) => a + r, 0) / wins.length : 0;

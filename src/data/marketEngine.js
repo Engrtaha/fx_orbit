@@ -12,7 +12,7 @@ import {
 import { backtestCovers, forwardVerdict } from './backtest';
 import { bookSetup, isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 import { nyCloseOn, swapCost } from './costs';
-import { verdictOf, tradeR } from '../utils/tradeStats';
+import { verdictOf, statR } from '../utils/tradeStats';
 import { tiltState } from '../utils/tilt';
 import { findLeaks, leakLine, leakMatching } from '../utils/leaks';
 import { patternAtEntry } from '../utils/candlePatterns';
@@ -1372,7 +1372,7 @@ class MarketEngine {
     const rs = this.accountTrades(settings)
       // No context: booked before entries were recorded, under the old sizing.
       .filter((t) => t.source === 'AI Signal' && t.symbol === symbol && t.context && (Number(t.openedAt) || 0) >= since)
-      .map(tradeR).filter((r) => r != null);
+      .map(statR).filter((r) => r != null);
     const v = verdictOf(rs);
     if (v.verdict !== 'losing') return;
     this.setAutoTrade(symbol, false);
@@ -1390,7 +1390,7 @@ class MarketEngine {
       // Only the book's own trades: a Signals-page outcome carries the active
       // strategy's id too, and must not disarm (or keep armed) this book.
       .filter((t) => t.source === 'Strategy' && t.strategyId === strategyId && t.status === 'closed' && (Number(t.openedAt) || 0) >= since)
-      .map(tradeR).filter((r) => r != null);
+      .map(statR).filter((r) => r != null);
     const verdict = forwardVerdict(st.backtest, rs);
     const disarm = st.armed && verdict.status === 'below';
     const next = {

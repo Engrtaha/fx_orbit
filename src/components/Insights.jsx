@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Gauge, SearchX } from 'lucide-react';
 import { loadSettings, saveSettings } from '../data/settings';
 import { LEAK_MIN } from '../utils/leaks';
+import { R_MAX } from '../utils/tradeStats';
 import { EDGE_MIN, EDGE_PARTS } from '../utils/edgeScore';
 
 const r2 = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`;
@@ -45,6 +46,12 @@ export function LeakFinder({ out, onShow }) {
             </p>
           )}
         </>
+      )}
+      {out.outliers > 0 && (
+        <p className="dim sweep-note">
+          {out.outliers} trade{out.outliers === 1 ? '' : 's'} with a result beyond ±{R_MAX}R left out here and in the other R numbers:
+          its stop was recorded almost at the entry, so its R says nothing.
+        </p>
       )}
       <p className="dim sweep-note">
         Only things known when the trade opened (instrument, side, session, hour, setup…), so each leak is a filter you can apply before

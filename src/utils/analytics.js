@@ -4,7 +4,7 @@
 // currency strength through the day and each hour's typical range. All times
 // UTC, like the Weekly P&L panel.
 
-import { tradeR } from './tradeStats';
+import { statR } from './tradeStats';
 import { barAt } from './overlays';
 
 const FX_GROUPS = new Set(['Major', 'Cross', 'Exotic']);
@@ -42,7 +42,7 @@ export function hourWeekdayGrid(trades) {
   const grid = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => ({ sum: 0, n: 0 })));
   for (const t of trades ?? []) {
     if (t.status !== 'closed') continue;
-    const r = tradeR(t);
+    const r = statR(t);
     const at = Number(t.openedAt);
     if (r == null || !Number.isFinite(at)) continue;
     const d = new Date(at);

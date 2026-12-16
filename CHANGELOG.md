@@ -4,6 +4,17 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-17 — Results beyond ±20R left out of the statistics
+
+### Fixed
+
+- A stop recorded a hair from the entry made one trade read as hundreds of R,
+  and a few such trades decided the leak finder and leak guard (a Mac showed
+  buys "averaging -33.88R"). Leaks, *What works*, journal numbers, the day
+  journal, the hour grid and auto-trade records now leave out results beyond
+  ±20R (`statR`, `R_MAX`) and say how many were left out. The trade's own R
+  and the export are unchanged.
+
 ## 2026-12-17 — Pine Script, candle patterns, real rates, calendar file, local dictation
 
 ### Added

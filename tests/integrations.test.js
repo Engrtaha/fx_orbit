@@ -192,3 +192,21 @@ describe('local dictation', () => {
     expect((await transcribe(Buffer.from(new Float32Array([NaN]).buffer))).code).toBe(400);
   });
 });
+
+describe('results beyond ±20R', () => {
+  it('stay out of the R statistics and are counted', async () => {
+    const { R_MAX, breakdown, rOutliers, statR, tradeR } = await import('../src/utils/tradeStats.js');
+    const { findLeaks } = await import('../src/utils/leaks.js');
+    // A stop 0.00001 from the entry: a 50-pip loss reads as -500R.
+    const broken = { id: 'x', status: 'closed', symbol: 'EUR/USD', side: 'BUY', entry: 1.1, sl: 1.09999, exit: 1.095, pnl: -50 };
+    expect(tradeR(broken)).toBeCloseTo(-500, 0);
+    expect(statR(broken)).toBeNull();
+    expect(statR({ ...broken, sl: 1.095 })).toBeCloseTo(-1, 5);
+    expect(R_MAX).toBe(20);
+    const fair = Array.from({ length: 30 }, (_, i) => ({ id: `f${i}`, status: 'closed', symbol: 'EUR/USD', side: i % 2 ? 'SELL' : 'BUY', entry: 1.1, sl: i % 2 ? 1.101 : 1.099, exit: 1.1, pnl: 0, closedAt: 1 }));
+    expect(rOutliers([...fair, broken])).toBe(1);
+    expect(breakdown([...fair, broken], 'side').find((g) => g.key === 'Buy')).toMatchObject({ count: 16, avgR: 0 });
+    const out = findLeaks([...fair, broken]);
+    expect(out).toMatchObject({ count: 30, outliers: 1 });
+  });
+});

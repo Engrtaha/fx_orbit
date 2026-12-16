@@ -3,7 +3,7 @@
 // trades closed that day, and what the missed trades would have made. Only days
 // that have a journal record and at least one closed trade are compared.
 
-import { tradeR } from './tradeStats.js';
+import { statR } from './tradeStats.js';
 import { localDay } from './dayRecord.js';
 
 export const INSIGHT_MIN_DAYS = 5; // per side before the comparison is shown
@@ -31,7 +31,7 @@ export function dayInsights(trades, days, routine) {
     const d = byDay.get(k) ?? { n: 0, pnl: 0, r: 0, rn: 0 };
     d.n += 1;
     d.pnl += Number(t.pnl) || 0;
-    const r = tradeR(t);
+    const r = statR(t);
     if (r != null) { d.r += r; d.rn += 1; }
     byDay.set(k, d);
   }

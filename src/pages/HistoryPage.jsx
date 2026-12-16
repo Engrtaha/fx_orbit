@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { timeAgo } from '../utils/time';
 import { TrendingUp, Percent, Layers, Activity, Sigma, Lightbulb, BarChart3, Crosshair, CalendarDays, Clock } from 'lucide-react';
-import { GROUPINGS, VERDICT_MIN, breakdown, equitySeries, journalStats, needsReview, rBuckets, tradeR } from '../utils/tradeStats';
+import { GROUPINGS, VERDICT_MIN, breakdown, equitySeries, journalStats, needsReview, rBuckets, statR } from '../utils/tradeStats';
 import { EquityChart, ExcursionScatter, RHistogram } from '../components/TradeCharts';
 import { HourGrid, PnlCalendar } from '../components/Heatmaps';
 import { engine, fmt } from '../data/marketEngine';
@@ -38,9 +38,9 @@ function accountCurve(trades) {
 // Best and worst move of each closed trade that recorded them (MFE/MAE, in R).
 function excursionDots(trades) {
   return trades
-    .filter((t) => t.status === 'closed' && Number.isFinite(t.context?.mfeR) && Number.isFinite(t.context?.maeR) && tradeR(t) != null)
+    .filter((t) => t.status === 'closed' && Number.isFinite(t.context?.mfeR) && Number.isFinite(t.context?.maeR) && statR(t) != null)
     .slice(0, 400)
-    .map((t) => ({ id: t.id, mfe: t.context.mfeR, mae: t.context.maeR, r: +tradeR(t).toFixed(2) }));
+    .map((t) => ({ id: t.id, mfe: t.context.mfeR, mae: t.context.maeR, r: +statR(t).toFixed(2) }));
 }
 
 // The win rate only means something next to the rate needed to break even at
@@ -289,7 +289,7 @@ export default function HistoryPage() {
             <span className="panel-title"><BarChart3 size={14} /> Results in R</span>
             <span className="panel-sub">a few big winners or many small ones?</span>
           </div>
-          <RHistogram buckets={rBuckets(trades.filter((t) => t.status === 'closed').map(tradeR).filter((r) => r != null))} />
+          <RHistogram buckets={rBuckets(trades.filter((t) => t.status === 'closed').map(statR).filter((r) => r != null))} />
         </section>
         <section className="panel eq-panel rise">
           <div className="panel-head">

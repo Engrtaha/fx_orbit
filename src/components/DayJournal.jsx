@@ -6,7 +6,7 @@ import { CalendarCheck, Plus, X } from 'lucide-react';
 import { DEFAULT_ROUTINE, MAX_MISSED, allDays, loadDay, localDay, saveDay, syncDays } from '../data/dayJournal';
 import { INSIGHT_MIN_DAYS, dayInsights } from '../utils/dayInsights';
 import { UNIVERSE, loadSettings, saveSettings } from '../data/settings';
-import { equitySeries, tradeR } from '../utils/tradeStats';
+import { equitySeries, statR } from '../utils/tradeStats';
 import { joinText, usd } from '../utils/format';
 import { EquityChart } from './TradeCharts';
 import MicButton from './MicButton';
@@ -52,7 +52,7 @@ export default function DayJournal({ trades }) {
     .filter((t) => t.status === 'closed' && t.source !== 'Replay' && Number(t.closedAt) > 0 && localDay(Number(t.closedAt)) === key)
     .sort((a, b) => a.closedAt - b.closedAt);
   const pnl = closed.reduce((a, t) => a + (Number(t.pnl) || 0), 0);
-  const rs = closed.map(tradeR).filter((r) => r != null);
+  const rs = closed.map(statR).filter((r) => r != null);
   const curve = equitySeries(closed.map((t) => ({ t: t.closedAt, r: Number(t.pnl) || 0 })));
   const done = routine.filter((item) => day.checks?.[item]).length;
   const ins = dayInsights(trades, { ...allDays(), [key]: day }, routine);
