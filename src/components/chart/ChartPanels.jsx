@@ -27,7 +27,7 @@ const LAYERS = [
   { key: 'killzones', label: 'Kill zones', title: 'The kill zones from the Sessions page, on New York time (1H and below)' },
   { key: 'levels', label: 'Day & week levels', title: 'Previous day high, low and close; previous week high and low' },
   { key: 'hvn', label: 'High volume nodes (HVN)', title: 'The prices where most volume traded over the bars loaded on this chart (up to five; the busiest is the point of control). FX and CFD volume is tick volume.' },
-  { key: 'walls', label: 'Market limit orders (crypto)', title: 'The biggest buy and sell orders waiting in Coinbase\'s order book within 3% of the price. Forex, metals, indices and stocks have no public order book. Waiting orders can be pulled at any time.' },
+  { key: 'walls', label: 'Market buy & sell orders', title: 'Red above the price: sellers. Green below it: buyers. Crypto: the biggest orders waiting in Coinbase\'s order book within 3% of the price (they can be pulled). Forex and metals have no public order book: the biggest sizes quoted there in the last 6 hours (Dukascopy), not orders still waiting. Indices and stocks: no free data.' },
   { key: 'fvg', label: 'Fair value gaps', title: 'Three-bar gaps; shaded until price trades back through them' },
   { key: 'stacked', label: 'Stacked imbalances', title: 'Footprint: three or more imbalance rows in a row, extended until price returns' },
   { key: 'divergence', label: 'Delta divergence', title: 'Footprint: a new high won by sellers, or a new low won by buyers' },

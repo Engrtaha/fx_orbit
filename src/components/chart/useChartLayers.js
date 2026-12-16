@@ -7,9 +7,9 @@ import {
   barAt, deltaDivergences, fairValueGaps, keyLevels, newsMarks, sessionBoxes, stackedImbalances, tradeMarkers, tradeSpans,
 } from '../../utils/overlays';
 import { calendarItems } from '../../data/newsWatch';
-import { fetchDepth } from '../../data/tvClient';
+import { OLD_BRIDGE, fetchDepth } from '../../data/tvClient';
 import { highVolumeNodes } from '../../utils/drawings';
-import { sizeText } from '../../utils/depth';
+import { sizeText, sizeUnit } from '../../utils/depth';
 import { isLiveTf } from './chartShared';
 
 // Charts in one layout share the crosshair: hover one and the others show the
@@ -72,18 +72,30 @@ export function useChartLayers({
     return () => { clearInterval(id); unsub(); refreshRef.current = () => {}; };
   }, [symbol, tf, layers, pushMarkers]);
 
-  // The biggest orders waiting in the crypto order book, through the bridge.
+  // Sellers above the price and buyers below it, through the bridge: the biggest
+  // orders waiting (crypto), or the biggest sizes quoted lately (FX and metals).
   const walls = layers.has('walls');
   useEffect(() => {
     const ov = ovRef.current;
-    const base = engine.getState(symbol)?.base;
+    const { base, group } = engine.getState(symbol) ?? {};
     ov?.set({ walls: [] });
-    if (!walls || engine.getState(symbol)?.group !== 'Crypto') return undefined;
+    if (!walls || !group || group === 'Index' || group === 'Stock') return undefined;
     let cancelled = false;
+    let told = false;
+    let nextAt = 0; // quotes change slowly: once a minute is enough, after the first that worked
     const load = async () => {
       if (!engine.getState(symbol)?.tv) { ovRef.current?.set({ walls: [] }); return; }
-      const r = await fetchDepth(symbol, { walls: 1 }).catch(() => null);
-      if (!cancelled) ovRef.current?.set({ walls: (r?.walls ?? []).map((w) => ({ ...w, label: `${sizeText(w.size)} ${base}` })) });
+      if (Date.now() < nextAt) return;
+      const r = await fetchDepth(symbol, { walls: 1 }).catch((err) => {
+        if (!cancelled && !told && err.message === OLD_BRIDGE) { told = true; setMessage(OLD_BRIDGE); }
+        return null;
+      });
+      if (cancelled || !r) return;
+      if (group !== 'Crypto') nextAt = Date.now() + 60_000;
+      const word = r.kind === 'quotes' ? 'quoted' : 'orders';
+      ovRef.current?.set({
+        walls: (r.walls ?? []).map((w) => ({ ...w, label: `${w.side === 'buy' ? 'Buy' : 'Sell'} ${word} ${sizeText(w.size)} ${sizeUnit(base)}` })),
+      });
     };
     void load();
     const id = setInterval(() => { void load(); }, 5_000);

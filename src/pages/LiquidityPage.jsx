@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ColorType, CrosshairMode, LineSeries, createChart } from 'lightweight-charts';
 import { Layers3 } from 'lucide-react';
-import { engine, fmt, symbolMarketClosed } from '../data/marketEngine';
+import { engine, fmt } from '../data/marketEngine';
 import { loadSettings } from '../data/settings';
 import { fetchDepth } from '../data/tvClient';
 import { HeatLayer, LADDER_PX } from '../components/heatLayer';
 import { wheelScrollsPage } from '../utils/chartWheel';
-import { depthTotal, heatScale, sizeText } from '../utils/depth';
+import { depthTotal, heatScale, sizeText, sizeUnit } from '../utils/depth';
 
 // Where buyers and sellers wait, as a heatmap over time (a "bookmap"). Crypto:
 // Coinbase's whole order book, recorded by the bridge while it is being
@@ -41,10 +41,7 @@ function useDepth(symbol, book) {
       if (busy) return;
       busy = true;
       try {
-        const shut = symbolMarketClosed(symbol);
-        // A closed market: the six hours before Friday's close.
-        const r = await fetchDepth(symbol, book ? { since: columns.at(-1)?.t ?? 0 }
-          : shut.closed ? { end: shut.reopensAt.getTime() - 48 * 3600e3 } : {});
+        const r = await fetchDepth(symbol, book ? { since: columns.at(-1)?.t ?? 0 } : {});
         if (cancelled) return;
         // The quotes come whole; the book comes as what is new. After a bridge
         // restart its rows can have another height: start over.
@@ -149,7 +146,7 @@ function Heatmap({ pair }) {
   const row = at ? Math.floor(hover.price / step + 1e-6) : 0;
   const hb = at?.b[row - at.blo] ?? 0;
   const ha = at?.a[row - at.alo] ?? 0;
-  const unit = base === 'XAU' || base === 'XAG' ? 'oz' : base;
+  const unit = sizeUnit(base);
   const word = book ? 'waiting' : 'quoted';
   const readout = at
     ? `${clock(at.t)} · ${fmt(row * step, decimals)} · buyers ${hb ? `${sizeText(hb)} ${unit}` : 'none'} · sellers ${ha ? `${sizeText(ha)} ${unit}` : 'none'}`
@@ -191,10 +188,10 @@ function Heatmap({ pair }) {
         )}
       </div>
 
-      <p className="liq-readout num" role="status">{error ? `The bridge says: ${error}` : readout}</p>
+      <p className="liq-readout num" role="status">{error ?? readout}</p>
       <div className="liq-map" ref={boxRef} role="img"
         aria-label={`${symbol} liquidity heatmap: size ${word} by buyers (green, below the price) and sellers (red, above it) over time`}>
-        {!columns.length && !error && <p className="liq-wait">{loading ? 'Loading the market\'s orders…' : 'Nothing recorded yet.'}</p>}
+        {!columns.length && <p className="liq-wait">{error ?? (loading ? 'Loading the market\'s orders…' : 'Nothing recorded yet.')}</p>}
       </div>
 
       {book ? (
@@ -209,17 +206,19 @@ function Heatmap({ pair }) {
         </p>
       )}
 
-      {book && walls.length > 0 && (
+      {walls.length > 0 && (
         <div className="liq-walls">
-          {[['buy', 'Biggest buyers waiting'], ['sell', 'Biggest sellers waiting']].map(([side, title]) => (
+          {(book ? [['buy', 'Biggest buy orders waiting, within 3%'], ['sell', 'Biggest sell orders waiting, within 3%']]
+            : [['buy', 'Biggest buy sizes quoted below the price, last 6 hours'], ['sell', 'Biggest sell sizes quoted above the price, last 6 hours']]).map(([side, title]) => (
             <table key={side} className="watch">
-              <caption>{title}, within 3%</caption>
-              <thead><tr><th>Price</th><th>Size</th><th>Away</th></tr></thead>
+              <caption>{title}</caption>
+              <thead><tr><th>Price</th><th>Size</th>{!book && <th>Quoted at</th>}<th>Away</th></tr></thead>
               <tbody>
                 {walls.filter((w) => w.side === side).map((w) => (
                   <tr key={w.price}>
                     <td className="num">{fmt(w.price, decimals)}</td>
                     <td className="num">{sizeText(w.size)} {unit}</td>
+                    {!book && <td className="num">{clock(w.t).replace(/:\d\d UTC/, ' UTC')}</td>}
                     <td className="num">{last ? `${(((w.price / ((last.bid + last.ask) / 2)) - 1) * 100).toFixed(2)}%` : '—'}</td>
                   </tr>
                 ))}

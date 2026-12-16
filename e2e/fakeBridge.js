@@ -53,7 +53,7 @@ function depth(symbol, since, wallsOnly) {
     });
   }
   const mid = priceAt(symbol, now);
-  const walls = book ? [{ side: 'buy', price: mid * 0.99, size: 40 }, { side: 'sell', price: mid * 1.01, size: 55 }] : [];
+  const walls = book ? [{ side: 'buy', price: mid * 0.99, size: 40 }, { side: 'sell', price: mid * 1.01, size: 55 }] : [{ side: 'buy', price: mid * 0.998, size: 300, t: now - 600 }, { side: 'sell', price: mid * 1.002, size: 250, t: now - 900 }];
   return { ok: true, kind: book ? 'book' : 'quotes', step, colSec: 2, ready: true, error: null, walls, ...(wallsOnly ? {} : { columns }) };
 }
 

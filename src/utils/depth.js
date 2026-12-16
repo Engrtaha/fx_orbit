@@ -111,6 +111,33 @@ export function quoteColumns(ticks, sec, step) {
   return out;
 }
 
+// The biggest sizes quoted over the window, up to `max` a side: buyers below
+// the price now, sellers above it, each with the moment it was quoted. Seen
+// quotes, not orders still waiting. Rows next to each other are one level.
+export function quotedWalls(columns, step, max = 3) {
+  const last = columns.at(-1);
+  if (!last) return [];
+  const side = (from, list, name, beyond) => {
+    const rows = new Map();
+    for (const c of columns) {
+      c[list].forEach((size, k) => {
+        const row = c[from] + k;
+        if (size > (rows.get(row)?.size ?? 0)) rows.set(row, { row, size, t: c.t });
+      });
+    }
+    const out = [];
+    for (const r of [...rows.values()].filter((x) => beyond(x.row)).sort((a, b) => b.size - a.size)) {
+      if (out.length === max) break;
+      if (out.every((o) => Math.abs(o.row - r.row) > 2)) out.push(r);
+    }
+    return out.map((r) => ({ side: name, price: +((r.row + 0.5) * step).toPrecision(8), size: r.size, t: r.t }));
+  };
+  return [
+    ...side('blo', 'b', 'buy', (row) => (row + 1) * step <= last.bid),
+    ...side('alo', 'a', 'sell', (row) => row * step >= last.ask),
+  ];
+}
+
 // All columns added up per price row: where most size was quoted over the window.
 export function depthTotal(columns) {
   const sum = (from, list) => {
@@ -142,6 +169,9 @@ export function heatScale(columns, hide = 50) {
 
 export const heatOf = (v, scale) => (!(v > 0) || v < scale.lo ? 0
   : Math.min(1, 0.08 + (0.92 * Math.log(v / scale.lo)) / Math.log(scale.hi / scale.lo)));
+
+// What a size counts: ounces for gold and silver, else the instrument's base.
+export const sizeUnit = (base) => (base === 'XAU' || base === 'XAG' ? 'oz' : base);
 
 // "1.8M", "12.4k", "0.053"
 export const sizeText = (v) => (v >= 1e6 ? `${+(v / 1e6).toPrecision(3)}M` : v >= 1e4 ? `${+(v / 1e3).toPrecision(3)}k`

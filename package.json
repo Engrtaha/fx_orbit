@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "concurrently -k -n web,tv,ai -c blue,magenta,green \"npm:dev:web\" \"npm:dev:tv\" \"npm:dev:ai\"",
     "dev:web": "vite",
-    "dev:tv": "node server/index.js",
+    "dev:tv": "node --watch --watch-preserve-output server/index.js",
     "dev:ai": "node scripts/dev-ollama.mjs",
     "build": "vite build",
     "lint": "oxlint",

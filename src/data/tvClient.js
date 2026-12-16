@@ -4,7 +4,7 @@
 // random walk for subscribed symbols. Higher timeframes are backfilled on
 // demand via the REST endpoint (see PriceChart).
 
-import { engine } from './marketEngine';
+import { engine, symbolMarketClosed } from './marketEngine';
 import { loadSettings } from './settings';
 import { fetchJson } from '../utils/http';
 
@@ -67,11 +67,22 @@ export async function fetchBacktestBars(baseUrl, symbol, tf, { count = 5000, dee
   return { candles: body.candles, source: body.source ?? 'tradingview', warning: body.warning ?? null };
 }
 
+export const OLD_BRIDGE = 'The data bridge is still the old version. Close every FX Orbit terminal window, then run npm run dev again.';
+
 // What is waiting in the market (the bridge's /api/depth): the crypto order
 // book, or the size quoted at the best bid and ask for FX and metals.
-export function fetchDepth(symbol, params = {}) {
-  const q = new URLSearchParams({ symbol, ...params });
-  return fetchJson(`${(loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '')}/api/depth?${q}`, { timeoutMs: 60_000 });
+export async function fetchDepth(symbol, params = {}) {
+  const shut = symbolMarketClosed(symbol);
+  // A closed market: the six hours before Friday's close.
+  const q = new URLSearchParams({ symbol, ...params, ...(shut.closed ? { end: shut.reopensAt.getTime() - 48 * 3600e3 } : {}) });
+  try {
+    return await fetchJson(`${(loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '')}/api/depth?${q}`, { timeoutMs: 60_000 });
+  } catch (err) {
+    // The bridge's answer to a route it does not know: it was started before an update.
+    if (err.message === 'not found') throw new Error(OLD_BRIDGE);
+    if (err instanceof TypeError) throw new Error('The bridge is not running. Start FX Orbit with npm run dev.');
+    throw err;
+  }
 }
 
 // High-impact calendar releases the bridge has archived (oldest first), for a

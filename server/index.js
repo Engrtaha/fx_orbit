@@ -30,7 +30,7 @@ import {
   loadComments, saveComment, loadShots, saveShot, shotCount, saveDrawings, loadDrawings, drawingCount,
 } from './db/store.js';
 import { cleanDrawing, footprintFromTicks, niceStep } from '../src/utils/drawings.js';
-import { quoteColumns } from '../src/utils/depth.js';
+import { quoteColumns, quotedWalls } from '../src/utils/depth.js';
 
 const PORT = Number(process.env.TV_PORT || 5178);
 // '::' = dual-stack, so ws://localhost and ws://127.0.0.1 both resolve
@@ -728,7 +728,11 @@ async function handle(req, res) {
       for (const x of ticks) { if (x.bid < lo) lo = x.bid; if (x.ask > hi) hi = x.ask; }
       const step = niceStep((hi - lo) / 60); // a price sits on a few rows, so cells have to be tall to read
       if (!step) return json(res, 502, { ok: false, error: `no quotes for ${symbol} in this window` });
-      return json(res, 200, { ok: true, kind: 'quotes', source: 'dukascopy', step, colSec: 120, ready: true, walls: [], columns: quoteColumns(ticks, 120, step) });
+      const columns = quoteColumns(ticks, 120, step);
+      return json(res, 200, {
+        ok: true, kind: 'quotes', source: 'dukascopy', step, colSec: 120, ready: true, walls: quotedWalls(columns, step),
+        ...(url.searchParams.get('walls') === '1' ? {} : { columns }),
+      });
     } catch (err) {
       return json(res, 502, { ok: false, error: String(err?.message ?? err).slice(0, 200) });
     }

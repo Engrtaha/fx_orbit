@@ -4,6 +4,20 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-16 (night) — Buyers and sellers on forex charts, bridge restarts itself
+
+### Added
+
+- Forex and metal charts show the biggest sizes quoted in the last 6 hours: sellers
+  red above the price, buyers green below it, like the waiting orders on crypto. The
+  Liquidity page lists them with the time.
+
+### Changed
+
+- `npm run dev` restarts the bridge when its files change, so a pull no longer leaves
+  the old bridge running behind a new page.
+- The Liquidity page says when the bridge is old or not running, and what to do.
+
 ## 2026-12-16 (evening) — Liquidity page, limit orders, more timeframes
 
 ### Added

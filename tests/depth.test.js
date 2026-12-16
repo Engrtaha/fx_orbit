@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bookColumn, bookStep, depthTotal, heatOf, heatScale, quoteColumns, restingWalls, sizeText, tickOf } from '../src/utils/depth.js';
+import { bookColumn, bookStep, depthTotal, heatOf, heatScale, quoteColumns, quotedWalls, restingWalls, sizeText, tickOf } from '../src/utils/depth.js';
 import { BookRecorder, bookProduct, orderBook, stopOrderBooks } from '../server/orderBook.js';
 
 const book = (rows) => new Map(rows);
@@ -42,6 +42,19 @@ describe('order book columns', () => {
     expect(out).toHaveLength(2);
     expect(out[0]).toMatchObject({ t: 0, blo: 10, b: [3, 0, 1], alo: 11, a: [5, 0, 1], bid: 12, ask: 13 });
     expect(out[1].t).toBe(30);
+  });
+
+  it('picks the biggest quoted sizes: buyers below the price, sellers above, not neighbours', () => {
+    const cols = [
+      { t: 0, blo: 10, b: [1, 2, 50, 40, 1, 1, 1, 30], alo: 20, a: [5, 60, 1, 1, 1, 9], bid: 17, ask: 20 },
+      { t: 120, blo: 15, b: [3, 90], alo: 17, a: [80, 2], bid: 16.5, ask: 17.5 }, // the price now
+    ];
+    expect(quotedWalls(cols, 1)).toEqual([
+      // 90 at row 16 is where the price stands, 40 is beside the 50
+      { side: 'buy', price: 12.5, size: 50, t: 0 }, { side: 'buy', price: 15.5, size: 3, t: 120 },
+      { side: 'sell', price: 21.5, size: 60, t: 0 }, { side: 'sell', price: 25.5, size: 9, t: 0 }, { side: 'sell', price: 18.5, size: 2, t: 120 },
+    ]);
+    expect(quotedWalls([], 1)).toEqual([]);
   });
 
   it('colours by size on a log scale and hides the small ones', () => {

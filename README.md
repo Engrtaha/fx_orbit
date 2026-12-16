@@ -184,9 +184,10 @@ server-side.
   pair's currencies (past week and the days ahead), Tokyo/London/New York
   session boxes and the kill zones (1H and below), previous day high/low/close
   and previous week high/low, high volume nodes (HVN: up to five prices where
-  most volume traded over the bars loaded, the busiest being the POC), the biggest
-  limit orders waiting in the crypto order book (up to three a side within 3% of
-  the price), and fair value gaps (shaded until filled). With
+  most volume traded over the bars loaded, the busiest being the POC), the market's
+  buyers (green, below the price) and sellers (red, above it): for crypto the biggest
+  orders waiting in the book within 3%, for forex and metals the biggest sizes
+  quoted there in the last 6 hours (up to three a side), and fair value gaps (shaded until filled). With
   the footprint on, stacked imbalances (three or more imbalance rows in a row,
   extended until price returns) and delta divergence (a new high won by
   sellers, a new low won by buyers). News shows on any bars; the rest needs real

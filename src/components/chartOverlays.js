@@ -30,7 +30,7 @@ export class OverlayPrimitive {
     this.fvgs = [];
     this.levels = [];
     this.hvns = []; // utils/drawings.js highVolumeNodes
-    this.walls = []; // biggest resting orders (utils/depth.js restingWalls)
+    this.walls = []; // biggest orders waiting or sizes quoted (utils/depth.js)
     this.trades = [];
     this.news = [];
     this.theme = 'dark';
@@ -159,8 +159,8 @@ export class OverlayPrimitive {
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
     };
-    const tag = (lx, ly, label, color) => {
-      ctx.fillStyle = pal.tag;
+    const tag = (lx, ly, label, color, back = pal.tag) => {
+      ctx.fillStyle = back;
       ctx.fillRect(lx, ly - 7, ctx.measureText(label).width + 8, 14);
       ctx.fillStyle = color;
       ctx.fillText(label, lx + 4, ly + 3);
@@ -171,7 +171,7 @@ export class OverlayPrimitive {
       hline(ly, pal.hvn, [], k ? 0.5 : 0.85);
       tag(6, ly - 8, `${k ? 'HVN' : 'HVN · POC'} ${fmt.format(n.price)}`, pal.hvn);
     });
-    // The biggest orders waiting in the market's book: thicker for bigger.
+    // Sellers (red) above the price, buyers (green) below it: thicker for bigger.
     const most = Math.max(...this.walls.map((w) => w.size), 0);
     let labelY = -Infinity; // labels 15 px apart, top to bottom, drawn over every line
     const labels = [];
@@ -183,9 +183,9 @@ export class OverlayPrimitive {
       hline(ly, color, [8, 4], 0.7);
       ctx.lineWidth = 1;
       labelY = Math.max(ly, labelY + 15);
-      labels.push([labelY, `${w.side === 'buy' ? 'Buyers' : 'Sellers'} ${w.label} at ${fmt.format(w.price)}`]);
+      labels.push([labelY, `${w.label} at ${fmt.format(w.price)}`, color]);
     }
-    for (const [ly, label] of labels) tag(size.width * 0.38, ly, label, pal.ink);
+    for (const [ly, label, color] of labels) tag(size.width * 0.38, ly, label, '#06121f', color);
     // Trades: stop and target from entry to exit (or now), and a line from the
     // fill to the exit, green for a win and red for a loss.
     for (const t of this.trades) {

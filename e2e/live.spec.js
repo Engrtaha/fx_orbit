@@ -144,8 +144,9 @@ test('volume profile: value area high and low, HVN and the share can be set and 
   await page.keyboard.press('v');
   await click(0.3, 0.3);
   await click(0.6, 0.5);
-  await painted(page);
-  await click(0.45, 0.4);
+  // From the list: where the profile sits depends on the test prices, which move with the clock.
+  await page.getByRole('button', { name: 'Drawings list' }).click();
+  await page.locator('.draw-list .dl-name').click();
   const edit = page.locator('.draw-edit');
   await expect(edit).toContainText('Volume profile');
   await expect(edit.getByRole('checkbox', { name: 'VAH' })).toBeChecked();
@@ -223,6 +224,11 @@ test('liquidity page: the crypto order book, and quoted size for forex, said pla
   await page.locator('.liq-panel').screenshot({ path: 'test-results/live-liquidity.png' });
   await page.locator('.pair-chip', { hasText: 'XAU/USD' }).click();
   await expect(page.locator('.liq-panel')).toContainText('Not an order book', { timeout: 20_000 });
-  await expect(page.locator('.liq-walls')).toHaveCount(0);
+  await expect(page.locator('.liq-walls')).toContainText('Biggest buy sizes quoted');
+  await expect(page.locator('.liq-walls tbody tr')).toHaveCount(2);
+  // A bridge started before the update does not know the route: the page says what to do.
+  await context.route(/:5178\/api\/depth/, (r) => r.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, json: { ok: false, error: 'not found' } }));
+  await page.reload();
+  await expect(page.locator('.liq-map')).toContainText('run npm run dev again', { timeout: 20_000 });
   expect(errors).toEqual([]);
 });
