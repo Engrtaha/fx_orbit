@@ -7,6 +7,7 @@
 import { engine, symbolMarketClosed } from './marketEngine';
 import { loadSettings } from './settings';
 import { fetchJson } from '../utils/http';
+import { desktopAlert } from './alerts';
 
 let ws = null;
 let retryTimer = null;
@@ -78,12 +79,19 @@ export const OLD_BRIDGE = 'The data bridge is still the old version. Close every
 
 // What is waiting in the market (the bridge's /api/depth): the crypto order
 // book, or the size quoted at the best bid and ask for FX and metals.
-export async function fetchDepth(symbol, params = {}) {
+export function fetchDepth(symbol, params = {}) {
   const shut = symbolMarketClosed(symbol);
   // A closed market: the six hours before Friday's close.
   const q = new URLSearchParams({ symbol, ...params, ...(shut.closed ? { end: shut.reopensAt.getTime() - 48 * 3600e3 } : {}) });
+  return bridgeGet(`/api/depth?${q}`, 60_000);
+}
+
+// Market context (server/marketData.js): /api/cot, /api/rates, /api/context, /api/books.
+export const fetchContext = (path) => bridgeGet(path, 30_000);
+
+async function bridgeGet(path, timeoutMs) {
   try {
-    return await fetchJson(`${(loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '')}/api/depth?${q}`, { timeoutMs: 60_000 });
+    return await fetchJson(`${(loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '')}${path}`, { timeoutMs });
   } catch (err) {
     // The bridge's answer to a route it does not know: it was started before an update.
     if (err.message === 'not found') throw new Error(OLD_BRIDGE);
@@ -212,6 +220,7 @@ function connect(baseUrl, symbols, key) {
       engine.applyTvTick(msg.symbol, msg);
     } else if (msg.type === 'notice') { // a big-order alert (Liquidity page)
       window.dispatchEvent(new CustomEvent('fxorbit-drawing-alert', { detail: { text: msg.text } }));
+      desktopAlert('big_order', { text: msg.text });
     } else if (msg.type === 'error') {
       if (msg.symbol) engine.setTvLive(msg.symbol, false);
       setStatus({ state: 'open', url: baseUrl, lastError: msg.message });

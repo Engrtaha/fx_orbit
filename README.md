@@ -64,6 +64,33 @@ order needs that click and a confirmation. The bridge only ever calls
 `api-fxpractice.oanda.com`, refuses a live (fxtrade) host, and keeps the token
 server-side.
 
+## Market context (read only)
+
+The bridge reads public data and shows it beside the prices (`server/marketData.js`).
+None of it is a signal; none of it places anything.
+
+- **Under each chart**: for crypto, Bybit's funding rate, open interest and its 24 h
+  change, and the share of Bybit accounts long. For forex and metals, the carry for a
+  buy (from the policy rates in Settings), the two currencies' lines from the COT
+  report and, with an OANDA token, the share of OANDA clients long.
+- **Dashboard → Speculator positioning (COT)**: the CFTC's weekly Commitments of
+  Traders, the share of large speculators' contracts that are long in each
+  currency's future (against the dollar; USD is the dollar index). Released on
+  Fridays for the Tuesday before.
+- **Settings → Update from central banks (BIS)**: fills the policy rates from the
+  BIS's daily series; *Save Settings* keeps them.
+- **Liquidity page, forex**: OANDA's order book and position book, where OANDA
+  clients' orders and positions sit around the price, updated every 20 minutes.
+  Needs `OANDA_PRACTICE_TOKEN` in `.env` (an OANDA practice account's API token;
+  no account id needed for this). Local-only, like the other OANDA routes.
+- **Alerts page → Desktop notifications**: the browser's own pop-up for trades,
+  signals, crossed lines and big orders, while a tab of FX Orbit is open.
+
+Sources: publicreporting.cftc.gov, api.bybit.com, stats.bis.org,
+api-fxpractice.oanda.com. No key is needed apart from OANDA's. Retail sentiment
+comes from OANDA's position book and Bybit's account ratio; Myfxbook was left
+out because its API sends the account password in the URL.
+
 ## Forex order book from cTrader (optional)
 
 A cTrader broker streams its own depth of market. With a free demo account the
@@ -352,7 +379,7 @@ All optional. Set them before `npm run dev`.
 | `FXORBIT_HISTORY_CACHE` | Where Dukascopy history is cached (default `~/.cache/fxorbit/dukascopy`). |
 | `FXORBIT_SENTIMENT` / `FXORBIT_SENTIMENT_MODEL` | `1` turns on the FinBERT headline model; the second picks another model id. |
 | `FXORBIT_POLL` | `1` forces Vite to poll for file changes, `0` forbids it. |
-| `OANDA_PRACTICE_TOKEN` / `OANDA_PRACTICE_ACCOUNT` | Turn on the OANDA practice mirror (see above). |
+| `OANDA_PRACTICE_TOKEN` / `OANDA_PRACTICE_ACCOUNT` | Turn on the OANDA practice mirror (see above; environment only). The token alone, in the environment or `.env`, turns on OANDA's order and position books (*Market context*). |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | Line alerts sent by the bridge, also with the browser closed (see *Alerts on lines*). Read from the environment or `.env` (only these keys are read from it). `FXORBIT_BRIDGE_ALERTS=off` turns it off. |
 | `CTRADER_CLIENT_ID` / `_SECRET` / `CTRADER_ACCESS_TOKEN` / `_REFRESH_TOKEN` | A forex order book from a cTrader demo account, read only (see above). |
 | `FXORBIT_LOCAL_DIR` | Where this machine's own files go: recorded order books, alerts, waiting orders (default `~/.cache/fxorbit`). |

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { timeAgo } from '../utils/time';
 import { useToast } from '../utils/useToast';
 import {
-  Bot, Send, Save, Check, Eye, EyeOff, Activity, MessageSquare, Trash2,
+  Bot, Send, Save, Check, Eye, EyeOff, Activity, MessageSquare, Trash2, BellRing,
 } from 'lucide-react';
 import { loadSettings, saveSettings } from '../data/settings';
 import {
@@ -10,7 +10,7 @@ import {
   alertLog, clearAlertLog, subscribeTelegram,
 } from '../data/telegram';
 import { activeSignals, subscribeSignals } from '../data/signalEngine';
-import { ALERT_EVENTS, sendAlert } from '../data/alerts';
+import { ALERT_EVENTS, DESKTOP_EVENTS, desktopAlert, sendAlert } from '../data/alerts';
 
 // The alert preview needs a signal even before the desk has one live, so the
 // page shows exactly what would be delivered instead of an empty box.
@@ -36,7 +36,7 @@ function WebhookSection({ notify }) {
   const test = async () => {
     setBusy(true);
     const r = await sendAlert('signal_opened', { symbol: 'XAU/USD', side: 'SHORT', entry: 2400, sl: 2410, tp: 2355 },
-      { ...loadSettings(), webhookUrl: url.trim(), webhookEvents: ['signal_opened'] });
+      { ...loadSettings(), webhookUrl: url.trim(), webhookEvents: ['signal_opened'], desktopEvents: [] });
     setBusy(false);
     notify(r?.ok ? 'Test alert delivered' : `Test alert failed${r?.status ? ` (HTTP ${r.status})` : r?.error ? `: ${r.error}` : ' — is the bridge running?'}`);
   };
@@ -65,6 +65,55 @@ function WebhookSection({ notify }) {
         <button className="btn primary" onClick={save}><Save size={14} /> Save webhook</button>
         <button className="btn ghost" onClick={test} disabled={busy || !url.trim() || !valid}><Send size={14} /> {busy ? 'Sending…' : 'Send a test alert'}</button>
       </div>
+    </section>
+  );
+}
+
+// Desktop notifications (data/alerts.js desktopAlert): the browser asks once
+// for permission; the events are saved like the webhook's.
+function DesktopSection({ notify }) {
+  const supported = typeof Notification !== 'undefined';
+  const [permission, setPermission] = useState(() => (supported ? Notification.permission : 'unsupported'));
+  const [events, setEvents] = useState(() => loadSettings().desktopEvents ?? []);
+  const save = async () => {
+    let p = permission;
+    if (events.length && p === 'default') {
+      p = await Notification.requestPermission();
+      setPermission(p);
+    }
+    saveSettings({ desktopEvents: events });
+    notify(!events.length ? 'Desktop notifications off'
+      : p === 'granted' ? 'Desktop notifications saved' : 'Saved, but the browser blocks notifications: allow them in the site settings');
+  };
+  const test = () => {
+    const shown = desktopAlert('drawing_alert', { text: 'Test: EUR/USD crossed 1.1000' }, { desktopEvents: ['drawing_alert'] });
+    notify(shown ? 'Test notification shown' : 'The browser did not show it: allow notifications for this site');
+  };
+  return (
+    <section className="panel settings-section rise" style={{ animationDelay: '280ms' }}>
+      <div className="panel-head"><span className="panel-title"><BellRing size={14} /> Desktop notifications</span></div>
+      <p className="section-desc">
+        A pop-up from the browser when one of these happens, with no bot or webhook needed. FX Orbit has to be open in a tab
+        (it can be in the background).
+      </p>
+      {!supported ? <p className="dim">This browser has no notifications.</p> : (
+        <>
+          <div className="td-review-row">
+            {Object.entries(DESKTOP_EVENTS).map(([k, label]) => (
+              <label key={k} className={`pair-check${events.includes(k) ? ' on' : ''}`}>
+                <input type="checkbox" checked={events.includes(k)}
+                  onChange={(e) => setEvents((cur) => (e.target.checked ? [...cur, k] : cur.filter((x) => x !== k)))} />
+                {label}
+              </label>
+            ))}
+          </div>
+          {permission === 'denied' && <p className="field-hint">The browser blocks notifications from this site: allow them in its site settings.</p>}
+          <div className="btn-row">
+            <button className="btn primary" onClick={save}><Save size={14} /> Save notifications</button>
+            <button className="btn ghost" onClick={test} disabled={permission !== 'granted'}><BellRing size={14} /> Show a test</button>
+          </div>
+        </>
+      )}
     </section>
   );
 }
@@ -281,6 +330,7 @@ export default function TelegramPage() {
       </section>
 
       <WebhookSection notify={notify} />
+      <DesktopSection notify={notify} />
 
       {toast && <div className="toast" role="status"><Check size={14} /> {toast}</div>}
     </div>

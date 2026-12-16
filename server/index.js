@@ -27,6 +27,7 @@ import { alertsConfig, createBridgeAlerts, orderWatch, telegramSender } from './
 import { decodeEntities, orderFeed, utcUnix } from './newsParse.js';
 import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
 import { brokerStatus, placeOrder } from './broker.js';
+import { cotReport, cryptoDerivs, oandaBooks, policyRates } from './marketData.js';
 import {
   backend, initDb, closeDb, dbStatus,
   saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades,
@@ -546,7 +547,8 @@ const LOCAL_DIR = process.env.FXORBIT_LOCAL_DIR || path.dirname(CACHE_DIR);
 const waitingOrders = orderWatch(path.join(LOCAL_DIR, 'orders.json'));
 
 // A forex order book, when a cTrader demo account is set up in .env (read only).
-const ctraderCfg = ctraderConfig(process.env, new URL('../.env', import.meta.url));
+const ENV_FILE = new URL('../.env', import.meta.url);
+const ctraderCfg = ctraderConfig(process.env, ENV_FILE);
 const ctrader = ctraderCfg
   ? createCtrader(ctraderCfg, { store: tokenStore(path.join(LOCAL_DIR, 'ctrader-token.json'), ctraderCfg), log: (m) => console.log(m) }) : null;
 const brokerBook = (symbol) => !!ctrader && !bookProduct(symbol) && /^[A-Z]{3}\/[A-Z]{3}$/.test(symbol);
@@ -784,6 +786,45 @@ async function handle(req, res) {
       });
     } catch (err) {
       return json(res, 502, { ok: false, error: String(err?.message ?? err).slice(0, 200) });
+    }
+  }
+
+  // ── Market context (server/marketData.js), read only ───────────────────────
+  // /api/cot: weekly speculator positioning per currency (CFTC).
+  // /api/rates: central bank policy rates (BIS).
+  // /api/context?symbol=: what the chart shows under it — crypto funding, open
+  //   interest and long share (Bybit), or the pair's two COT lines and the
+  //   share of OANDA clients long (forex, with an OANDA token).
+  // /api/books?symbol=: OANDA's order and position books (local-only, like the broker routes).
+  if (['/api/cot', '/api/rates', '/api/context', '/api/books'].includes(url.pathname) && req.method === 'GET') {
+    const symbol = url.searchParams.get('symbol') ?? '';
+    if (url.pathname !== '/api/cot' && url.pathname !== '/api/rates' && (!symbol || symbol.length > 24)) return json(res, 400, { ok: false, error: 'missing symbol' });
+    const fail = (err) => json(res, err?.code === 'off' || err?.code === 'none' ? 200 : 502, { ok: false, off: err?.code === 'off', error: String(err?.message ?? err).slice(0, 200) });
+    try {
+      if (url.pathname === '/api/cot') return json(res, 200, { ok: true, ...(await cotReport()) });
+      if (url.pathname === '/api/rates') return json(res, 200, { ok: true, ...(await policyRates()) });
+      const local = !brokerRefusal(req);
+      if (url.pathname === '/api/books') {
+        if (!local) return json(res, 403, { ok: false, error: 'OANDA routes are local-only' });
+        return json(res, 200, { ok: true, ...(await oandaBooks(symbol, { envFile: ENV_FILE })) });
+      }
+      const soft = (p) => p.then((v) => v, (err) => ({ error: String(err?.message ?? err).slice(0, 200), off: err?.code === 'off' || err?.code === 'none' }));
+      const [base, quote] = symbol.split('/');
+      const crypto = !!bookProduct(symbol);
+      const [derivs, cot, books] = await Promise.all([
+        crypto ? soft(cryptoDerivs(symbol)) : null,
+        soft(cotReport()),
+        !crypto && local ? soft(oandaBooks(symbol, { envFile: ENV_FILE })) : null,
+      ]);
+      const pick = (c) => cot?.currencies?.[c] ? { ccy: c, ...cot.currencies[c], weeks: undefined } : null;
+      return json(res, 200, {
+        ok: true, symbol, derivs,
+        cot: cot?.error ? { error: cot.error } : { base: pick(base), quote: crypto ? null : pick(quote) },
+        crowd: books && !books.error ? { longShare: books.positions?.longShare ?? null, time: books.positions?.time ?? null, source: 'OANDA' }
+          : books?.off ? null : books ? { error: books.error } : null,
+      });
+    } catch (err) {
+      return fail(err);
     }
   }
 

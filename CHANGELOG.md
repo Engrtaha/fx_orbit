@@ -4,6 +4,19 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-17 — Market context: COT, funding, policy rates, OANDA books
+
+### Added
+
+- A line under each chart: crypto funding rate, open interest and Bybit's long share;
+  forex and metal carry, COT positioning and OANDA's long share (`server/marketData.js`,
+  `components/MarketContext.jsx`).
+- Dashboard panel with the CFTC's weekly speculator positioning per currency.
+- Settings: policy rates filled from the BIS in one click.
+- Liquidity page: OANDA's order and position books for forex, with an
+  `OANDA_PRACTICE_TOKEN`. Not yet tried against OANDA itself (no token here).
+- Desktop notifications for trades, signals, crossed lines and big orders.
+
 ## 2026-12-17 — Orders while away, big-order alerts, a clean chart
 
 ### Added

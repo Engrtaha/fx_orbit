@@ -8,7 +8,7 @@ import {
 import { engine } from '../data/marketEngine';
 import { UNIVERSE, GROUPS, AI_PROVIDERS, DEFAULT_ENABLED, loadSettings, saveSettings, resetSettings, checklistRules } from '../data/settings';
 import { readNumber, MAX_RISK_PCT } from '../utils/fields';
-import { testTvConnection, subscribeTvStatus, getTvStatus } from '../data/tvClient';
+import { testTvConnection, subscribeTvStatus, getTvStatus, fetchContext } from '../data/tvClient';
 import {
   aiProviderOf, aiSupportsVision, unloadOtherOllamaModels, aiChat, modelsEndpoint,
 } from '../utils/ai';
@@ -120,6 +120,23 @@ export default function SettingsPage() {
     saveSettings(patch);
     setSettings((s) => ({ ...s, ...patch }));
     notify('Trading preferences saved');
+  };
+
+  // Central bank policy rates from the BIS through the bridge: fills the
+  // fields; "Save" keeps them, as with a rate typed by hand.
+  const [ratesFrom, setRatesFrom] = useState(null);
+  const pullRates = async () => {
+    try {
+      const r = await fetchContext('/api/rates');
+      if (!r.ok) throw new Error(r.error);
+      const got = Object.entries(r.rates).filter(([c]) => c in (settings.policyRates ?? {}));
+      setSettings((s) => ({ ...s, policyRates: { ...s.policyRates, ...Object.fromEntries(got.map(([c, v]) => [c, v.rate])) } }));
+      const dates = got.map(([, v]) => v.date).sort();
+      setRatesFrom(got.length ? `${got.length} rates from the BIS, set between ${dates[0]} and ${dates.at(-1)}` : null);
+      notify(got.length ? 'Rates filled in: press Save Settings to keep them' : 'The BIS had none of these rates');
+    } catch (err) {
+      notify(`Rates not updated: ${err.message}`);
+    }
   };
 
   const saveTv = () => {
@@ -345,8 +362,11 @@ export default function SettingsPage() {
           </div>
           <span className="tf-hint">
             Trades held past 17:00 New York pay or earn the rate difference minus the markup (Wednesday counts three nights).
-            Defaults read on {POLICY_RATES_AS_OF}; check your broker&apos;s swap table.
+            {ratesFrom ?? `Defaults read on ${POLICY_RATES_AS_OF}`}; check your broker&apos;s swap table.
           </span>
+          <div className="btn-row">
+            <button type="button" className="btn ghost sm" onClick={pullRates}>Update from central banks (BIS)</button>
+          </div>
         </div>
         <div className="field">
           <label htmlFor="slippage">Slippage on market fills (× the typical spread, 0 = off)</label>

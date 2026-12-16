@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { money, signed } from '../utils/format';
 import { AccountNotice, ArchiveNotice } from '../components/shared';
 import StrengthMeter from '../components/StrengthMeter';
+import CotPanel from '../components/CotPanel';
 import { CorrelationPanel, ExposurePanel } from '../components/RiskPanels';
 import { Link } from 'react-router-dom';
 import { DollarSign, TrendingUp, Percent, Target } from 'lucide-react';
@@ -171,6 +172,7 @@ export default function DashboardPage() {
       </div>
 
       <StrengthMeter />
+      <CotPanel />
 
       <div className="tc-row">
         <ExposurePanel />

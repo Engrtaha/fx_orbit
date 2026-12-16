@@ -125,6 +125,7 @@ const defaults = {
   // Outgoing webhook (alerts.js): URL and which events it gets.
   webhookUrl: '',
   webhookEvents: ['signal_opened', 'trade_opened', 'trade_closed'],
+  desktopEvents: [], // desktop notifications (data/alerts.js), off until picked
   // The trader's own pre-trade rules, ticked before a paper trade opens from
   // the chart's position tool (ChecklistDialog.jsx). Empty: no checklist.
   checklist: [],
@@ -324,7 +325,7 @@ export function resumeTrading() {
 
 // Kept by a reset: credentials and the account itself are not preferences.
 const KEEP_ON_RESET = [
-  'aiApiKey', 'newsApiKey', 'telegramToken', 'telegramChatId', 'webhookUrl', 'webhookEvents', 'initialBalance', 'accountSince',
+  'aiApiKey', 'newsApiKey', 'telegramToken', 'telegramChatId', 'webhookUrl', 'webhookEvents', 'desktopEvents', 'initialBalance', 'accountSince',
   'activeStrategy', 'activeStrategyData', 'activeStrategyId', 'profileName',
 ];
 

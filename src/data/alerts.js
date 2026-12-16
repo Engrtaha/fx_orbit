@@ -38,7 +38,25 @@ export function alertPayload(event, x) {
   };
 }
 
+// Desktop notifications: the browser's own pop-up, for the events picked on
+// the Alerts page, once the browser has allowed them. Works with no bot or
+// webhook set up, while a tab of FX Orbit is open.
+export const DESKTOP_EVENTS = { ...ALERT_EVENTS, drawing_alert: 'Line crossed', big_order: 'Big order' };
+
+export function desktopAlert(event, x, settings = loadSettings()) {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
+  if (!settings.desktopEvents?.includes(event)) return false;
+  const body = x.text && (event === 'drawing_alert' || event === 'big_order') ? x.text : alertPayload(event, x).text.replace(/^FX Orbit · /, '');
+  try {
+    new Notification('FX Orbit', { body, tag: `${event}:${x.symbol ?? body}` });
+    return true;
+  } catch {
+    return false; // Android Chrome only notifies through a service worker
+  }
+}
+
 export async function sendAlert(event, x, settings = loadSettings()) {
+  desktopAlert(event, x, settings);
   const url = String(settings.webhookUrl ?? '').trim();
   // A drawing alert is armed by hand on each line, so it needs no event switch.
   if (!url || (event !== 'drawing_alert' && !settings.webhookEvents?.includes(event))) return null;

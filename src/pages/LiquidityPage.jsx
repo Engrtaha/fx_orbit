@@ -3,7 +3,7 @@ import { ColorType, CrosshairMode, LineSeries, createChart } from 'lightweight-c
 import { Bell, BellOff, Layers3 } from 'lucide-react';
 import { engine, fmt } from '../data/marketEngine';
 import { loadSettings } from '../data/settings';
-import { fetchDepth, setDepthAlert } from '../data/tvClient';
+import { fetchContext, fetchDepth, setDepthAlert } from '../data/tvClient';
 import { HeatLayer, LADDER_PX } from '../components/heatLayer';
 import { wheelScrollsPage } from '../utils/chartWheel';
 import { depthTotal, heatScale, sizeText, sizeUnit } from '../utils/depth';
@@ -294,6 +294,71 @@ function Heatmap({ pair }) {
   );
 }
 
+// OANDA's order and position books (server/marketData.js): where OANDA
+// clients' pending orders and open positions sit around the price, as the
+// percent of the whole book at each price. One broker's clients, refreshed
+// every 20 minutes; needs OANDA_PRACTICE_TOKEN in .env.
+const BOOK_ROWS = 14; // each side of the price
+
+function OandaBooks({ symbol, decimals }) {
+  const [state, setState] = useState({ loading: true });
+  useEffect(() => {
+    let live = true;
+    const load = () => fetchContext(`/api/books?symbol=${encodeURIComponent(symbol)}`).then(
+      (r) => { if (live) setState(r); },
+      (err) => { if (live) setState({ error: err.message }); },
+    );
+    load();
+    const id = setInterval(load, 5 * 60e3);
+    return () => { live = false; clearInterval(id); };
+  }, [symbol]);
+  if (state.loading) return null;
+  if (!state.ok) {
+    return (
+      <p className="dim liq-note">
+        {state.off ? <>OANDA&apos;s order and position books: add <code>OANDA_PRACTICE_TOKEN</code> (an OANDA practice account&apos;s API token) to <code>.env</code> and restart <code>npm run dev</code>.</>
+          : `OANDA's books are not showing: ${state.error}`}
+      </p>
+    );
+  }
+  const books = [['orders', 'OANDA clients\' pending orders', 'Buy', 'Sell'], ['positions', 'OANDA clients\' open positions', 'Long', 'Short']];
+  return (
+    <>
+    <div className="liq-walls">
+      {books.map(([key, title, up, dn]) => {
+        const b = state[key];
+        if (!b?.buckets?.length) return null;
+        const near = [...b.buckets].sort((x, y) => Math.abs(x.price - b.price) - Math.abs(y.price - b.price)).slice(0, BOOK_ROWS * 2)
+          .sort((x, y) => y.price - x.price);
+        const max = Math.max(...near.map((r) => Math.max(r.long, r.short)), 0.01);
+        return (
+          <table key={key} className="watch oanda-book">
+            <caption>
+              {title} · {Math.round(b.longShare * 100)}% {up.toLowerCase()} overall
+              {b.time ? ` · ${new Date(b.time).toISOString().slice(11, 16)} UTC` : ''}
+            </caption>
+            <thead><tr><th>Price</th><th>{up} %</th><th>{dn} %</th></tr></thead>
+            <tbody>
+              {near.map((r) => (
+                <tr key={r.price} className={Math.abs(r.price - b.price) < b.width / 2 ? 'at-price' : ''}>
+                  <td className="num">{fmt(r.price, decimals)}</td>
+                  <td className="num"><span className="ob-bar up" style={{ width: `${(r.long / max) * 60}px` }} />{r.long.toFixed(2)}</td>
+                  <td className="num"><span className="ob-bar dn" style={{ width: `${(r.short / max) * 60}px` }} />{r.short.toFixed(2)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        );
+      })}
+    </div>
+    <p className="dim liq-note">
+      One broker&apos;s clients, mostly retail, updated every 20 minutes. Buy orders below the price and sell orders above are mostly limits;
+      the other way round, mostly stops. The row at the price is marked.
+    </p>
+    </>
+  );
+}
+
 export default function LiquidityPage() {
   // Subscribed, not read once: after a hard reload the page can paint before the engine has started.
   const [pairs, setPairs] = useState(() => engine.getSnapshot());
@@ -320,6 +385,7 @@ export default function LiquidityPage() {
           <span className="panel-sub">{pair?.group === 'Crypto' ? 'Live order book · Coinbase' : 'Broker order book with cTrader, else quoted size from Dukascopy'} · indices and stocks publish neither</span>
         </div>
         {pair ? <Heatmap key={symbol} pair={pair} /> : <p className="dim">Enable a crypto, forex or metal instrument in Settings to see its liquidity.</p>}
+        {pair && pair.group !== 'Crypto' && <OandaBooks key={`ob-${symbol}`} symbol={symbol} decimals={pair.decimals} />}
       </section>
     </div>
   );

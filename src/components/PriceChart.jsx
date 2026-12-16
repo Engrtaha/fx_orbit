@@ -26,6 +26,7 @@ import { DrawingsPrimitive } from './chartDrawings';
 import { OverlayPrimitive } from './chartOverlays';
 import ChecklistDialog from './ChecklistDialog';
 import PendingOrders from './PendingOrders';
+import MarketContext from './MarketContext';
 import { orderName } from '../data/orders';
 import { isLiveTf } from './chart/chartShared';
 import { FP_SPACING, useFootprint } from './chart/useFootprint';
@@ -1127,6 +1128,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = 
           {' '}at {rrLabel(backtest.rr)}, {backtest.maxBars}-bar hold{backtest.book ? ` (${backtest.book})` : ''}
         </div>
       )}
+
+      {!compact && !clean && <MarketContext key={symbol} symbol={symbol} group={pair.group} />}
 
       <PendingOrders symbol={symbol} />
 
