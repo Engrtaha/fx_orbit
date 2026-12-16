@@ -27,13 +27,24 @@ export const TOOLS = {
 export const LINE_STYLES = ['solid', 'dashed', 'dotted'];
 
 // What a template keeps of a drawing: its look and the tool's own settings
-// (Fib levels, a position's R:R), never where it sits or what it says.
-const TEMPLATE_FIELDS = ['color', 'width', 'dash', 'levels', 'rr'];
+// (Fib levels, a position's R:R, a profile's marked levels), never where it sits or what it says.
+const TEMPLATE_FIELDS = ['color', 'width', 'dash', 'levels', 'rr', 'vp'];
 export const templateOf = (d) => Object.fromEntries(TEMPLATE_FIELDS.filter((k) => d[k] != null).map((k) => [k, d[k]]));
 
 // The position tools' reward-to-risk when first placed; dragging the target changes it.
 export const POSITION_RR = 2;
 export const MAX_TEXT = 280;
+
+// What a volume profile marks: the value area's high and low, its high volume
+// nodes, and the share of the volume the value area holds (%).
+export const VP_DEFAULTS = { vah: true, val: true, hvn: false, va: 70 };
+export function cleanVp(vp) {
+  const out = { ...VP_DEFAULTS };
+  for (const k of ['vah', 'val', 'hvn']) if (typeof vp?.[k] === 'boolean') out[k] = vp[k];
+  const va = Number(vp?.va);
+  if (va >= 10 && va <= 99) out.va = Math.round(va);
+  return out;
+}
 
 const finite = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
@@ -57,6 +68,7 @@ export function cleanDrawing(d, symbol = null) {
   if (LINE_STYLES.includes(d.dash)) out.dash = d.dash;
   if (d.type === 'text') out.text = String(d.text ?? '').slice(0, MAX_TEXT);
   if (FIB_DEFAULTS[d.type]) out.levels = cleanLevels(d.levels) ?? FIB_DEFAULTS[d.type];
+  if (d.type === 'volumeProfile') out.vp = cleanVp(d.vp);
   if (d.type === 'long' || d.type === 'short') {
     const rr = Number(d.rr);
     out.rr = Number.isFinite(rr) && rr >= 0.1 && rr <= 50 ? rr : POSITION_RR;
@@ -250,8 +262,8 @@ function addToRows(rows, lo, size, bar) {
 
 // Fixed range volume profile over the bars from `from` to `to` (unix seconds,
 // either order): volume per price row, the point of control (the busiest row)
-// and the value area (the rows around it holding 70% of the volume).
-export function volumeProfile(bars, from, to, rowCount = 24) {
+// and the value area (the rows around it holding `share` of the volume).
+export function volumeProfile(bars, from, to, rowCount = 24, share = 0.7) {
   const [a, b] = from <= to ? [from, to] : [to, from];
   const inRange = bars.filter((x) => x.time >= a && x.time <= b && x.high >= x.low);
   if (!inRange.length) return null;
@@ -267,12 +279,41 @@ export function volumeProfile(bars, from, to, rowCount = 24) {
   let up = poc;
   let down = poc;
   let held = rows[poc].buy + rows[poc].sell;
-  while (held < total * 0.7 && (up < rowCount - 1 || down > 0)) {
+  while (held < total * share && (up < rowCount - 1 || down > 0)) {
     const above = up < rowCount - 1 ? rows[up + 1].buy + rows[up + 1].sell : -1;
     const below = down > 0 ? rows[down - 1].buy + rows[down - 1].sell : -1;
     if (above >= below) { up += 1; held += above; } else { down -= 1; held += below; }
   }
   return { rows, poc, vah: rows[up].hi, val: rows[down].lo, total, bars: inRange.length };
+}
+
+// High volume nodes: the price areas where volume piled up, as peaks of a fine
+// profile over the bars. The rows are smoothed, and a peak counts only when it
+// stands clear of the dips beside it (NODE_MIN of the busiest row), so the
+// ripples of spreading each bar over its range are not levels. Busiest first.
+const NODE_ROWS = 60;
+const NODE_MIN = 0.12;
+export function highVolumeNodes(bars, from = -Infinity, to = Infinity, max = 5) {
+  const vp = volumeProfile(bars, from, to, NODE_ROWS);
+  if (!vp || !(vp.total > 0)) return [];
+  const v = vp.rows.map((r) => r.buy + r.sell);
+  const at = (k) => v[Math.min(v.length - 1, Math.max(0, k))];
+  const s = v.map((_, k) => (at(k - 2) + 2 * at(k - 1) + 3 * at(k) + 2 * at(k + 1) + at(k + 2)) / 9);
+  const top = Math.max(...s);
+  // The lowest dip on one side before the profile rises above this peak.
+  const dip = (k, dir) => {
+    let low = s[k];
+    for (let i = k + dir; i >= 0 && i < s.length && s[i] <= s[k]; i += dir) low = Math.min(low, s[i]);
+    return low;
+  };
+  const out = [];
+  for (let k = 0; k < s.length; k++) {
+    if ((k > 0 && s[k - 1] >= s[k]) || (k < s.length - 1 && s[k + 1] > s[k])) continue;
+    if (s[k] < top && s[k] - Math.max(dip(k, -1), dip(k, 1)) < NODE_MIN * top) continue;
+    const r = vp.rows[k];
+    out.push({ price: (r.lo + r.hi) / 2, lo: r.lo, hi: r.hi, volume: v[k], share: v[k] / vp.total });
+  }
+  return out.sort((a, b) => b.volume - a.volume).slice(0, max);
 }
 
 // Footprint of one candle from the lower-timeframe bars inside it: buy and sell
@@ -288,8 +329,9 @@ const MAX_ROWS = 60;
 // 5,000 one-minute bars are about 3.5 trading days: enough for 300 5m or 15m
 // candles, but only 85 hourly ones. A 1D chart falls back to hourly bars,
 // which cover about 200 days. 1m charts use ticks instead (null).
-const SOURCE_MINUTES = { '1m': 1, '5m': 5, '15m': 15, '1H': 60, '4H': 240, '1D': 1440 };
+const SOURCE_MINUTES = { '1m': 1, '2m': 2, '3m': 3, '5m': 5, '10m': 10, '15m': 15, '30m': 30, '1H': 60, '4H': 240, '1D': 1440, '1W': 10080 };
 export function footprintSource(tf, candles = 300, cap = 5000) {
+  if (tf === '1W') return '1D'; // hourly bars reach back only about 40 weeks
   const want = (SOURCE_MINUTES[tf] ?? 0) * candles;
   const lower = ['1m', '5m', '15m', '1H'].filter((s) => SOURCE_MINUTES[s] < (SOURCE_MINUTES[tf] ?? 0));
   return lower.find((s) => SOURCE_MINUTES[s] * cap >= want) ?? lower.at(-1) ?? null;

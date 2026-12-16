@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import {
-  Bell, BellOff, ClipboardCheck, Copy, Eye, EyeOff, Layers, Lock, LockOpen, Spline, Trash2, X,
+  Bell, BellOff, ClipboardCheck, Copy, Hourglass, Eye, EyeOff, Layers, Lock, LockOpen, Spline, Trash2, X,
 } from 'lucide-react';
 import { fmt } from '../../data/marketEngine';
-import { FIB_DEFAULTS, LINE_STYLES, MAX_TEXT, TOOLS, parseLevels } from '../../utils/drawings';
+import { FIB_DEFAULTS, LINE_STYLES, MAX_TEXT, TOOLS, cleanVp, parseLevels } from '../../utils/drawings';
 import {
   applyTemplate, cloneDrawing, deleteTemplate, getTemplates, removeDrawing, removeDrawings, saveTemplate, setFibDefaults,
   updateDrawing, updateDrawings,
@@ -26,10 +26,12 @@ const LAYERS = [
   { key: 'sessions', label: 'Session boxes', title: 'Tokyo, London and New York: each session\'s hours and range (1H and below)' },
   { key: 'killzones', label: 'Kill zones', title: 'The kill zones from the Sessions page, on New York time (1H and below)' },
   { key: 'levels', label: 'Day & week levels', title: 'Previous day high, low and close; previous week high and low' },
+  { key: 'hvn', label: 'High volume nodes (HVN)', title: 'The prices where most volume traded over the bars loaded on this chart (up to five; the busiest is the point of control). FX and CFD volume is tick volume.' },
+  { key: 'walls', label: 'Market limit orders (crypto)', title: 'The biggest buy and sell orders waiting in Coinbase\'s order book within 3% of the price. Forex, metals, indices and stocks have no public order book. Waiting orders can be pulled at any time.' },
   { key: 'fvg', label: 'Fair value gaps', title: 'Three-bar gaps; shaded until price trades back through them' },
   { key: 'stacked', label: 'Stacked imbalances', title: 'Footprint: three or more imbalance rows in a row, extended until price returns' },
   { key: 'divergence', label: 'Delta divergence', title: 'Footprint: a new high won by sellers, or a new low won by buyers' },
-  { key: 'fpfine', label: 'Fine footprint (1-minute)', title: 'On 1H, 4H and 1D, build the footprint from 1-minute history (Dukascopy, FX and metals) for about the last 40 days instead of 5-, 15- or 60-minute bars. The first download can take a few minutes.' },
+  { key: 'fpfine', label: 'Fine footprint (1-minute)', title: 'On 30m and above, build the footprint from 1-minute history (Dukascopy, FX and metals) for about the last 40 days instead of 5-minute to daily bars. The first download can take a few minutes.' },
 ];
 const OVERLAY_NOTE = 'News shows on any bars; the rest needs real bars from the bridge. The footprint pair shows with the footprint on.';
 
@@ -200,6 +202,26 @@ export function DrawingEditBar({
           </button>
         </>
       )}
+      {selected.type === 'volumeProfile' && (() => {
+        const vp = cleanVp(selected.vp);
+        const set = (patch) => updateDrawing(symbol, selected.id, { vp: { ...vp, ...patch } });
+        return (
+          <span className="draw-vp">
+            {[['vah', 'VAH', 'Mark the value area high'], ['val', 'VAL', 'Mark the value area low'], ['hvn', 'HVN', 'Mark the high volume nodes in this range']].map(([k, label, title]) => (
+              <label key={k} title={title}>
+                <input type="checkbox" checked={vp[k]} onChange={(e) => set({ [k]: e.target.checked })} /> {label}
+              </label>
+            ))}
+            <label className="draw-rr" title="The share of the range's volume the value area holds (70% is the usual setting)">
+              Value area
+              <input type="number" min="10" max="99" step="1" aria-label="Value area percent" key={`${selected.id}:${vp.va}`} defaultValue={vp.va}
+                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                onBlur={(e) => { const va = Number(e.target.value); if (va >= 10 && va <= 99) set({ va }); else e.target.value = vp.va; }} />
+              %
+            </label>
+          </span>
+        );
+      })()}
       {selected.type === 'text' && (
         <textarea className="draw-text" aria-label="Note text" maxLength={MAX_TEXT} rows={2} autoFocus
           defaultValue={selected.text} key={selected.id}
@@ -215,6 +237,10 @@ export function DrawingEditBar({
           <button type="button" className="draw-btn on" onClick={() => setTrading(selected)}
             title="Opens a paper trade at the market price now, with this box's stop and target distances, after your checklist">
             <ClipboardCheck size={13} /> Paper trade…
+          </button>
+          <button type="button" className="draw-btn" onClick={() => setTrading({ ...selected, limit: true })}
+            title="Places a paper limit order at this box's entry price, with its stop and target. It waits on the chart and fills when the price gets there.">
+            <Hourglass size={13} /> Limit order…
           </button>
         </>
       )}

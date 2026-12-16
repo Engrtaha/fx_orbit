@@ -67,6 +67,13 @@ export async function fetchBacktestBars(baseUrl, symbol, tf, { count = 5000, dee
   return { candles: body.candles, source: body.source ?? 'tradingview', warning: body.warning ?? null };
 }
 
+// What is waiting in the market (the bridge's /api/depth): the crypto order
+// book, or the size quoted at the best bid and ask for FX and metals.
+export function fetchDepth(symbol, params = {}) {
+  const q = new URLSearchParams({ symbol, ...params });
+  return fetchJson(`${(loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '')}/api/depth?${q}`, { timeoutMs: 60_000 });
+}
+
 // High-impact calendar releases the bridge has archived (oldest first), for a
 // backtest's news pause. Empty when the bridge or its archive is unavailable.
 export async function fetchHighImpactEvents(baseUrl) {

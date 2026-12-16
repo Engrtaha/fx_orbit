@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-const PAGES = ['/', '/signals', '/charts', '/history', '/replay', '/news', '/strategies', '/portfolio', '/sessions', '/telegram', '/settings'];
+const PAGES = ['/', '/signals', '/charts', '/liquidity', '/history', '/replay', '/news', '/strategies', '/portfolio', '/sessions', '/telegram', '/settings'];
 
 // Uncaught exceptions only: with no bridge running, failed fetch/WebSocket
 // calls to it are expected console noise, not bugs.

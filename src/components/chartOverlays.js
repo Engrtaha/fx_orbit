@@ -1,7 +1,8 @@
 // ── Chart overlay layer ──────────────────────────────────────────────────────
 // A second series primitive under the drawings: session and kill-zone boxes,
-// fair value gaps, previous day/week levels, your trades' entry, stop, target
-// and exit, and high-impact news times. Read-only: nothing here is hit-tested
+// fair value gaps, previous day/week levels, high volume nodes, the order
+// book's biggest resting orders, your trades' entry, stop, target and exit, and
+// high-impact news times. Read-only: nothing here is hit-tested
 // or dragged. The PriceChart works out what to show (utils/overlays.js) and
 // hands it over with set(); draw() only paints it.
 
@@ -12,11 +13,11 @@ const FONT = "10px 'JetBrains Mono', monospace";
 // darker steps, or they would not read against white.
 const INK = {
   dark: {
-    ink: '#e9effc', muted: '#8291ab', tag: 'rgba(9, 14, 26, 0.88)', news: '#fbbf24',
+    ink: '#e9effc', muted: '#8291ab', tag: 'rgba(9, 14, 26, 0.88)', news: '#fbbf24', hvn: '#22d3ee',
     levels: { PDH: '#f59e0b', PDL: '#f59e0b', PDC: '#94a3b8', PWH: '#a78bfa', PWL: '#a78bfa' },
   },
   light: {
-    ink: '#0f172a', muted: '#475569', tag: 'rgba(255, 255, 255, 0.92)', news: '#b45309',
+    ink: '#0f172a', muted: '#475569', tag: 'rgba(255, 255, 255, 0.92)', news: '#b45309', hvn: '#0e7490',
     levels: { PDH: '#b45309', PDL: '#b45309', PDC: '#475569', PWH: '#6d28d9', PWL: '#6d28d9' },
   },
 };
@@ -28,6 +29,8 @@ export class OverlayPrimitive {
     this.sessions = [];
     this.fvgs = [];
     this.levels = [];
+    this.hvns = []; // utils/drawings.js highVolumeNodes
+    this.walls = []; // biggest resting orders (utils/depth.js restingWalls)
     this.trades = [];
     this.news = [];
     this.theme = 'dark';
@@ -98,6 +101,14 @@ export class OverlayPrimitive {
       if (x1 >= 0) ctx.fillText(b.name, x1 + 3, b.kind === 'session' ? y1 - 4 : y2 + 11 + (b.row ?? 0) * 11);
     }
     ctx.globalAlpha = 1;
+    for (const n of this.hvns) {
+      const [y1, y2] = [y(n.hi), y(n.lo)];
+      if (y1 == null || y2 == null) continue;
+      ctx.fillStyle = this.pal.hvn;
+      ctx.globalAlpha = 0.12;
+      ctx.fillRect(0, y1, size.width, Math.max(2, y2 - y1));
+    }
+    ctx.globalAlpha = 1;
     for (const g of this.fvgs) {
       const [x1, y1, y2] = [x(g.from), y(g.hi), y(g.lo)];
       const x2 = g.filledAt != null ? x(g.filledAt) : size.width;
@@ -136,6 +147,45 @@ export class OverlayPrimitive {
       ctx.fillText(`${l.label} ${fmt.format(l.price)}`, size.width - 6, ty - 3);
     }
     ctx.textAlign = 'left';
+    // High volume nodes, named at the left; the first is the busiest (the POC).
+    const hline = (ly, color, dash, alpha) => {
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = alpha;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      ctx.moveTo(0, ly);
+      ctx.lineTo(size.width, ly);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    };
+    const tag = (lx, ly, label, color) => {
+      ctx.fillStyle = pal.tag;
+      ctx.fillRect(lx, ly - 7, ctx.measureText(label).width + 8, 14);
+      ctx.fillStyle = color;
+      ctx.fillText(label, lx + 4, ly + 3);
+    };
+    this.hvns.forEach((n, k) => {
+      const ly = y(n.price);
+      if (ly == null) return;
+      hline(ly, pal.hvn, [], k ? 0.5 : 0.85);
+      tag(6, ly - 8, `${k ? 'HVN' : 'HVN · POC'} ${fmt.format(n.price)}`, pal.hvn);
+    });
+    // The biggest orders waiting in the market's book: thicker for bigger.
+    const most = Math.max(...this.walls.map((w) => w.size), 0);
+    let labelY = -Infinity; // labels 15 px apart, top to bottom, drawn over every line
+    const labels = [];
+    for (const w of [...this.walls].sort((p, q) => q.price - p.price)) {
+      const ly = y(w.price);
+      if (ly == null) continue;
+      const color = w.side === 'buy' ? GREEN : RED;
+      ctx.lineWidth = 1 + 2 * (w.size / most);
+      hline(ly, color, [8, 4], 0.7);
+      ctx.lineWidth = 1;
+      labelY = Math.max(ly, labelY + 15);
+      labels.push([labelY, `${w.side === 'buy' ? 'Buyers' : 'Sellers'} ${w.label} at ${fmt.format(w.price)}`]);
+    }
+    for (const [ly, label] of labels) tag(size.width * 0.38, ly, label, pal.ink);
     // Trades: stop and target from entry to exit (or now), and a line from the
     // fill to the exit, green for a win and red for a loss.
     for (const t of this.trades) {

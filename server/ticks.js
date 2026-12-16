@@ -11,16 +11,19 @@ const REFRESH_MS = 8_000;
 let lib = null;
 const load = async () => (lib ??= await import('dukascopy-node'));
 
-// instrument -> { ticks: [{t, p}], from (start of the span fetched), upTo, fetchedAt, job }
+// instrument -> { ticks: [{t, p, bid, ask, bv, av}], from (start of the span fetched), upTo, fetchedAt, job }
 const cache = new Map();
 
-// Mid prices from Dukascopy's tick rows, ascending, after `after` (ms).
+// Dukascopy's tick rows, ascending, after `after` (ms): the mid price, and the
+// best bid and ask with the size quoted at each (millions, as Dukascopy counts).
 export function toTicks(rows, after = -Infinity) {
   const out = [];
   for (const r of rows ?? []) {
     const t = Number(r.timestamp);
     const p = (Number(r.askPrice) + Number(r.bidPrice)) / 2;
-    if (t > after && Number.isFinite(p)) out.push({ t, p });
+    if (t > after && Number.isFinite(p)) {
+      out.push({ t, p, bid: Number(r.bidPrice), ask: Number(r.askPrice), bv: Number(r.bidVolume) || 0, av: Number(r.askVolume) || 0 });
+    }
   }
   return out;
 }

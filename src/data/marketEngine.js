@@ -13,10 +13,17 @@ import { backtestCovers, forwardVerdict } from './backtest';
 import { bookSetup, isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 import { nyCloseOn, swapCost } from './costs';
 import { tradeR } from '../utils/tradeStats';
+import { MAX_ORDERS, cleanOrder, loadOrders, saveOrders } from './orders';
 
 export const TIMEFRAMES = ['1m', '5m', '15m', '1H', '4H', '1D'];
 
-const TF_MINUTES = { '1m': 1, '5m': 5, '15m': 15, '1H': 60, '4H': 240, '1D': 1440 };
+// What a price chart offers. Wider than TIMEFRAMES, which is what signals,
+// strategies and backtests run on.
+export const CHART_TIMEFRAMES = ['1m', '2m', '3m', '5m', '10m', '15m', '30m', '1H', '4H', '1D', '1W'];
+
+const TF_MINUTES = {
+  '1m': 1, '2m': 2, '3m': 3, '5m': 5, '10m': 10, '15m': 15, '30m': 30, '1H': 60, '4H': 240, '1D': 1440, '1W': 10080,
+};
 
 // closeTrade pays `pips * lots * pipValueUsd(symbol)`. A flat 0.1 lot at the old
 // universal $10/pip turned a 237-point US100 stop into a $237 loss on a $126
@@ -43,10 +50,21 @@ const HISTORY_RETRY_MS = 30_000;
 // and daily bars at midnight UTC.
 export const tfPeriodMs = (tf) => (TF_MINUTES[tf] ?? 1) * 60000;
 
-export const barCloseIn = (tf, now = Date.now()) => {
+export const barCloseIn = (tf, now = Date.now(), symbol = null) => {
+  if (tf === '1W') return weekCloseAt(now, symbol) - now;
   const period = tfPeriodMs(tf);
   return period - (now % period);
 };
+
+// A weekly bar ends with the trading week: Friday 17:00 New York, or Monday
+// 00:00 UTC for crypto (the epoch grid would end weeks on a Thursday).
+function weekCloseAt(now, symbol) {
+  const day = Math.floor(now / 86_400_000) * 86_400;
+  const weekday = new Date(now).getUTCDay();
+  if (UNIVERSE.find((d) => d.symbol === symbol)?.alwaysOpen) return (day + (((8 - weekday) % 7) || 7) * 86_400) * 1000;
+  const friday = nyCloseOn(day + ((5 - weekday + 7) % 7) * 86_400) * 1000;
+  return friday > now ? friday : nyCloseOn(day + 7 * 86_400) * 1000;
+}
 
 const CCY_COLORS = {
   EUR: ['#3b82f6', '#6366f1'], USD: ['#10b981', '#0d9488'], GBP: ['#8b5cf6', '#d946ef'],
@@ -189,6 +207,7 @@ class MarketEngine {
     // only from the book compare this and skip the recompute.
     this.tradesVersion = 0;
     this.autoOpen = new Map();     // symbol -> tradeId
+    this.orders = [];              // paper limit orders waiting for their price
     this.strategies = loadStrategies();
     this.started = false;
   }
@@ -225,6 +244,9 @@ class MarketEngine {
   start() {
     if (this.started) return;
     this.started = true;
+    // Here, not at load: a tab that waited while another traded must not fill
+    // orders that one already filled or cancelled.
+    this.orders = loadOrders();
     const settings = loadSettings();
     for (const sym of settings.pairs) {
       const def = this.defs.get(sym);
@@ -248,6 +270,7 @@ class MarketEngine {
       for (const t of this.trades) {
         if (t.status === 'open' && t.symbol === sym) this.closeTrade(t, s.tv ? s.mid : t.entry, 'Pair disabled');
       }
+      this.dropOrders((o) => o.symbol === sym);
       this.states.delete(sym);
     }
     for (const sym of next) {
@@ -324,6 +347,7 @@ class MarketEngine {
         // against it book phantom SL/TP hits on restored trades.
         const live = this.lastLivePrice(s);
         if (live != null && this.bookOpenFor(s)) {
+          this.checkOrders(s, live);
           this.checkTradeExits(s, live);
           this.maybeAutoTrade(s);
           this.runCadence(s, now);
@@ -624,6 +648,7 @@ class MarketEngine {
     this.derive(s);
     this.closeWeekendPositions(s);
     if (this.bookOpenFor(s)) {
+      this.checkOrders(s, c.close, c);
       this.checkTradeExits(s, c.close, c);
       this.maybeAutoTrade(s);
       this.runCadence(s);
@@ -677,7 +702,10 @@ class MarketEngine {
     if (tick.changePct != null) s.changePct = tick.changePct;
     s.tv = true;
     this.closeWeekendPositions(s);
-    if (this.bookOpenFor(s)) this.checkTradeExits(s);
+    if (this.bookOpenFor(s)) {
+      this.checkOrders(s, s.mid);
+      this.checkTradeExits(s);
+    }
     this.scheduleEmit();
   }
 
@@ -879,7 +907,7 @@ class MarketEngine {
     return this.trades.some((t) => t.status === 'open' && t.symbol === symbol);
   }
 
-  openTrade({ symbol, side, source = 'Manual', strategyId = null, slPips, tpPips, note = null, maxHoldMs = null, context = null }) {
+  openTrade({ symbol, side, source = 'Manual', strategyId = null, slPips, tpPips, note = null, maxHoldMs = null, context = null, limitPrice = null }) {
     const s = this.states.get(symbol);
     if (!s || this.hasOpenTrade(symbol) || this.hasActiveSignal?.(symbol) || (pausedByNews(source) && this.entryBlock?.(symbol))
       || symbolMarketClosed(symbol).closed || isTradingPaused() || this.riskBlock(symbol, side)) return null;
@@ -899,7 +927,8 @@ class MarketEngine {
     // A buy fills at the ask and a sell at the bid. The whole spread is charged
     // at entry (exits trigger on mid), the way the backtest charges it, so paper
     // results carry the cost a broker would take.
-    const entry = this.entryFill(s, mid, side);
+    // A limit order fills at its own price: the spread is in when it triggers.
+    const entry = limitPrice > 0 ? limitPrice : this.entryFill(s, mid, side);
     const sl = entry - dir * slPips * s.pip;
     // No tpPips: no target (a trailing stop exits it). 0 is a missing level.
     const tp = tpPips > 0 ? entry + dir * tpPips * s.pip : 0;
@@ -916,6 +945,78 @@ class MarketEngine {
     this.tradesVersion += 1;
     this.onTradeEvent?.('trade_opened', trade);
     return trade;
+  }
+
+  // ── Paper limit orders ─────────────────────────────────────────────────────
+  // Why a limit order at `price` cannot be placed now, or null. The account
+  // limits, the news pause and the one-trade-per-instrument rule are read when
+  // it fills, as they may have changed by then.
+  limitRefusal(symbol, side, price) {
+    const s = this.states.get(symbol);
+    if (!s) return `${symbol} is not enabled`;
+    const mid = s.tv ? this.lastLivePrice(s) : null;
+    if (mid == null) return `${symbol} has no live price yet`;
+    if (!(price > 0)) return 'the price is missing';
+    if (side === 'BUY' && price >= mid + this.spreadPrice(s)) return 'a buy limit must sit below the market price';
+    if (side === 'SELL' && price <= mid - this.spreadPrice(s)) return 'a sell limit must sit above the market price';
+    if (this.orders.length >= MAX_ORDERS) return `there are already ${MAX_ORDERS} orders waiting`;
+    return null;
+  }
+
+  placeLimit({ symbol, side, price, slPips, tpPips, context = null }) {
+    if (this.limitRefusal(symbol, side, price)) return null;
+    const order = cleanOrder({
+      id: newTradeId().replace('T-', 'L-'), symbol, side, price, slPips, tpPips, context, createdAt: Date.now(),
+    });
+    if (!order) return null;
+    order.checkedAt = Date.now();
+    this.orders = [...this.orders, order];
+    this.ordersChanged();
+    return order;
+  }
+
+  // Drops the orders `match` picks (a cancel, or the instrument switched off).
+  dropOrders(match) {
+    const kept = this.orders.filter((o) => !match(o));
+    if (kept.length === this.orders.length) return;
+    this.orders = kept;
+    this.ordersChanged();
+  }
+
+  cancelOrder(id) { this.dropOrders((o) => o.id === id); }
+
+  ordersChanged() {
+    saveOrders(this.orders);
+    this.tradesVersion += 1;
+    this.scheduleEmit();
+  }
+
+  // Fills the orders the price reached: a buy when the ask touches it, a sell
+  // when the bid does. `bar` is the 1m candle, whose wick counts for orders
+  // older than it. An order the account rules refuse at that moment is
+  // cancelled, with the reason: its price has been and gone.
+  checkOrders(s, price, bar = null) {
+    for (const o of this.orders) {
+      if (o.symbol !== s.symbol) continue;
+      const wick = bar && bar.time * 1000 >= o.createdAt;
+      const lo = wick ? Math.min(bar.low, price) : price;
+      const hi = wick ? Math.max(bar.high, price) : price;
+      const now = Date.now();
+      const unwatched = now - (o.checkedAt ?? 0) > UNWATCHED_MS;
+      o.checkedAt = now;
+      const spread = this.spreadPrice(s);
+      if (o.side === 'BUY' ? lo + spread > o.price : hi - spread < o.price) continue;
+      const why = this.entryRefusal(s.symbol, o.side, 'Manual');
+      const t = why ? null : this.openTrade({
+        symbol: o.symbol, side: o.side, source: 'Manual', slPips: o.slPips, tpPips: o.tpPips, limitPrice: o.price,
+        note: 'Limit order filled', context: { setup: 'limit order', ...o.context },
+      });
+      // Reached while the app was not watching: its stop, if passed too, fills at the level.
+      if (t && unwatched) t.restored = true;
+      this.cancelOrder(o.id);
+      const name = `${o.side} limit ${o.symbol} at ${fmt(o.price, s.decimals)}`;
+      this.onOrderEvent?.(t ? `${name} filled: ${fmt(t.lots, 3)} lots` : `${name} cancelled at its price: ${why ?? 'the engine refused it'}`);
+    }
   }
 
   // The closest a stop may sit, in pips: twice the spread. The backtest uses the

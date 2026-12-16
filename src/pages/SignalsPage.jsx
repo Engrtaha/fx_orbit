@@ -8,6 +8,7 @@ import {
 import {
   engine, fmt, marketClosed, symbolMarketClosed, reopenLabel, TIMEFRAMES,
 } from '../data/marketEngine';
+import PendingOrders from '../components/PendingOrders';
 import { loadSettings, isTradingPaused, stopTradingForToday, resumeTrading, subscribeSettings } from '../data/settings';
 import { allowedTimeframes, applyActive, bookDirections, loadLibrary, timeframeLabel } from '../data/strategyBook';
 import { rrLabel, strategyRewardRisk } from '../utils/riskReward';
@@ -412,6 +413,7 @@ export default function SignalsPage() {
           <span className="panel-sub">{openTrades.length} live · FX and index positions close before the weekend</span>
         </div>
         {openTrades.length === 0 && <p className="sig-note">No open trades right now.</p>}
+        <PendingOrders />
         {openTrades.map((trade) => {
           const s = engine.getState(trade.symbol);
           const dec = s?.decimals ?? 5;

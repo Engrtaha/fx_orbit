@@ -7,6 +7,9 @@ import {
   barAt, deltaDivergences, fairValueGaps, keyLevels, newsMarks, sessionBoxes, stackedImbalances, tradeMarkers, tradeSpans,
 } from '../../utils/overlays';
 import { calendarItems } from '../../data/newsWatch';
+import { fetchDepth } from '../../data/tvClient';
+import { highVolumeNodes } from '../../utils/drawings';
+import { sizeText } from '../../utils/depth';
 import { isLiveTf } from './chartShared';
 
 // Charts in one layout share the crosshair: hover one and the others show the
@@ -43,6 +46,8 @@ export function useChartLayers({
         sessions: live && intraday && (on.has('sessions') || on.has('killzones'))
           ? sessionBoxes(bars, { sessions: on.has('sessions'), killZones: on.has('killzones') }) : [],
         levels: daily ? keyLevels(daily) : [],
+        // The engine's bars: the series holds no volume.
+        hvns: live && on.has('hvn') ? highVolumeNodes(engine.getCandles(symbol, tf)) : [],
         fvgs: live && on.has('fvg') ? fairValueGaps(bars) : [],
         trades: spans.slice(0, 20), // lines for the newest 20 (the book is newest first); every trade keeps its marker
         news: on.has('news') && bars.length
@@ -66,6 +71,24 @@ export function useChartLayers({
     });
     return () => { clearInterval(id); unsub(); refreshRef.current = () => {}; };
   }, [symbol, tf, layers, pushMarkers]);
+
+  // The biggest orders waiting in the crypto order book, through the bridge.
+  const walls = layers.has('walls');
+  useEffect(() => {
+    const ov = ovRef.current;
+    const base = engine.getState(symbol)?.base;
+    ov?.set({ walls: [] });
+    if (!walls || engine.getState(symbol)?.group !== 'Crypto') return undefined;
+    let cancelled = false;
+    const load = async () => {
+      if (!engine.getState(symbol)?.tv) { ovRef.current?.set({ walls: [] }); return; }
+      const r = await fetchDepth(symbol, { walls: 1 }).catch(() => null);
+      if (!cancelled) ovRef.current?.set({ walls: (r?.walls ?? []).map((w) => ({ ...w, label: `${sizeText(w.size)} ${base}` })) });
+    };
+    void load();
+    const id = setInterval(() => { void load(); }, 5_000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [symbol, walls, chartId]);
 
   // A click just above or below a bar that carries a trade marker opens that
   // trade's window (the newest, if several share the bar).

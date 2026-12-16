@@ -22,7 +22,7 @@ const CANDLE_HIDDEN = {
 // Candle spacing (px) with the footprint on: wide enough for the sell x buy
 // numbers, as a footprint chart opens on TradingView.
 export const FP_SPACING = 96;
-const SOURCE_LABEL = { '1m': 'one-minute', '5m': 'five-minute', '15m': '15-minute', '1H': 'hourly' };
+const SOURCE_LABEL = { '1m': 'one-minute', '5m': 'five-minute', '15m': '15-minute', '1H': 'hourly', '1D': 'daily' };
 
 // 1-minute history for the fine footprint, kept 10 minutes per instrument and
 // size: a chart repaints often, and a deep download takes a while.
@@ -158,8 +158,8 @@ export function useFootprint({
       return () => { cancelled = true; clearInterval(id); };
     }
 
-    // The finest bars that reach back over every candle on screen (1m on 5m
-    // and 15m charts, 5m on 1H, 15m on 4H, 1H on 1D): 1m bars alone covered
+    // The finest bars that reach back over every candle on screen (1m on 2m
+    // to 15m charts, 5m on 30m and 1H, 15m on 4H, 1H on 1D, 1D on 1W): 1m bars alone covered
     // only the last 3.5 days, so most 1H/4H/1D candles had no footprint.
     const src = footprintSource(tf, Math.max(300, cs.data().length));
     let minutes = [];

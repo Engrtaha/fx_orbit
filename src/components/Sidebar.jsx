@@ -1,12 +1,13 @@
 import { NavLink } from 'react-router-dom';
 import {
-  LayoutDashboard, Zap, LineChart, Newspaper, Clock, History, Wallet, Brain, Send, Settings, Rewind,
+  LayoutDashboard, Zap, LineChart, Newspaper, Clock, History, Wallet, Brain, Send, Settings, Rewind, Layers3,
 } from 'lucide-react';
 
 const NAV = [
   { icon: LayoutDashboard, label: 'Dashboard', to: '/' },
   { icon: Zap, label: 'Signals', to: '/signals' },
   { icon: LineChart, label: 'Charts', to: '/charts' },
+  { icon: Layers3, label: 'Liquidity', to: '/liquidity' },
   { icon: Newspaper, label: 'News', to: '/news' },
   { icon: Clock, label: 'Sessions', to: '/sessions' },
   { icon: History, label: 'History', to: '/history' },

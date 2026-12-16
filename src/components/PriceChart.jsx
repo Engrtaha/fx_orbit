@@ -25,6 +25,7 @@ import {
 import { DrawingsPrimitive } from './chartDrawings';
 import { OverlayPrimitive } from './chartOverlays';
 import ChecklistDialog from './ChecklistDialog';
+import PendingOrders from './PendingOrders';
 import { isLiveTf } from './chart/chartShared';
 import { FP_SPACING, useFootprint } from './chart/useFootprint';
 import { useChartLayers } from './chart/useChartLayers';
@@ -40,8 +41,8 @@ const TOOL_ICONS = {
   trendline: TrendingUp, ray: MoveUpRight, hline: Minus, rectangle: Square, fib: Rows3, fibCircle: CircleDot,
   volumeProfile: ChartBarBig, text: Type, long: ArrowBigUp, short: ArrowBigDown, avwap: Anchor,
 };
-const FOOTPRINT_NOTE = 'Buy and sell volume are estimated from the smaller bars inside each candle (1-minute on 5m and 15m '
-  + 'charts, 5-minute on 1H, 15-minute on 4H, hourly on 1D; ticks on 1m), by where each closed in its range. FX and CFD volume is tick volume (price changes), not exchange order flow. '
+const FOOTPRINT_NOTE = 'Buy and sell volume are estimated from the smaller bars inside each candle (1-minute on 2m to 15m '
+  + 'charts, 5-minute on 30m and 1H, 15-minute on 4H, hourly on 1D, daily on 1W; ticks on 1m), by where each closed in its range. FX and CFD volume is tick volume (price changes), not exchange order flow. '
   + 'Amber marks a row where one side traded 3x the other. The pane below is the cumulative delta, reset at 17:00 New York.';
 const VWAP_NOTE = 'Session VWAP: the volume-weighted average price since 17:00 New York, from tick volume.';
 const KEYS_HELP = `Keys: ${Object.values(TOOLS).map((t) => `${t.key.toUpperCase()} ${t.label}`).join(' · ')}`
@@ -105,18 +106,19 @@ function emaSeries(candles, period) {
   });
 }
 
-// "47s" for a moment, "12:04" within the hour, "2h 04m" beyond it.
+// "47s" for a moment, "12:04" within the hour, "2h 04m" within the day, "3d 02h" beyond it.
 const closeLabel = (ms) => {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  if (s >= 86400) return `${Math.floor(s / 86400)}d ${String(Math.floor((s % 86400) / 3600)).padStart(2, '0')}h`;
   return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
 };
 
 // Wall-clock countdown to the next candle close on every timeframe. The bars
 // are epoch-aligned, so this needs no feed — only the tape being open, which
 // for crypto pairs means always.
-function BarCountdown({ symbol, tf, onTfChange }) {
+function BarCountdown({ symbol, tf, timeframes, onTfChange }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -128,9 +130,9 @@ function BarCountdown({ symbol, tf, onTfChange }) {
       <span className="bc-k">
         <Timer size={11} /> {closed ? 'Market closed — bars are paused' : 'Bar closes in'}
       </span>
-      {TIMEFRAMES.map((t) => {
+      {timeframes.map((t) => {
         const period = tfPeriodMs(t);
-        const left = barCloseIn(t, now);
+        const left = barCloseIn(t, now, symbol);
         return (
           <button
             key={t}
@@ -173,7 +175,8 @@ const describePosition = (d) => {
 };
 
 // compact: a cell of the multi-chart layout (no countdown row, no stat tiles).
-export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compact = false, toolbarExtra = null, linkGroup = null }) {
+// timeframes: the ones to offer (the Strategies page keeps to those it can backtest).
+export default function PriceChart({ pair, symbol, tf, onTfChange, timeframes = TIMEFRAMES, signal, compact = false, toolbarExtra = null, linkGroup = null }) {
   const containerRef = useRef(null);
   const chartRef = useRef(null);
   const candleRef = useRef(null);
@@ -803,6 +806,13 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     }, 'image/png');
   };
 
+  // React runs cleanups in declaration order, so on leaving the page the chart
+  // effect has already destroyed the chart: removing a line then queues a
+  // repaint of it, which throws "Object is disposed".
+  const dropLines = useCallback((cs, lines) => {
+    if (chartRef.current) lines.forEach((l) => cs.removePriceLine(l));
+  }, []);
+
   // active trade-signal levels: entry / SL / TP as dashed price lines with
   // axis labels, removed as soon as the signal closes or the pair switches
   useEffect(() => {
@@ -817,13 +827,26 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       lines.push(mk(signal.sl, 'rgba(251, 75, 106, 0.9)', 'SL'));
       lines.push(mk(signal.tp, 'rgba(45, 212, 167, 0.9)', 'TP'));
     }
-    // React runs cleanups in declaration order, so the chart effect above can
-    // destroy the chart before this one runs: removing a price line from a
-    // destroyed series throws exactly like the screenshot call does.
-    return () => lines.forEach((l) => {
-      try { cs.removePriceLine(l); } catch { /* chart already torn down */ }
+    return () => dropLines(cs, lines);
+  }, [signal, symbol, dropLines]);
+
+  // Your paper limit orders on this instrument: the price, its stop and target.
+  const ordersKey = engine.orders.filter((o) => o.symbol === symbol).map((o) => o.id).join();
+  useEffect(() => {
+    const cs = candleRef.current;
+    if (!cs || !ordersKey) return undefined;
+    const pip = engine.pipFor(symbol);
+    const lines = engine.orders.filter((o) => o.symbol === symbol).flatMap((o) => {
+      const dir = o.side === 'BUY' ? 1 : -1;
+      const mk = (price, color, title, lineStyle, lineWidth = 1) => cs.createPriceLine({ price, color, title, lineStyle, lineWidth, axisLabelVisible: true });
+      return [
+        mk(o.price, o.side === 'BUY' ? '#2dd4a7' : '#fb4b6a', `${o.side} LIMIT`, 0, 2),
+        mk(o.price - dir * o.slPips * pip, 'rgba(251, 75, 106, 0.7)', 'limit SL', 1),
+        mk(o.price + dir * o.tpPips * pip, 'rgba(45, 212, 167, 0.7)', 'limit TP', 1),
+      ];
     });
-  }, [signal, symbol]);
+    return () => dropLines(cs, lines);
+  }, [ordersKey, symbol, dropLines]);
 
   const clearAll = () => {
     if (!drawings.length || !window.confirm(`Delete all ${drawings.length} drawings on ${symbol}?`)) return;
@@ -837,6 +860,15 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
     if (!d) return;
     const plan = positionPlan(d);
     const side = d.type === 'long' ? 'BUY' : 'SELL';
+    if (d.limit) {
+      const price = d.points[0].price;
+      const refused = engine.limitRefusal(symbol, side, price);
+      const o = refused ? null : engine.placeLimit({ symbol, side, price, slPips: plan.slPips, tpPips: plan.tpPips, context: { checklist: loadSettings().checklist ?? [] } });
+      setMessage(o
+        ? `${side} limit ${symbol} waits at ${fmt(price, pair.decimals)}: cancel it under the chart`
+        : `Limit order not placed: ${refused ?? 'check its stop and target'}.`);
+      return;
+    }
     const why = engine.entryRefusal(symbol, side, 'Manual');
     const t = why ? null : engine.openTrade({
       symbol, side, source: 'Manual', slPips: plan.slPips, tpPips: plan.tpPips,
@@ -881,7 +913,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
           </div>
         </div>
         <div className="tf-tabs">
-          {TIMEFRAMES.map((t) => (
+          {timeframes.map((t) => (
             <button
               key={t}
               className={`tf-tab${t === tf ? ' active' : ''}`}
@@ -894,7 +926,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         </div>
       </div>
 
-      {!compact && <BarCountdown symbol={symbol} tf={tf} onTfChange={onTfChange} />}
+      {!compact && <BarCountdown symbol={symbol} tf={tf} timeframes={timeframes} onTfChange={onTfChange} />}
 
       {!compact && (
         <div className="stat-tiles">
@@ -1030,6 +1062,8 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
         )}
       </div>
 
+      <PendingOrders symbol={symbol} />
+
       {/* On the page body: the panel's entry animation (a transform) would trap a fixed window inside it. */}
       {tradeOpen && createPortal(
         <Suspense fallback={null}>
@@ -1039,6 +1073,7 @@ export default function PriceChart({ pair, symbol, tf, onTfChange, signal, compa
       )}
       {trading && (
         <ChecklistDialog symbol={symbol} side={trading.type === 'long' ? 'BUY' : 'SELL'} plan={positionPlan(trading)}
+          limit={trading.limit ? trading.points[0].price : null}
           onCancel={() => setTrading(null)} onConfirm={openPaperTrade} />
       )}
     </section>

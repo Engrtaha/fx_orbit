@@ -8,7 +8,7 @@ beforeEach(() => resetTickCache());
 
 describe('recent ticks for 1m footprints', () => {
   it('reads mid prices', () => {
-    expect(toTicks([row(5, 10), { timestamp: 6, askPrice: 'x', bidPrice: 1 }], 0)).toEqual([{ t: 5, p: 10 }]);
+    expect(toTicks([row(5, 10), { timestamp: 6, askPrice: 'x', bidPrice: 1 }], 0)).toEqual([{ t: 5, p: 10, bid: 9.9, ask: 10.1, bv: 0, av: 0 }]);
   });
 
   it('downloads the window once, then only what is new, and not more than every 8 s', async () => {

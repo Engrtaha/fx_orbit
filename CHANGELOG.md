@@ -4,6 +4,26 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-16 (evening) — Liquidity page, limit orders, more timeframes
+
+### Added
+
+- Liquidity page: an order book heatmap for crypto (Coinbase, recorded by the
+  bridge, `server/orderBook.js`) and the size quoted at the best bid and ask for
+  forex and metals (Dukascopy). New bridge route `/api/depth`.
+- Paper limit orders from the chart's position tool: shown on the chart, filled
+  at their price, cancelled by hand or by the account rules.
+- Chart overlays: high volume nodes (HVN), and the biggest limit orders waiting in
+  the crypto order book. Both are switched on once for existing users.
+- Volume profile: VAH, VAL and HVN can be switched on and off, and the value area's
+  share can be set.
+- 2m, 3m, 10m, 30m and 1W on the Charts page.
+
+### Fixed
+
+- Leaving the Charts page while price lines were on the chart (an active signal)
+  repainted a removed chart and threw "Object is disposed".
+
 ## 2026-12-16 (later) — EMA cross
 
 ### Added

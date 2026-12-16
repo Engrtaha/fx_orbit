@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  footprintSource, mergeRows, scaleVolumes,
+  footprintSource, mergeRows, scaleVolumes, cleanDrawing as cleanD, highVolumeNodes, templateOf as tplOf,
   anchoredVwap, cleanDrawing, compactVolume, cumulativeDelta, distToSegment, dragDrawing, footprintCandle, hitTest,
   linePriceAt, logicalToTime, markImbalances, niceStep, snapToBar, parseLevels, footprintFromTicks, alignFootprint, cleanLevels, fibPrice, FIB_LEVELS, FIB_CIRCLE_LEVELS, positionLevels, rrForTarget, sessionStart, sessionVwap, splitVolume,
   timeToLogical, tradingClock, volumeProfile,
@@ -312,6 +312,7 @@ describe('footprintSource', () => {
     expect(footprintSource('4H')).toBe('15m');
     expect(footprintSource('1D')).toBe('1H'); // the coarsest offered
     expect(footprintSource('1H', 60)).toBe('1m'); // few candles: 1m bars are enough
+    expect(['2m', '3m', '10m', '30m', '1W'].map((t) => footprintSource(t))).toEqual(['1m', '1m', '1m', '5m', '1D']);
   });
 });
 
@@ -341,5 +342,37 @@ describe('scaleVolumes', () => {
   it('leaves bars alone when the feeds share no time', () => {
     const fine = [{ time: 0, volume: 2 }];
     expect(scaleVolumes(fine, [{ time: 999, volume: 5 }], 60)).toBe(fine);
+  });
+});
+
+describe('high volume nodes and profile options', () => {
+  // Small bars walking over 100-160, with two busy areas at 115 and 145.
+  const walk = (extra) => Array.from({ length: 120 }, (_, k) => {
+    const p = 100 + k / 2;
+    return { time: k * 60, open: p, high: p + 1, low: p, close: p + 0.5, volume: 100 + (extra ? 900 * (Math.abs(p - 115) < 2 ? 1 : 0) + 600 * (Math.abs(p - 145) < 2 ? 1 : 0) : 0) };
+  });
+  it('finds the busy areas, busiest first', () => {
+    const n = highVolumeNodes(walk(true));
+    expect(n).toHaveLength(2);
+    expect(Math.abs(n[0].price - 115)).toBeLessThan(2.5);
+    expect(Math.abs(n[1].price - 145)).toBeLessThan(2.5);
+    expect(n[0].lo).toBeLessThan(n[0].price);
+  });
+  it('does not call the ripples of an even profile levels', () => {
+    expect(highVolumeNodes(walk(false)).length).toBeLessThanOrEqual(1); // at most its own busiest row
+    expect(highVolumeNodes([])).toEqual([]);
+    expect(highVolumeNodes([{ time: 0, open: 1, high: 2, low: 1, close: 1, volume: 0 }])).toEqual([]);
+  });
+  it('a wider share makes a wider value area', () => {
+    const a = volumeProfile(walk(true), 0, 1e9, 24, 0.4);
+    const b = volumeProfile(walk(true), 0, 1e9, 24, 0.9);
+    expect(b.vah - b.val).toBeGreaterThan(a.vah - a.val);
+  });
+  it('keeps the marked levels on the drawing and in its template', () => {
+    const d = (vp) => cleanD({ id: 'D-1', symbol: 'X', type: 'volumeProfile', points: [{ time: 1, price: 1 }, { time: 2, price: 2 }], vp });
+    expect(d().vp).toEqual({ vah: true, val: true, hvn: false, va: 70 }); // also profiles drawn before this existed
+    expect(d({ vah: false, hvn: true, va: 80, junk: 1 }).vp).toEqual({ vah: false, val: true, hvn: true, va: 80 });
+    expect(d({ va: 500, val: 'x' }).vp).toMatchObject({ val: true, va: 70 });
+    expect(tplOf(d({ hvn: true })).vp.hvn).toBe(true);
   });
 });

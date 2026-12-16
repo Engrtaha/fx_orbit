@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { CandlestickChart, Columns2, Grid2x2, Square } from 'lucide-react';
-import { TIMEFRAMES, engine } from '../data/marketEngine';
+import { CHART_TIMEFRAMES, engine } from '../data/marketEngine';
 import { loadSettings } from '../data/settings';
 import { activeSignalFor, subscribeSignals } from '../data/signalEngine';
 import PriceChart from '../components/PriceChart';
@@ -25,7 +25,7 @@ function loadLayout(symbols, first) {
     const s = Array.isArray(saved.slots) ? saved.slots[k] : null;
     return {
       symbol: symbols.includes(s?.symbol) ? s.symbol : k === 0 ? first : spare[(k - 1) % Math.max(1, spare.length)] ?? first,
-      tf: TIMEFRAMES.includes(s?.tf) ? s.tf : '15m',
+      tf: CHART_TIMEFRAMES.includes(s?.tf) ? s.tf : '15m',
     };
   });
   return { n, slots };
@@ -95,7 +95,7 @@ export default function ChartsPage() {
               </button>
             ))}
           </div>
-          <PriceChart pair={pair} symbol={pair.symbol} tf={layout.slots[0].tf} onTfChange={(tf) => setSlot(0, { tf })}
+          <PriceChart pair={pair} symbol={pair.symbol} timeframes={CHART_TIMEFRAMES} tf={layout.slots[0].tf} onTfChange={(tf) => setSlot(0, { tf })}
             signal={activeSignalFor(pair.symbol)} />
         </>
       ) : (
@@ -104,7 +104,7 @@ export default function ChartsPage() {
             const p = pairOf(slot.symbol);
             if (!p) return null;
             return (
-              <PriceChart key={k} compact linkGroup="charts-layout" pair={p} symbol={p.symbol} tf={slot.tf} onTfChange={(tf) => setSlot(k, { tf })}
+              <PriceChart key={k} compact linkGroup="charts-layout" pair={p} symbol={p.symbol} timeframes={CHART_TIMEFRAMES} tf={slot.tf} onTfChange={(tf) => setSlot(k, { tf })}
                 signal={activeSignalFor(p.symbol)}
                 toolbarExtra={(
                   <select className="chart-slot-pick" aria-label={`Instrument for chart ${k + 1}`} value={p.symbol}

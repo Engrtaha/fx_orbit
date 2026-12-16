@@ -6,11 +6,12 @@ import { loadSettings } from '../data/settings';
 // Pre-trade checklist: the trader's own rules (Settings → Trading Preferences),
 // each ticked before a paper trade from the chart's position tool opens. Only
 // hand-placed trades pass through here; signals and armed strategies do not.
-export default function ChecklistDialog({ symbol, side, plan, onCancel, onConfirm }) {
+// limit: the entry price of a limit order; null trades at the market.
+export default function ChecklistDialog({ symbol, side, plan, limit = null, onCancel, onConfirm }) {
   const [rules] = useState(() => loadSettings().checklist ?? []);
   const [ticked, setTicked] = useState(() => rules.map(() => false));
   const first = useRef(null);
-  const refusal = engine.entryRefusal(symbol, side, 'Manual');
+  const refusal = limit != null ? engine.limitRefusal(symbol, side, limit) : engine.entryRefusal(symbol, side, 'Manual');
   const ready = ticked.every(Boolean) && !refusal;
 
   useEffect(() => {
@@ -29,9 +30,11 @@ export default function ChecklistDialog({ symbol, side, plan, onCancel, onConfir
           <button type="button" className="td-close" onClick={onCancel} aria-label="Close"><X size={16} /></button>
         </div>
         <p className="checklist-plan">
-          Paper {side} {symbol} at the market price now · stop {fmt(plan.slPips, 1)} pips · target {fmt(plan.tpPips, 1)} pips
+          Paper {side} {symbol} {limit != null ? `limit at ${fmt(limit, engine.getState(symbol)?.decimals ?? 5)}` : 'at the market price now'} · stop {fmt(plan.slPips, 1)} pips · target {fmt(plan.tpPips, 1)} pips
           (1:{fmt(plan.rr, 2)}) · {fmt(plan.lots, 3)} lots from your risk per trade.
-          The box's distances are used; the fill is the live price, not the drawn entry.
+          {limit != null
+            ? ' It waits on the chart until the price gets there, and fills only while FX Orbit is open. Lots are set at the fill.'
+            : ' The box\'s distances are used; the fill is the live price, not the drawn entry.'}
         </p>
         {rules.length ? (
           <ul className="checklist-rules">
@@ -53,7 +56,7 @@ export default function ChecklistDialog({ symbol, side, plan, onCancel, onConfir
           <button type="button" className="btn ghost sm" onClick={onCancel}>Cancel</button>
           <button type="button" className="btn primary sm" disabled={!ready} onClick={onConfirm}
             ref={rules.length ? null : first}>
-            Open paper trade
+            {limit != null ? 'Place limit order' : 'Open paper trade'}
           </button>
         </div>
       </div>

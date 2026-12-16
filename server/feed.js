@@ -11,7 +11,29 @@ export const MAX_CANDLES = 320;
 export const BACKTEST_MAX_CANDLES = 5000;
 
 // FxOrbit timeframe → TradingView timeframe
-export const TF_TO_TV = { '1m': '1', '5m': '5', '15m': '15', '1H': '60', '4H': '240', '1D': 'D' };
+export const TF_TO_TV = {
+  '1m': '1', '3m': '3', '5m': '5', '15m': '15', '30m': '30', '1H': '60', '4H': '240', '1D': 'D', '1W': 'W',
+};
+// TradingView refuses these to a free client ("custom_resolution"), so the
+// bridge builds each bar from two finer ones.
+export const BUILT_TF = { '2m': { from: '1m', sec: 120 }, '10m': { from: '5m', sec: 600 } };
+
+// Bars (ascending) folded into `sec`-long ones on the clock's own grid. The
+// first is dropped when the history starts inside it: its open would be wrong.
+export function foldBars(bars, sec) {
+  const out = [];
+  for (const b of bars) {
+    const time = b.time - (b.time % sec);
+    const last = out[out.length - 1];
+    if (last?.time === time) {
+      last.high = Math.max(last.high, b.high);
+      last.low = Math.min(last.low, b.low);
+      last.close = b.close;
+      last.volume = vol4(last.volume + b.volume);
+    } else out.push({ ...b, time });
+  }
+  return bars.length && bars[0].time % sec ? out.slice(1) : out;
+}
 
 const TV_INDICES = {
   US100: 'CAPITALCOM:US100', US500: 'CAPITALCOM:US500', US30: 'CAPITALCOM:US30',

@@ -11,6 +11,8 @@ const start = async (page, context, extra, opts) => {
     if (!localStorage.getItem('fxorbit-settings')) localStorage.setItem('fxorbit-settings', JSON.stringify(s));
   }, settings(extra));
 };
+// A drawing can be clicked once the chart has painted it: two frames.
+const painted = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 const watchErrors = (page) => {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
@@ -106,5 +108,121 @@ test('EMA cross: 9 and 26 on real bars, lengths can be changed and are remembere
   await page.getByRole('button', { name: 'EMA cross' }).click();
   await expect(short).toHaveValue('12');
   await expect(long).toHaveValue('50');
+  expect(errors).toEqual([]);
+});
+
+test('every chart timeframe loads real bars, and the footprint covers them', async ({ page, context }) => {
+  const errors = watchErrors(page);
+  await start(page, context, { defaultPair: 'EUR/USD', chartLayers: [] });
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  await page.goto('/#/charts');
+  const tabs = page.locator('.tf-tabs .tf-tab');
+  await expect(tabs).toHaveText(['1m', '2m', '3m', '5m', '10m', '15m', '30m', '1H', '4H', '1D', '1W']);
+  // Both rows of timeframes stay on one line at this width.
+  for (const row of ['.tf-tab', '.bc-cell']) {
+    const tops = await page.locator(row).evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+    expect(new Set(tops).size).toBe(1);
+  }
+  await page.getByRole('button', { name: 'Footprint' }).click();
+  for (const [tf, from] of [['2m', 'one-minute'], ['3m', 'one-minute'], ['10m', 'one-minute'], ['30m', 'five-minute'], ['1W', 'daily']]) {
+    await tabs.filter({ hasText: new RegExp(`^${tf}$`) }).click();
+    await expect(page.locator('.draw-note')).toContainText(new RegExp(`Footprint: (\\d+) of \\1 candles from [\\d,]+ ${from} bars`), { timeout: 20_000 });
+    await expect(page.locator('.chart-sim')).toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('volume profile: value area high and low, HVN and the share can be set and are kept', async ({ page, context }) => {
+  const errors = watchErrors(page);
+  await start(page, context, { defaultPair: 'EUR/USD', emaCross: false });
+  await page.setViewportSize({ width: 1400, height: 1100 });
+  await page.goto('/#/charts');
+  await expect(page.locator('.chart-sim')).toHaveCount(0, { timeout: 20_000 });
+  await page.waitForTimeout(1500); // the real bars are in and the chart has fitted them
+  const box = await page.locator('.chart-wrap').boundingBox();
+  const click = (x, y) => page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+  await page.keyboard.press('v');
+  await click(0.3, 0.3);
+  await click(0.6, 0.5);
+  await painted(page);
+  await click(0.45, 0.4);
+  const edit = page.locator('.draw-edit');
+  await expect(edit).toContainText('Volume profile');
+  await expect(edit.getByRole('checkbox', { name: 'VAH' })).toBeChecked();
+  await expect(edit.getByRole('checkbox', { name: 'VAL' })).toBeChecked();
+  await edit.getByRole('checkbox', { name: 'HVN' }).check();
+  await edit.getByRole('checkbox', { name: 'VAL' }).uncheck();
+  await edit.getByLabel('Value area percent').fill('80');
+  await edit.getByLabel('Value area percent').press('Enter');
+  await expect.poll(() => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('fxorbit-drawings')) ?? {}).flat().find((d) => d.type === 'volumeProfile')?.vp))
+    .toEqual({ vah: true, val: false, hvn: true, va: 80 });
+  await page.locator('.chart-wrap').screenshot({ path: 'test-results/live-profile.png' });
+  expect(errors).toEqual([]);
+});
+
+test('paper limit order: placed from the position tool, kept over a reload, cancelled', async ({ page, context }) => {
+  const errors = watchErrors(page);
+  await start(page, context, { defaultPair: 'BTC/USD', emaCross: false });
+  await page.setViewportSize({ width: 1400, height: 1100 });
+  await page.goto('/#/charts');
+  await expect(page.locator('.chart-sim')).toHaveCount(0, { timeout: 20_000 });
+  await page.waitForTimeout(1500); // the real bars are in and the chart has fitted them
+  const box = await page.locator('.chart-wrap').boundingBox();
+  const click = (x, y) => page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+  // Under every bar on screen, so it is below the price: a buy limit.
+  await page.keyboard.press('l');
+  await click(0.5, 0.72);
+  await click(0.6, 0.76);
+  await painted(page);
+  await click(0.55, 0.7);
+  await page.getByRole('button', { name: /Limit order/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Pre-trade checklist' });
+  await expect(dialog).toContainText('Paper BUY BTC/USD limit at');
+  await dialog.getByRole('button', { name: 'Place limit order' }).click();
+  const orders = page.getByRole('list', { name: 'Limit orders waiting' });
+  await expect(orders).toContainText('BUY LIMIT');
+  await expect(orders).toContainText('pips away');
+  await page.locator('.chart-panel').screenshot({ path: 'test-results/live-limit.png' });
+  // Leaving the page with an order on the chart used to repaint a removed chart.
+  await page.goto('/#/signals');
+  await expect(orders).toContainText('BTC/USD');
+  await page.waitForTimeout(300);
+  await page.goto('/#/charts');
+  await page.reload();
+  await expect(orders).toContainText('BUY LIMIT', { timeout: 20_000 });
+  await orders.getByRole('button', { name: /Cancel BUY limit/ }).click();
+  await expect(orders).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('fxorbit-limit-orders'))).toBe('[]');
+  expect(errors).toEqual([]);
+});
+
+test('liquidity page: the crypto order book, and quoted size for forex, said plainly', async ({ page, context }) => {
+  const errors = watchErrors(page);
+  await start(page, context, {});
+  await page.setViewportSize({ width: 1400, height: 1200 });
+  await page.goto('/#/liquidity');
+  await expect(page.locator('.pair-chip', { hasText: 'US100' })).toHaveCount(0); // no book or quotes for an index
+  await expect(page.locator('.liq-panel')).toContainText('Live order book', { timeout: 20_000 });
+  await expect(page.locator('.liq-walls tbody tr')).toHaveCount(2);
+  const map = page.locator('.liq-map');
+  // Green below the price and red above it, on the canvas itself.
+  const colours = () => map.locator('canvas').first().evaluate((c) => {
+    const { data, width, height } = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+    const out = { above: 0, below: 0 };
+    for (let y = 0; y < height; y += 3) for (let x = 0; x < width * 0.8; x += 5) {
+      const i = (y * width + x) * 4;
+      if (data[i + 3] < 20) continue;
+      if (data[i] > 1.5 * data[i + 1] && y < height / 2) out.above += 1;
+      if (data[i + 1] > 1.5 * data[i] && y > height / 2) out.below += 1;
+    }
+    return out;
+  });
+  await expect.poll(async () => { const c = await colours(); return Math.min(c.above, c.below); }, { timeout: 15_000 }).toBeGreaterThan(200);
+  await map.hover({ position: { x: 400, y: 400 } });
+  await expect(page.locator('.liq-readout')).toContainText(/UTC · [\d,.]+ · buyers .* · sellers/);
+  await page.locator('.liq-panel').screenshot({ path: 'test-results/live-liquidity.png' });
+  await page.locator('.pair-chip', { hasText: 'XAU/USD' }).click();
+  await expect(page.locator('.liq-panel')).toContainText('Not an order book', { timeout: 20_000 });
+  await expect(page.locator('.liq-walls')).toHaveCount(0);
   expect(errors).toEqual([]);
 });

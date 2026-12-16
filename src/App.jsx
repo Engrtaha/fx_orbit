@@ -10,6 +10,7 @@ import { BellRing } from 'lucide-react';
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const SignalsPage = lazy(() => import('./pages/SignalsPage'));
 const ChartsPage = lazy(() => import('./pages/ChartsPage'));
+const LiquidityPage = lazy(() => import('./pages/LiquidityPage'));
 const HistoryPage = lazy(() => import('./pages/HistoryPage'));
 const NewsPage = lazy(() => import('./pages/NewsPage'));
 const StrategiesPage = lazy(() => import('./pages/StrategiesPage'));
@@ -33,6 +34,7 @@ const TITLES = {
   '/': { eyebrow: 'Overview', title: 'Dashboard' },
   '/signals': { eyebrow: 'Signal Engine', title: 'Trade Signals' },
   '/charts': { eyebrow: 'Price Action', title: 'Market Charts' },
+  '/liquidity': { eyebrow: 'Order Book', title: 'Liquidity Heatmap' },
   '/history': { eyebrow: 'Performance', title: 'Trade History' },
   '/replay': { eyebrow: 'Practice', title: 'Bar Replay' },
   '/news': { eyebrow: 'Desk Feed', title: 'News Analysis' },
@@ -86,6 +88,8 @@ function startTrading() {
   // A hidden tab runs that timer about once a minute; feed messages keep coming.
   engine.afterCandle = () => { void tickSignals(); };
   engine.onTradeEvent = (event, t) => { void sendAlert(event, t); };
+  // A limit order filled or cancelled at its price: the same notice a drawing alert shows.
+  engine.onOrderEvent = (text) => window.dispatchEvent(new CustomEvent(DRAWING_ALERT_EVENT, { detail: { text } }));
   const stopTradeSync = startTradeSync();
   const stopNewsWatch = startNewsWatch();
   const stopDrawingSync = startDrawingSync();
@@ -95,6 +99,7 @@ function startTrading() {
     stopDrawingAlerts();
     engine.afterCandle = null;
     engine.onTradeEvent = null;
+    engine.onOrderEvent = null;
     unsubSettings();
     clearInterval(sigTimer);
     stopTradeSync();
@@ -192,6 +197,7 @@ function Layout() {
             <Route path="/" element={<DashboardPage />} />
             <Route path="/signals" element={<SignalsPage />} />
             <Route path="/charts" element={<ChartsPage />} />
+            <Route path="/liquidity" element={<LiquidityPage />} />
             <Route path="/history" element={<HistoryPage />} />
             <Route path="/replay" element={<ReplayPage />} />
             <Route path="/news" element={<NewsPage />} />

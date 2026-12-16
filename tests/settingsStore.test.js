@@ -4,7 +4,7 @@ import { seedStorage } from './setup.js';
 // Seed before importing: settings.js reads localStorage at module level nowhere,
 // but every page calls loadSettings() during its first render.
 seedStorage({});
-const { loadSettings, DEFAULT_ENABLED, isTradingPaused, stopTradingForToday, resumeTrading } = await import('../src/data/settings.js');
+const { loadSettings, DEFAULT_ENABLED, isTradingPaused, stopTradingForToday, resumeTrading, saveSettings } = await import('../src/data/settings.js');
 
 const store = (obj) => localStorage.setItem('fxorbit-settings', typeof obj === 'string' ? obj : JSON.stringify(obj));
 
@@ -114,5 +114,14 @@ describe('form numbers and reset', () => {
       spy.mockRestore();
       warn.mockRestore();
     }
+  });
+});
+
+describe('chart layers added later', () => {
+  it('are switched on once in an older saved set, and stay off when turned off', () => {
+    store({ chartLayers: ['fvg'] });
+    expect(loadSettings().chartLayers).toEqual(['fvg', 'hvn', 'walls']);
+    saveSettings({ chartLayers: ['fvg'] });
+    expect(loadSettings().chartLayers).toEqual(['fvg']);
   });
 });

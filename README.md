@@ -67,7 +67,7 @@ server-side.
 
 - **Chart drawing tools** (Charts page, above the chart): Trendline, Ray,
   Horizontal line, Rectangle, Fib retracement, Fib circle, Fixed range volume profile (buy/sell
-  volume per price row, POC and 70% value area), Text note, Long/Short position
+  volume per price row, POC and value area), Text note, Long/Short position
   and Anchored VWAP. Pick a tool and click one or two points. Click a drawing to
   select it: drag it or its handles to move it, Delete removes it, and the bar
   that opens over the chart edits it (note text, a position's R:R). Undo
@@ -77,6 +77,9 @@ server-side.
   standard levels back; *Set as default* makes new drawings of that tool start
   with yours. A retracement has 1 at the first point and 0 at the second, as on
   TradingView (drawn low to high, 0.618 is the 61.8% pullback from the high).
+- **Volume profile levels**: select a volume profile and tick what it marks:
+  value area high (VAH), value area low (VAL) and its high volume nodes (HVN).
+  *Value area* sets the share of the volume it holds (70% by default).
 - **White or dark chart**: the sun/moon button on the chart toolbar; remembered.
 - **Drawing look and templates**: a selected drawing's bar sets its colour,
   line width and style. *Save as template…* keeps that look plus the tool's
@@ -112,6 +115,14 @@ server-side.
   per line); with every rule ticked it opens a paper trade **at the market price
   now** with the box's stop and target distances. Signals and armed strategies
   do not go through the checklist.
+- **Paper limit orders**: draw a Long or Short box with its entry where you want
+  to trade and press *Limit order…*. The order shows on the chart as a line with
+  its stop and target, and in a list under the chart and on Trade Signals, each
+  with *Cancel*. It fills at its own price once the ask (buy) or bid (sell)
+  reaches it, only on live prices and only while the app is open. If the account
+  rules refuse it at that moment (an open trade on the instrument, the daily loss
+  limit, the news pause), it is cancelled and a notice says why. Orders are kept
+  in this browser, not in the shared database.
 - **Volume footprint** (same toolbar): zoomed in, each candle becomes a grid of
   price rows on shared price steps, sell (left) and buy (right) volume in each,
   shaded by volume; the busiest row is boxed, imbalance numbers are bold (red:
@@ -122,8 +133,8 @@ server-side.
   Zoomed out it is a two-sided histogram per candle. A pane under the chart
   shows the cumulative delta, reset at 17:00 New York. Built from the smaller
   bars inside each candle by where each closed in its range: 1-minute bars on
-  5m and 15m charts, 5-minute on 1H, 15-minute on 4H and hourly on 1D, so every
-  candle on screen has one (1D: about the last 200 days). An estimate: FX/CFD
+  2m to 15m charts, 5-minute on 30m and 1H, 15-minute on 4H, hourly on 1D and
+  daily on 1W, so every candle on screen has one (1D: about the last 200 days). An estimate: FX/CFD
   volume is tick volume, not exchange order flow. Needs the bridge (real bars);
   zoom in for numbers. On 1m a candle is a single 1-minute bar, so its footprint
   comes from the ticks inside it instead: Dukascopy's ticks for the 6 hours up
@@ -134,7 +145,7 @@ server-side.
   Switching it on spaces the candles so the sell × buy numbers show at once, as
   a footprint chart opens on TradingView; when zoomed out, neighbouring rows are
   drawn added together so every row stays tall enough for its numbers. Overlays
-  → *Fine footprint (1-minute)* builds 1H, 4H and 1D footprints from Dukascopy's
+  → *Fine footprint (1-minute)* builds the footprints of 30m and above from Dukascopy's
   1-minute history (FX and metals, about the last 40 days; the first download
   can take a few minutes), its volume scaled to TradingView's.
 - **VWAP**: session VWAP (resets at 17:00 New York) from the toolbar, and
@@ -151,6 +162,19 @@ server-side.
   every chart. Switched off, the chart shows its single EMA 20 again. The chart
   holds about 300 bars, so a long length can differ slightly from TradingView's.
   Display only: strategies keep their own 9/21 EMA rule.
+- **Timeframes** on the Charts page: 1m, 2m, 3m, 5m, 10m, 15m, 30m, 1H, 4H, 1D
+  and 1W. TradingView does not serve 2m and 10m to a free client, so the bridge
+  adds them up from 1m and 5m bars. Signals, strategies and backtests keep to
+  1m, 5m, 15m, 1H, 4H and 1D.
+- **Liquidity** (its own page): a heatmap of where buyers (green) and sellers
+  (red) wait, over time, with the trades as circles and bars for what is waiting
+  now. For crypto it is Coinbase's whole order book, sampled every 2 seconds.
+  Past books are not published, so it starts when you open the page (or a crypto
+  chart); the bridge keeps the last hour and stops 5 minutes after the last look.
+  Forex and metals have no shared order book: there the page shows the size
+  Dukascopy quoted at its best bid and ask over the last 6 hours, and says so.
+  Indices and stocks publish neither for free. Orders can be pulled before the
+  price reaches them.
 - **Multi-chart layout**: one, two or four charts on the Charts page, each with
   its own instrument and timeframe; the layout is remembered. In a two or four
   chart layout the crosshair is linked: hover one chart and the others show the
@@ -159,7 +183,10 @@ server-side.
   stop, target and exit, grouped per bar), high-impact calendar releases for the
   pair's currencies (past week and the days ahead), Tokyo/London/New York
   session boxes and the kill zones (1H and below), previous day high/low/close
-  and previous week high/low, and fair value gaps (shaded until filled). With
+  and previous week high/low, high volume nodes (HVN: up to five prices where
+  most volume traded over the bars loaded, the busiest being the POC), the biggest
+  limit orders waiting in the crypto order book (up to three a side within 3% of
+  the price), and fair value gaps (shaded until filled). With
   the footprint on, stacked imbalances (three or more imbalance rows in a row,
   extended until price returns) and delta divergence (a new high won by
   sellers, a new low won by buyers). News shows on any bars; the rest needs real

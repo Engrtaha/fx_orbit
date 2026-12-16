@@ -15,10 +15,11 @@ import {
   MAX_SUBSCRIBE_SYMBOLS,
 } from './security.js';
 import {
-  TF_TO_TV, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES, BACKTEST_MAX_CANDLES, createResubscriber,
+  TF_TO_TV, BUILT_TF, foldBars, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES, BACKTEST_MAX_CANDLES, createResubscriber,
 } from './feed.js';
 import { deepCandles, deepInstrument } from './history.js';
 import { recentTicks } from './ticks.js';
+import { COL_MS, bookProduct, orderBook, stopOrderBooks } from './orderBook.js';
 import { alertsConfig, createBridgeAlerts, telegramSender } from './alerts.js';
 import { decodeEntities, orderFeed, utcUnix } from './newsParse.js';
 import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
@@ -28,7 +29,8 @@ import {
   saveNewsItems, recentNews, newsCount, pruneCalendar, saveTrades, loadTrades,
   loadComments, saveComment, loadShots, saveShot, shotCount, saveDrawings, loadDrawings, drawingCount,
 } from './db/store.js';
-import { cleanDrawing, footprintFromTicks } from '../src/utils/drawings.js';
+import { cleanDrawing, footprintFromTicks, niceStep } from '../src/utils/drawings.js';
+import { quoteColumns } from '../src/utils/depth.js';
 
 const PORT = Number(process.env.TV_PORT || 5178);
 // '::' = dual-stack, so ws://localhost and ws://127.0.0.1 both resolve
@@ -599,7 +601,7 @@ async function handle(req, res) {
     const tf = url.searchParams.get('tf') || '1m';
     // hasOwn, not truthiness: TF_TO_TV['constructor'] is a function and would
     // otherwise sail through validation and be handed to TradingView as a tf.
-    if (!symbol || symbol.length > 24 || !hasOwn(TF_TO_TV, tf)) {
+    if (!symbol || symbol.length > 24 || !(hasOwn(TF_TO_TV, tf) || hasOwn(BUILT_TF, tf))) {
       return json(res, 400, { ok: false, error: 'missing/unknown symbol or tf' });
     }
     // backtest=1 lifts the cap for the Strategies page's backtest; the live
@@ -624,8 +626,12 @@ async function handle(req, res) {
     }
     try {
       const tvSymbol = toTvSymbol(symbol);
-      const candles = await getCandles({ symbol: tvSymbol, timeframe: TF_TO_TV[tf], count });
-      return json(res, 200, { ok: true, symbol, tvSymbol, tf, source: 'tradingview', warning, candles: normHistory(candles, cap) });
+      const built = hasOwn(BUILT_TF, tf) ? BUILT_TF[tf] : null;
+      const raw = await getCandles({
+        symbol: tvSymbol, timeframe: TF_TO_TV[built?.from ?? tf], count: built ? Math.min(BACKTEST_MAX_CANDLES, count * 2 + 1) : count,
+      });
+      const candles = built ? foldBars(normHistory(raw, BACKTEST_MAX_CANDLES), built.sec).slice(-count) : normHistory(raw, cap);
+      return json(res, 200, { ok: true, symbol, tvSymbol, tf, source: 'tradingview', warning, candles });
     } catch (err) {
       return json(res, 502, { ok: false, error: String(err?.message ?? err) });
     }
@@ -690,6 +696,39 @@ async function handle(req, res) {
       // A runaway step (too fine for the prices) would make huge rows lists.
       if (footprints.some((f) => f.rows.length > 400)) return json(res, 400, { ok: false, error: 'step too small for these prices' });
       return json(res, 200, { ok: true, source: 'dukascopy', ticks: ticks.length, footprints });
+    } catch (err) {
+      return json(res, 502, { ok: false, error: String(err?.message ?? err).slice(0, 200) });
+    }
+  }
+
+  // Liquidity: /api/depth?symbol=BTC/USD&since=<t> gives the recorded order book
+  // (crypto; walls=1 for the biggest orders alone), /api/depth?symbol=EUR/USD the
+  // size quoted at the best bid and ask over the last 6 hours (FX and metals).
+  if (url.pathname === '/api/depth' && req.method === 'GET') {
+    const symbol = url.searchParams.get('symbol');
+    if (!symbol || symbol.length > 24) return json(res, 400, { ok: false, error: 'missing symbol' });
+    const product = bookProduct(symbol);
+    if (product) {
+      const { rec, error } = orderBook(product);
+      const since = Number(url.searchParams.get('since')) || 0;
+      return json(res, 200, {
+        ok: true, kind: 'book', source: 'coinbase', step: rec.step, colSec: COL_MS / 1000, ready: rec.ready, error, walls: rec.walls(),
+        ...(url.searchParams.get('walls') === '1' ? {} : { columns: rec.columns.filter((c) => c.t > since) }),
+      });
+    }
+    try {
+      const instrument = await deepInstrument(symbol, '1m');
+      if (!instrument) return json(res, 404, { ok: false, error: `${symbol} has no public order book or quoted sizes` });
+      const nowMs = Date.now();
+      const end = Math.min(nowMs, Math.max(nowMs - 7 * 86400e3, Number(url.searchParams.get('end')) || nowMs));
+      // Dukascopy counts in millions of the base currency.
+      const ticks = (await recentTicks(instrument, 6, { now: end })).map((x) => ({ ...x, bv: x.bv * 1e6, av: x.av * 1e6 }));
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const x of ticks) { if (x.bid < lo) lo = x.bid; if (x.ask > hi) hi = x.ask; }
+      const step = niceStep((hi - lo) / 60); // a price sits on a few rows, so cells have to be tall to read
+      if (!step) return json(res, 502, { ok: false, error: `no quotes for ${symbol} in this window` });
+      return json(res, 200, { ok: true, kind: 'quotes', source: 'dukascopy', step, colSec: 120, ready: true, walls: [], columns: quoteColumns(ticks, 120, step) });
     } catch (err) {
       return json(res, 502, { ok: false, error: String(err?.message ?? err).slice(0, 200) });
     }
@@ -1079,6 +1118,7 @@ function shutdown(signal) {
     try { socket.close(1001, 'bridge shutting down'); } catch { /* already gone */ }
   }
   void bridgeAlerts?.stop();
+  stopOrderBooks();
   server.close(() => { void closeDb().finally(() => process.exit(0)); });
   setTimeout(() => process.exit(0), 3000).unref();
 }

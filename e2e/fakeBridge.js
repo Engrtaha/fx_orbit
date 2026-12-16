@@ -3,7 +3,9 @@
 // over real bars (footprint, overlays, correlation, strength lines, volatility)
 // can be tested without the network. Nothing leaves the test browser.
 
-const TF_SEC = { '1m': 60, '5m': 300, '15m': 900, '1H': 3600, '4H': 14400, '1D': 86400 };
+const TF_SEC = {
+  '1m': 60, '2m': 120, '3m': 180, '5m': 300, '10m': 600, '15m': 900, '30m': 1800, '1H': 3600, '4H': 14400, '1D': 86400, '1W': 604800,
+};
 
 const hash = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) / 4294967295;
 const basePrice = (sym) => (sym.startsWith('XAU') ? 2400 : sym.startsWith('XAG') ? 30 : /JPY/.test(sym) ? 150
@@ -32,6 +34,29 @@ export function bars(symbol, tf, count, now = Date.now() / 1000) {
   return out;
 }
 
+// An order book (crypto) or quoted sizes (the rest) around the price, as
+// /api/depth answers: steady sizes with one big order on each side.
+function depth(symbol, since, wallsOnly) {
+  const book = /^(BTC|ETH|SOL)/.test(symbol);
+  const step = basePrice(symbol) * 1e-4;
+  const now = Math.floor(Date.now() / 2000) * 2;
+  const columns = [];
+  for (let k = 59; k >= 0; k--) {
+    const t = now - k * 2;
+    if (t <= since) continue;
+    const mid = priceAt(symbol, t);
+    const alo = Math.floor(mid / step) + 1;
+    const size = (r) => (r === 12 ? 40 : 1 + (r % 5));
+    columns.push({
+      t, blo: alo - 100, b: Array.from({ length: 100 }, (_, i) => size(99 - i)), alo, a: Array.from({ length: 100 }, (_, i) => size(i)),
+      bid: mid - step / 4, ask: mid + step / 4, tr: k % 6 ? null : [0.5, mid, 0.2, mid],
+    });
+  }
+  const mid = priceAt(symbol, now);
+  const walls = book ? [{ side: 'buy', price: mid * 0.99, size: 40 }, { side: 'sell', price: mid * 1.01, size: 55 }] : [];
+  return { ok: true, kind: book ? 'book' : 'quotes', step, colSec: 2, ready: true, error: null, walls, ...(wallsOnly ? {} : { columns }) };
+}
+
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
 
 export async function fakeBridge(context, { trades = [] } = {}) {
@@ -54,6 +79,7 @@ export async function fakeBridge(context, { trades = [] } = {}) {
         const count = Math.min(5000, Number(url.searchParams.get('count')) || 300);
         return json({ ok: true, source: 'tradingview', candles: bars(symbol, tf, count) });
       }
+      case '/api/depth': return json(depth(url.searchParams.get('symbol'), Number(url.searchParams.get('since')) || 0, url.searchParams.get('walls') === '1'));
       case '/api/news': return json({ ok: true, items: calendar });
       case '/api/trades': return json(get ? { ok: true, db: 'up', trades } : { ok: true });
       case '/api/drawings': return json(get ? { ok: true, drawings: [], more: false } : { ok: true, stored: 0, accepted: 0 });

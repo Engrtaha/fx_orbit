@@ -3,7 +3,7 @@ import { seedStorage } from './setup.js';
 
 seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD' });
 const {
-  engine, fmt, marketClosed, symbolMarketClosed, volatilityPips, TIMEFRAMES, barCloseIn, tfPeriodMs,
+  engine, fmt, marketClosed, symbolMarketClosed, volatilityPips, TIMEFRAMES, CHART_TIMEFRAMES, barCloseIn, tfPeriodMs,
   findReversals, latestReversal, reversalAt,
 } = await import('../src/data/marketEngine.js');
 const { UNIVERSE, stopTradingForToday, resumeTrading } = await import('../src/data/settings.js');
@@ -454,6 +454,19 @@ describe('bar close countdown', () => {
     expect(barCloseIn('5m', 340000)).toBe(260000);          // 40s into the 5m bar
     expect(barCloseIn('1D', Date.UTC(2026, 9, 12, 22, 0, 0))).toBe(7200000); // to midnight UTC
     expect(barCloseIn('4H', Date.UTC(2026, 9, 12, 5, 30, 0))).toBe(9000000); // to 08:00 UTC
+  });
+
+  it('ends the weekly bar with the trading week, not on the epoch grid', () => {
+    expect(CHART_TIMEFRAMES.map(tfPeriodMs)).toEqual(
+      [1, 2, 3, 5, 10, 15, 30, 60, 240, 1440, 10080].map((m) => m * 60000));
+    const at = (iso) => Date.parse(iso);
+    const closes = (iso, symbol) => new Date(at(iso) + barCloseIn('1W', at(iso), symbol)).toISOString().slice(0, 16);
+    expect(closes('2026-12-16T13:00:00Z', 'EUR/USD')).toBe('2026-12-18T22:00'); // Friday 17:00 New York
+    expect(closes('2026-12-18T22:30:00Z', 'EUR/USD')).toBe('2026-12-25T22:00'); // after the close: next week's
+    expect(closes('2026-07-01T13:00:00Z', 'EUR/USD')).toBe('2026-07-03T21:00'); // daylight time
+    expect(closes('2026-12-16T13:00:00Z', 'BTC/USD')).toBe('2026-12-21T00:00'); // Monday 00:00 UTC
+    expect(closes('2026-12-21T00:00:00Z', 'BTC/USD')).toBe('2026-12-28T00:00');
+    expect(closes('2026-12-20T09:00:00Z', 'BTC/USD')).toBe('2026-12-21T00:00'); // Sunday
   });
 
   it('hands a brand new bar the full period', () => {

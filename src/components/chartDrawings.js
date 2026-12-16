@@ -6,7 +6,7 @@
 // hit-tests to select and drag a drawing.
 
 import {
-  FIB_CIRCLE_LEVELS, FIB_LEVELS, anchoredVwap, compactVolume, fibPrice, hitTest, mergeRows, positionLevels, timeToLogical, volumeProfile,
+  FIB_CIRCLE_LEVELS, FIB_LEVELS, anchoredVwap, compactVolume, cleanVp, fibPrice, highVolumeNodes, hitTest, mergeRows, positionLevels, timeToLogical, volumeProfile,
 } from '../utils/drawings';
 
 // Anchored VWAP bands, in standard deviations: ±1 filled, ±2 dashed (the
@@ -31,7 +31,7 @@ const COLORS = {
 const THEMES = {
   dark: {
     colors: COLORS, ink: '#e9effc', muted: '#8291ab', tag: 'rgba(9, 14, 26, 0.92)', cell: '#0b1220',
-    grid: 'rgba(148, 163, 184, 0.28)', poc: '#e9effc', edge: '#03060c', buyImb: '#60a5fa',
+    grid: 'rgba(148, 163, 184, 0.28)', poc: '#e9effc', edge: '#03060c', buyImb: '#60a5fa', va: '#a78bfa', hvn: '#22d3ee',
   },
   light: {
     colors: {
@@ -39,7 +39,7 @@ const THEMES = {
       fibCircle: '#d97706', fib: '#b45309', volumeProfile: '#64748b', text: '#0f172a', avwap: '#db2777',
     },
     ink: '#0f172a', muted: '#475569', tag: 'rgba(255, 255, 255, 0.95)', cell: '#ffffff',
-    grid: 'rgba(15, 23, 42, 0.22)', poc: '#111827', edge: '#ffffff', buyImb: '#2563eb',
+    grid: 'rgba(15, 23, 42, 0.22)', poc: '#111827', edge: '#ffffff', buyImb: '#2563eb', va: '#6d28d9', hvn: '#0e7490',
   },
 };
 // Footprint numbers: the least row height and cell width that fit them.
@@ -264,7 +264,8 @@ export class DrawingsPrimitive {
   }
 
   // Fixed range volume profile: rows of buy (green) and sell (red) volume from
-  // the range's left edge, the value area brighter, the POC as a yellow line.
+  // the range's left edge, the value area brighter, the POC as a yellow line,
+  // and the levels picked in the edit bar (value area high and low, HVNs).
   profile(ctx, d, p1, p2, y) {
     const left = Math.min(p1.x, p2.x);
     const width = Math.abs(p2.x - p1.x);
@@ -273,7 +274,9 @@ export class DrawingsPrimitive {
       ctx.fillText('Volume profile: needs real bars', left + 3, p1.y - 4);
       return [{ x1: p1.x, y1: p1.y - 6, x2: p2.x, y2: p1.y + 6 }];
     }
-    const vp = volumeProfile(this.getVolumeBars?.() ?? [], d.points[0].time, d.points[1].time);
+    const bars = this.getVolumeBars?.() ?? [];
+    const mark = cleanVp(d.vp);
+    const vp = volumeProfile(bars, d.points[0].time, d.points[1].time, 24, mark.va / 100);
     if (!vp || width < 4) return [{ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }];
     const max = Math.max(...vp.rows.map((r) => r.buy + r.sell)) || 1;
     const top = y(vp.rows[vp.rows.length - 1].hi);
@@ -307,6 +310,29 @@ export class DrawingsPrimitive {
         ctx.fillText(`POC · ${vp.bars} bars`, left + 3, py - 3);
       }
     });
+    const fmt = this.series.priceFormatter();
+    const level = (price, name, color, below = false) => {
+      const ly = y(price);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.moveTo(left, ly);
+      ctx.lineTo(left + width, ly);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const label = `${name} ${fmt.format(price)}`;
+      ctx.fillStyle = this.pal.tag;
+      ctx.fillRect(left + width + 2, ly - (below ? 1 : 12), ctx.measureText(label).width + 8, 13);
+      ctx.fillStyle = color;
+      ctx.fillText(label, left + width + 6, ly + (below ? 9 : -2));
+    };
+    if (mark.vah) level(vp.vah, 'VAH', this.pal.va);
+    if (mark.val) level(vp.val, 'VAL', this.pal.va, true);
+    if (mark.hvn) {
+      const times = d.points.map((p) => p.time).sort((a, b) => a - b);
+      for (const n of highVolumeNodes(bars, ...times)) level(n.price, 'HVN', this.pal.hvn);
+    }
     return [{ x1: left, y1: top, x2: left + width, y2: bottom }];
   }
 

@@ -3,7 +3,7 @@ import {
   isLoopback, hostAllowed, allowedOrigin, foreignRequest, brokerRefusal, requestUrl, sanitizeSubscribe, hasOwn,
   MAX_SUBSCRIBE_SYMBOLS, MAX_SUBSCRIBE_TFS,
 } from '../server/security.js';
-import { TF_TO_TV, toTvSymbol, normHistory, createResubscriber } from '../server/feed.js';
+import { TF_TO_TV, BUILT_TF, foldBars, toTvSymbol, normHistory, createResubscriber } from '../server/feed.js';
 
 describe('bridge access control', () => {
   it('accepts every loopback spelling and nothing else', () => {
@@ -167,5 +167,20 @@ describe('feed re-subscribe after TradingView drops', () => {
     r.cancel();
     expect(clock.pending).toEqual([]);
     expect(r.pending).toBe(false);
+  });
+});
+
+describe('2m and 10m bars, built by the bridge', () => {
+  const bar = (time, o, h, l, c, volume) => ({ time, open: o, high: h, low: l, close: c, volume });
+  it('adds up the finer bars on the clock grid and drops a half first bar', () => {
+    const t = 1_800_000_000; // a multiple of 600
+    const out = foldBars([bar(t - 60, 9, 9, 9, 9, 1), bar(t, 1, 3, 1, 2, 10), bar(t + 60, 2, 5, 0.5, 4, 5), bar(t + 120, 4, 4, 3, 3, 7)], 120);
+    expect(out).toEqual([bar(t, 1, 5, 0.5, 4, 15), bar(t + 120, 4, 4, 3, 3, 7)]);
+    expect(foldBars([], 120)).toEqual([]);
+  });
+  it('never asks TradingView for a resolution it refuses', () => {
+    for (const { from } of Object.values(BUILT_TF)) expect(TF_TO_TV[from]).toBeTruthy();
+    expect(TF_TO_TV['2m']).toBeUndefined();
+    expect(TF_TO_TV['10m']).toBeUndefined();
   });
 });

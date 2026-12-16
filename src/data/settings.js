@@ -90,6 +90,9 @@ export const DEFAULT_ENABLED = [
 const SETTINGS_KEY = 'fxorbit-settings';
 const STRATEGIES_KEY = 'fxorbit-strategies';
 
+// Chart layers added after people had saved their own set: switched on once.
+const NEW_LAYERS = ['hvn', 'walls'];
+
 const defaults = {
   // Generic on purpose: the repo is shared, so a default must not be anyone's
   // real name or address.
@@ -128,7 +131,9 @@ const defaults = {
   // The price chart's background: 'dark' or 'light' (white).
   chartTheme: 'dark',
   // What the chart's Overlays menu draws (PriceChart LAYERS).
-  chartLayers: ['trades', 'news', 'stacked', 'divergence'],
+  chartLayers: ['trades', 'news', 'stacked', 'divergence', ...NEW_LAYERS],
+  // 1 once layers added later (NEW_LAYERS) were switched on in an older saved set.
+  chartLayersRev: 0,
   // The chart's EMA cross indicator and its two lengths (utils/emaCross.js).
   emaCross: true,
   emaShort: 9,
@@ -213,6 +218,10 @@ export function loadSettings() {
   // this returns, so "fixing" it on read would silently overwrite a pair the
   // user switched off and means to switch back on. Pages resolve it themselves.
   if (!next.pairs.length) next.pairs = [...defaults.pairs];
+  if (next.chartLayersRev < 1) {
+    next.chartLayers = [...new Set([...next.chartLayers, ...NEW_LAYERS])];
+    next.chartLayersRev = 1;
+  }
   // A saved rate table keeps every currency it does not mention at the default.
   next.policyRates = { ...defaults.policyRates, ...(next.policyRates && typeof next.policyRates === 'object' ? next.policyRates : {}) };
   return next;
