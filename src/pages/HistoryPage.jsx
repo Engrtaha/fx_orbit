@@ -10,6 +10,7 @@ import { EXTERNAL_SOURCES, UNIVERSE, loadSettings } from '../data/settings';
 import { fetchBacktestBars } from '../data/tvClient';
 import { whatIfGrid } from '../utils/whatIf';
 import TradeDetail from '../components/TradeDetail';
+import AskJournal from '../components/AskJournal';
 import { decodeReport, parseMtHistory } from '../utils/mtImport';
 
 const FILTERS = ['All', 'Open', 'Wins', 'Losses', 'To review'];
@@ -243,6 +244,7 @@ export default function HistoryPage() {
       )}
 
       <Journal trades={trades} />
+      <AskJournal trades={trades} />
 
       <section className="panel eq-panel rise">
         <div className="panel-head">

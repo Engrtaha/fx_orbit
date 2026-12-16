@@ -217,19 +217,31 @@ describe('Ollama wiring', () => {
     expect(calls[0].headers).toEqual({ 'Content-Type': 'application/json' });
   });
 
-  it('keeps other Ollama models on the OpenAI-compatible route', async () => {
+  it('sends other Ollama models to the native route with a context that fits in memory', async () => {
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      calls.push({ url: String(url), body: JSON.parse(opts.body) });
+      return { ok: true, json: async () => ({ message: { content: 'OK' } }) };
+    }));
+    const settings = { aiProvider: 'ollama', aiBaseUrl: 'http://localhost:11434/v1', aiModel: 'qwen2.5vl:7b' };
+    expect(await aiChat(settings, [{ role: 'user', content: 'Reply OK' }], { maxTokens: 8, json: true })).toBe('OK');
+    expect(calls[0].url).toBe('http://localhost:11434/api/chat');
+    expect(calls[0].body).toEqual({
+      model: 'qwen2.5vl:7b', messages: [{ role: 'user', content: 'Reply OK' }], stream: false, keep_alive: '10m', format: 'json',
+      options: { num_ctx: 8192, temperature: 0.2, num_predict: 8 },
+    });
+  });
+
+  it('keeps OpenAI-compatible servers on /chat/completions', async () => {
     const calls = [];
     vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
       calls.push({ url: String(url), body: JSON.parse(opts.body) });
       return { ok: true, json: async () => ({ choices: [{ message: { content: 'OK' } }] }) };
     }));
-    const settings = { aiProvider: 'ollama', aiBaseUrl: 'http://localhost:11434/v1', aiModel: 'llama3.2:latest' };
+    const settings = { aiProvider: 'openai', aiBaseUrl: 'https://api.example.com/v1', aiApiKey: 'k', aiModel: 'm' };
     expect(await aiChat(settings, [{ role: 'user', content: 'Reply OK' }], { maxTokens: 8 })).toBe('OK');
-    expect(calls[0].url).toBe('http://localhost:11434/v1/chat/completions');
-    expect(calls[0].body).toEqual({
-      model: 'llama3.2:latest', temperature: 0.2,
-      messages: [{ role: 'user', content: 'Reply OK' }], max_tokens: 8,
-    });
+    expect(calls[0].url).toBe('https://api.example.com/v1/chat/completions');
+    expect(calls[0].body).toEqual({ model: 'm', temperature: 0.2, messages: [{ role: 'user', content: 'Reply OK' }], max_tokens: 8 });
   });
 
   it('adds /v1 to the documented Ollama address and falls back to its own model', async () => {

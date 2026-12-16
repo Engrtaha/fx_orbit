@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, createChart } from 'lightweight-charts';
-import { ArrowDownRight, ArrowUpRight, FastForward, Pause, Play, SkipForward, X } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, FastForward, Flag, Pause, Play, SkipForward, X } from 'lucide-react';
 import { CHART_TIMEFRAMES, atrAt, engine, fmt } from '../data/marketEngine';
 import { loadSettings } from '../data/settings';
 import { fetchBacktestBars } from '../data/tvClient';
-import { REPLAY_KEY, closeReplayTrade, openReplayTrade, replayStats, stepReplayTrade } from '../utils/replay';
+import {
+  CHALLENGES_KEY, REPLAY_KEY, challengeEquity, challengeRisk, closeReplayTrade, judgeChallenge, newChallenge, openReplayTrade, replayStats,
+  stepReplayTrade,
+} from '../utils/replay';
+import { PROP_PRESETS } from '../utils/propFirm';
+import { verdictOf } from '../utils/tradeStats';
 import { crosshairTime } from '../utils/time';
 import { wheelScrollsPage } from '../utils/chartWheel';
 
@@ -18,6 +23,12 @@ const loadSession = () => {
 const saveSession = (trades) => {
   try { localStorage.setItem(REPLAY_KEY, JSON.stringify(trades.slice(0, 500))); } catch { /* storage full */ }
 };
+const loadAttempts = () => {
+  try { return JSON.parse(localStorage.getItem(CHALLENGES_KEY)) ?? []; } catch { return []; }
+};
+// A trade closed inside a challenge: its R in money at the risk taken at entry.
+const withPnl = (t) => (t?.cash ? { ...t, pnl: +(t.R * t.cash).toFixed(2) } : t);
+const VERDICT_WORDS = { few: 'too few to judge', unclear: 'unclear', winning: 'winning', losing: 'losing' };
 
 // Bar replay: step through past bars, trade at the latest close, see how it
 // went. Practice only: replay trades stay in this browser and never reach the
@@ -42,6 +53,11 @@ export default function ReplayPage() {
   const [stopAtr, setStopAtr] = useState(1.4);
   const [open, setOpen] = useState(null);
   const [session, setSession] = useState(loadSession);
+  // Prop-firm challenge (utils/replay.js): lasts while this page is open.
+  const [challenge, setChallenge] = useState(null);
+  const [attempts, setAttempts] = useState(loadAttempts);
+  const [plan, setPlan] = useState({ preset: Object.keys(PROP_PRESETS)[0], balance: 10000, riskPct: 1, limitDays: 30 });
+  const running = challenge?.status === 'in progress';
 
   const wrapRef = useRef(null);
   const chartRef = useRef(null);
@@ -112,19 +128,55 @@ export default function ReplayPage() {
     ].map(([price, color, lineStyle, title]) => s.createPriceLine({ price, color, lineStyle, lineWidth: 1, axisLabelVisible: true, title })) : [];
   }, [open]);
 
+  // A finished challenge goes to the list of attempts.
+  const settle = (ch) => {
+    setChallenge(ch);
+    if (ch.status === 'in progress') return;
+    setPlaying(false);
+    setAttempts((cur) => {
+      const next = [{
+        id: ch.id, name: ch.name, status: ch.status, reason: ch.reason, symbol: ch.symbol, tf: ch.tf, startedAt: ch.startedAt, endedAt: ch.endedAt,
+        trades: ch.trades.length, gainPct: +(((challengeEquity(ch) - ch.balance) / ch.balance) * 100).toFixed(2),
+      }, ...cur].slice(0, 100);
+      try { localStorage.setItem(CHALLENGES_KEY, JSON.stringify(next)); } catch { /* storage full */ }
+      return next;
+    });
+  };
+  const addToChallenge = (ch, t) => (ch && t?.cash ? { ...ch, trades: [...ch.trades, { closedAt: t.closedAt, pnl: t.pnl, R: t.R }] } : ch);
+
   const step = (n = 1) => {
     if (!bars.length) return;
     let next = cursor;
     let trade = open;
+    let ch = challenge;
     const closed = [];
     for (let k = 0; k < n && next < bars.length - 1; k++) {
       next += 1;
       const after = stepReplayTrade(trade, bars[next]);
-      if (after !== trade && after?.status === 'closed') { closed.push(after); trade = null; } else trade = after;
+      if (after !== trade && after?.status === 'closed') {
+        const done = withPnl(after);
+        closed.push(done);
+        ch = addToChallenge(ch, done);
+        trade = null;
+      } else trade = after;
+      if (ch?.status === 'in progress') {
+        ch = judgeChallenge(ch, trade, bars[next]);
+        // A breached account closes what is open at that bar.
+        if (ch.status !== 'in progress') {
+          if (trade?.cash) {
+            const done = withPnl(closeReplayTrade(trade, bars[next]));
+            closed.push(done);
+            ch = { ...ch, trades: [...ch.trades, { closedAt: done.closedAt, pnl: done.pnl, R: done.R }] };
+            trade = null;
+          }
+          break;
+        }
+      }
     }
     setCursor(next);
     setOpen(trade);
     if (closed.length) record(closed);
+    if (ch !== challenge) settle(ch);
     if (next >= bars.length - 1) setPlaying(false);
   };
   const record = (closed) => {
@@ -149,14 +201,25 @@ export default function ReplayPage() {
   const spread = (engine.defs.get(symbol)?.spread ?? 0) * engine.pipFor(symbol);
   const place = (side) => {
     if (!bar || open || !(atr > 0)) return;
-    setOpen(openReplayTrade({ side, bar, stopDist: atr * stopAtr, rr, spread }));
+    const t = openReplayTrade({ side, bar, stopDist: atr * stopAtr, rr, spread });
+    setOpen(t && running ? { ...t, cash: challengeRisk(challenge) } : t);
   };
   const closeNow = () => {
     if (!open || !bar) return;
-    record([closeReplayTrade(open, bar)]);
+    const done = withPnl(closeReplayTrade(open, bar));
+    record([done]);
     setOpen(null);
+    if (running && done.cash) settle(judgeChallenge(addToChallenge(challenge, done), null, bar));
   };
+  const startChallenge = () => {
+    if (!bar) return;
+    setChallenge(newChallenge({ name: plan.preset, rules: PROP_PRESETS[plan.preset], balance: plan.balance, riskPct: plan.riskPct, limitDays: plan.limitDays, symbol, tf, at: bar.time }));
+  };
+  const giveUp = () => settle({ ...challenge, status: 'failed', reason: 'Given up', endedAt: bar?.time ?? null });
   const stats = replayStats(session);
+  const verdict = verdictOf(session.filter((t) => t.status === 'closed').map((t) => t.R));
+  const passed = attempts.filter((a) => a.status === 'passed').length;
+  const chEquity = challenge ? challengeEquity(challenge) : 0;
   const dec = engine.defs.get(symbol)?.decimals ?? 5;
 
   return (
@@ -171,7 +234,7 @@ export default function ReplayPage() {
           {CHART_TIMEFRAMES.map((t) => <option key={t}>{t}</option>)}
         </select>
         <input className="inp sm" type="date" aria-label="Start date" value={start} onChange={(e) => setStart(e.target.value)} />
-        <button className="btn primary sm" onClick={load}>Load</button>
+        <button className="btn primary sm" onClick={load} disabled={running} title={running ? 'Finish or give up the challenge first' : undefined}>Load</button>
         <span className="dim" role="status">{status}</span>
       </section>
 
@@ -206,10 +269,71 @@ export default function ReplayPage() {
         </div>
       </section>
 
+      <section className="panel rise replay-challenge">
+        <div className="panel-head">
+          <span className="panel-title"><Flag size={14} /> Prop-firm challenge</span>
+          <span className="panel-sub">
+            Pass or fail a funded-account challenge on these bars · {attempts.length ? `passed ${passed} of ${attempts.length}` : 'no attempts yet'} · practice, not a real evaluation
+          </span>
+        </div>
+        {!challenge || !running ? (
+          <div className="replay-bar">
+            <select className="inp sm" aria-label="Challenge rules" value={plan.preset} onChange={(e) => setPlan({ ...plan, preset: e.target.value })}>
+              {Object.keys(PROP_PRESETS).map((k) => <option key={k}>{k}</option>)}
+            </select>
+            <span className="k">Balance</span>
+            <input className="inp sm bal" type="number" min="1000" step="1000" aria-label="Starting balance" value={plan.balance} onChange={(e) => setPlan({ ...plan, balance: Number(e.target.value) || 10000 })} />
+            <span className="k">Risk %</span>
+            <input className="inp sm" type="number" min="0.1" max="5" step="0.1" aria-label="Risk per trade, percent" value={plan.riskPct} onChange={(e) => setPlan({ ...plan, riskPct: Math.min(5, Number(e.target.value) || 1) })} />
+            <span className="k">Days (0 = no limit)</span>
+            <input className="inp sm" type="number" min="0" max="365" step="1" aria-label="Time limit in days" value={plan.limitDays} onChange={(e) => setPlan({ ...plan, limitDays: Number(e.target.value) || 0 })} />
+            <button className="btn primary sm" onClick={startChallenge} disabled={!bar || !!open}>Start at this bar</button>
+            {challenge && (
+              <span className={challenge.status === 'passed' ? 'up' : 'dn'} role="status">
+                <b>{challenge.status === 'passed' ? 'Passed' : 'Failed'}</b>: {challenge.reason}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="replay-bar" role="status">
+            <b>{challenge.name}</b>
+            <span>Balance {chEquity.toFixed(2)} ({chEquity >= challenge.balance ? '+' : ''}{(((chEquity - challenge.balance) / challenge.balance) * 100).toFixed(2)}% of {challenge.rules.target}%)</span>
+            <span className="dim">
+              {challenge.check?.days ?? 0} of {challenge.rules.minDays} trading days · day loss limit {challenge.rules.dailyLoss}% · max loss {challenge.rules.maxLoss}%{challenge.rules.trailing ? ' trailing' : ''}
+              {challenge.limitDays ? ` · day ${Math.max(0, Math.floor(((bar?.time ?? challenge.startedAt) - challenge.startedAt) / 86400))} of ${challenge.limitDays}` : ''}
+            </span>
+            <span className="dim">Next trade risks {challengeRisk(challenge).toFixed(2)}</span>
+            <button className="btn ghost sm" onClick={giveUp}>Give up</button>
+          </div>
+        )}
+        {attempts.length > 0 && (
+          <div className="table-scroll">
+            <table className="watch">
+              <thead><tr><th>Rules</th><th>Bars</th><th>Started</th><th>Result</th><th className="num">Trades</th><th className="num">Gain</th></tr></thead>
+              <tbody>
+                {attempts.slice(0, 10).map((a) => (
+                  <tr key={a.id}>
+                    <td>{a.name}</td>
+                    <td className="dim">{a.symbol} · {a.tf}</td>
+                    <td className="dim">{crosshairTime(a.startedAt)}</td>
+                    <td className={a.status === 'passed' ? 'up' : 'dn'}>{a.status === 'passed' ? 'Passed' : 'Failed'} · {a.reason}</td>
+                    <td className="num">{a.trades}</td>
+                    <td className={`num ${a.gainPct >= 0 ? 'up' : 'dn'}`}>{a.gainPct >= 0 ? '+' : ''}{a.gainPct}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       <section className="panel rise">
         <div className="panel-head">
           <span className="panel-title">Practice results</span>
-          <span className="panel-sub">{stats.count} trades · win {Math.round(stats.winRate * 100)}% · {stats.avgR >= 0 ? '+' : ''}{stats.avgR}R per trade · {stats.totalR >= 0 ? '+' : ''}{stats.totalR}R total</span>
+          <span className="panel-sub">
+            {stats.count} trades · win {Math.round(stats.winRate * 100)}% · {stats.avgR >= 0 ? '+' : ''}{stats.avgR}R per trade · {stats.totalR >= 0 ? '+' : ''}{stats.totalR}R total
+            {stats.count > 0 && ` · ${VERDICT_WORDS[verdict.verdict]}${verdict.n > 1 ? ` (±${(1.64 * verdict.se).toFixed(2)}R)` : ''}`}
+          </span>
           {session.length > 0 && (
             <button className="btn ghost xs" onClick={() => { if (window.confirm('Clear all practice trades in this browser?')) { setSession([]); saveSession([]); } }}>Clear</button>
           )}

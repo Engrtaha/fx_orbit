@@ -1,5 +1,6 @@
 // ── FxOrbit settings persistence (localStorage) ─────────────────────────────
 import { DEFAULT_POLICY_RATES, DEFAULT_SWAP_MARKUP } from './costs';
+import { TILT_DEFAULTS } from '../utils/tilt';
 
 export const UNIVERSE = [
   // Majors
@@ -171,6 +172,7 @@ const defaults = {
   // Today's realized loss plus open losses reaching this % of the day's
   // starting balance stops new entries until 00:00 UTC (0 = off).
   dailyLossLimitPct: 3,
+  tiltGuard: { ...TILT_DEFAULTS }, // utils/tilt.js: pauses hand-placed trades after losses
   // Open positions and active signals may lean the same way on one currency
   // this many times: long EUR/USD and long GBP/USD are two short-USD bets.
   maxSameCurrency: 2,

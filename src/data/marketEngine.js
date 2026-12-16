@@ -13,6 +13,7 @@ import { backtestCovers, forwardVerdict } from './backtest';
 import { bookSetup, isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 import { nyCloseOn, swapCost } from './costs';
 import { verdictOf, tradeR } from '../utils/tradeStats';
+import { tiltState } from '../utils/tilt';
 import {
   MAX_ORDERS, cleanOrder, loadOrders, loadWatched, orderName, saveOrders, saveWatched,
 } from './orders';
@@ -916,8 +917,17 @@ class MarketEngine {
     const risk = this.riskBlock(symbol, side);
     if (risk) return risk;
     if (isTradingPaused(this.now())) return 'trading is paused for today';
+    if (source === 'Manual' || source === 'News AI') {
+      const tilt = this.tilt();
+      if (tilt.block) return tilt.block;
+    }
     if (!s.tv || this.lastLivePrice(s) == null) return `${symbol} has no live price yet`;
     return null;
+  }
+
+  // Tilt guard (utils/tilt.js): the trader's own trades after losses.
+  tilt(settings = loadSettings()) {
+    return tiltState(this.trades, this.now(), settings.tiltGuard);
   }
 
   hasOpenTrade(symbol) {
@@ -988,7 +998,7 @@ class MarketEngine {
     if (!(price > 0)) return 'the price is missing';
     if (!this.orderKind(symbol, side, price)) return 'that is the market price now: use a paper trade';
     if (this.orders.length >= MAX_ORDERS) return `there are already ${MAX_ORDERS} orders waiting`;
-    return null;
+    return this.tilt().block;
   }
 
   placeOrder({ symbol, side, price, slPips, tpPips, context = null }) {

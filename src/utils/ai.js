@@ -58,7 +58,7 @@ export const modelsEndpoint = (settings) => aiEndpoint(settings, '/models');
 const isQwen3Vl8b = (settings) => aiProviderOf(settings) === 'ollama' && aiModelOf(settings) === 'qwen3-vl:8b';
 const nativeChatEndpoint = (settings) => `${aiEndpoint(settings, '').replace(/\/v1$/, '')}/api/chat`;
 
-function nativeMessages(messages) {
+function nativeMessages(messages, noThink = true) {
   const converted = messages.map((message) => {
     if (typeof message.content === 'string') return { role: message.role, content: message.content };
     const text = [];
@@ -71,6 +71,7 @@ function nativeMessages(messages) {
     }
     return { role: message.role, content: text.join('\n'), ...(images.length ? { images } : {}) };
   });
+  if (!noThink) return converted;
   // This tag's bare template ignores think:false, so raw ChatML must force a
   // non-thinking answer before the app parses JSON or shows the reply.
   const lastUser = converted.findLastIndex((message) => message.role === 'user');
@@ -250,8 +251,14 @@ export function attachmentContent(prompt, files, { vision = true } = {}) {
 }
 
 // The native route controls runner memory; mmap keeps CPU-only weights file-backed instead of anonymous.
+// Other Ollama models also go through the native route: the OpenAI-compatible
+// /v1 one cannot set the context size, and Ollama's default for some models
+// (qwen2.5vl: 39 GiB) is more memory than a laptop has.
+export const OLLAMA_CTX = 8192;
+
 export async function aiChat(settings, messages, { temperature = 0.2, json = false, maxTokens, timeoutMs } = {}) {
   const qwen = isQwen3Vl8b(settings);
+  const native = aiProviderOf(settings) === 'ollama';
   const payload = qwen
     ? {
         model: aiModelOf(settings), temperature, messages: nativeMessages(messages),
@@ -261,17 +268,22 @@ export async function aiChat(settings, messages, { temperature = 0.2, json = fal
           ...(maxTokens ? { num_predict: maxTokens } : {}),
         },
       }
+    : native ? {
+        model: aiModelOf(settings), messages: nativeMessages(messages, false), stream: false, keep_alive: '10m',
+        ...(json ? { format: 'json' } : {}),
+        options: { num_ctx: OLLAMA_CTX, temperature, ...(maxTokens ? { num_predict: maxTokens } : {}) },
+      }
     : {
         model: aiModelOf(settings), temperature, messages,
         ...(maxTokens ? { max_tokens: maxTokens } : {}), ...(json ? aiJsonMode(settings) : {}),
       };
-  const body = await fetchJson(qwen ? nativeChatEndpoint(settings) : chatEndpoint(settings), {
+  const body = await fetchJson(native ? nativeChatEndpoint(settings) : chatEndpoint(settings), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...aiAuthHeaders(settings) },
     body: JSON.stringify(payload),
     timeoutMs: timeoutMs ?? aiTimeoutMs(settings),
   });
-  return qwen ? body.message?.content ?? '' : body.choices?.[0]?.message?.content ?? '';
+  return native ? body.message?.content ?? '' : body.choices?.[0]?.message?.content ?? '';
 }
 
 // Local models wrap JSON in prose and sometimes emit more than one object, so a

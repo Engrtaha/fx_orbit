@@ -5,6 +5,8 @@
 // fills at the open). Replay trades live in this browser only (source
 // 'Replay') and never touch the paper account.
 
+import { propCheck } from './propFirm';
+
 export const REPLAY_KEY = 'fxorbit-replay';
 
 // A new practice trade at the close of `bar`, paying the spread like a live fill.
@@ -51,4 +53,41 @@ export function replayStats(trades) {
     avgR: done.length ? +(total / done.length).toFixed(3) : 0,
     totalR: +total.toFixed(2),
   };
+}
+
+// ── Prop-firm challenge on replay bars ───────────────────────────────────────
+// A practice run of a funded-account challenge (utils/propFirm.js rules) on
+// past bars: each trade risks `riskPct` of the balance at entry, so R becomes
+// money; the open trade's worst point on each bar counts against the loss
+// limits, and `limitDays` calendar days (0 = none) end it.
+export const CHALLENGE_KEY = 'fxorbit-replay-challenge';
+export const CHALLENGES_KEY = 'fxorbit-replay-challenges';
+
+export function newChallenge({ name, rules, balance, riskPct, limitDays = 0, symbol, tf, at }) {
+  return {
+    id: `C-${Date.now().toString(36)}`, name, rules: { ...rules }, balance: Number(balance), riskPct: Number(riskPct),
+    limitDays: Number(limitDays) || 0, symbol, tf, startedAt: at, trades: [], status: 'in progress', reason: '',
+  };
+}
+
+export const challengeEquity = (ch) => ch.balance + ch.trades.reduce((a, t) => a + t.pnl, 0);
+export const challengeRisk = (ch) => +((challengeEquity(ch) * ch.riskPct) / 100).toFixed(2);
+
+// The challenge after the bar `bar` (an open trade carries its money at risk in `cash`).
+export function judgeChallenge(ch, open, bar) {
+  if (!ch || ch.status !== 'in progress') return ch;
+  let worst = null;
+  if (open && bar && bar.time > open.openedAt) {
+    const dir = open.side === 'BUY' ? 1 : -1;
+    const r = ((dir > 0 ? bar.low : bar.high) - open.entry) * dir / open.risk;
+    worst = { pnl: Math.max(-1, r) * open.cash, at: bar.time * 1000 };
+  }
+  const res = propCheck(ch.trades.map((t) => ({ status: 'closed', closedAt: t.closedAt * 1000, pnl: t.pnl })), {
+    balance: ch.balance, ...ch.rules, open: worst,
+  });
+  const days = bar ? (bar.time - ch.startedAt) / 86400 : 0;
+  if (res.status === 'in progress' && ch.limitDays > 0 && days > ch.limitDays) {
+    return { ...ch, status: 'failed', reason: `Time limit (${ch.limitDays} days) reached: ${res.reason.toLowerCase()}`, endedAt: bar.time, check: res };
+  }
+  return { ...ch, status: res.status, reason: res.reason, endedAt: res.status === 'in progress' ? null : bar?.time ?? null, check: res };
 }

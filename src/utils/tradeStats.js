@@ -48,6 +48,7 @@ export const GROUPINGS = {
     },
   },
   symbol: { label: 'Instrument', key: (t) => t.symbol },
+  side: { label: 'Side', key: (t) => (t.side === 'SELL' ? 'Sell' : 'Buy') },
   // The trader's own review (TradeDetail → Journal). A trade with two tags
   // counts in both groups.
   tag: { label: 'Tag', key: (t) => (t.journal?.tags?.length ? t.journal.tags : NOT_TAGGED) },

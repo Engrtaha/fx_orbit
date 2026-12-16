@@ -17,7 +17,9 @@ export async function fetchJson(url, { timeoutMs = BRIDGE_TIMEOUT_MS, ...init } 
   const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   const body = await res.json().catch(() => null);
   if (!res.ok || body === null) {
-    const detail = typeof body?.error === 'string' ? body.error : `HTTP ${res.status}`;
+    // OpenAI-style servers (Ollama too) send { error: { message } }.
+    const detail = typeof body?.error === 'string' ? body.error
+      : typeof body?.error?.message === 'string' ? body.error.message : `HTTP ${res.status}`;
     throw new Error(detail);
   }
   return body;

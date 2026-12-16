@@ -13,6 +13,7 @@ export default function ChecklistDialog({ symbol, side, plan, pending = null, on
   const first = useRef(null);
   const refusal = pending != null ? engine.orderRefusal(symbol, side, pending) : engine.entryRefusal(symbol, side, 'Manual');
   const ready = ticked.every(Boolean) && !refusal;
+  const [tilt] = useState(() => engine.tilt());
 
   useEffect(() => {
     first.current?.focus();
@@ -50,6 +51,15 @@ export default function ChecklistDialog({ symbol, side, plan, pending = null, on
           </ul>
         ) : (
           <p className="dim">No checklist yet. Add your rules in Settings → Trading Preferences, one per line.</p>
+        )}
+        {tilt.score > 0 && (
+          <div className={`tilt-box${tilt.score >= 60 ? ' hot' : ''}`}>
+            <span>Tilt meter</span>
+            <meter min="0" max="100" low="35" high="60" optimum="0" value={tilt.score} aria-label={`Tilt meter ${tilt.score} of 100`} />
+            <b>{tilt.score}</b>
+            <span className="dim">{tilt.streak ? `${tilt.streak} loss${tilt.streak === 1 ? '' : 'es'} in a row · ` : ''}{tilt.today} placed by hand today</span>
+            {tilt.warnings.map((w) => <p key={w} className="tilt-warn">{w}</p>)}
+          </div>
         )}
         {refusal && <p className="checklist-refusal" role="status">Cannot open now: {refusal}.</p>}
         <div className="checklist-actions">

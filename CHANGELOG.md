@@ -4,6 +4,27 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-17 — Practice: prop challenges, tilt guard, ask your journal
+
+### Added
+
+- Bar Replay: a prop-firm challenge mode with FTMO-style rules, risk per trade, a
+  time limit and a list of attempts; an open trade's worst point counts against the
+  loss limits (`utils/replay.js`, `propCheck`'s `open`).
+- Tilt guard: a pause after losses in a row and a daily cap on trades placed by hand,
+  a warning soon after a loss, and a tilt meter in the pre-trade checklist
+  (`utils/tilt.js`, `engine.tilt`).
+- History: *Ask your journal*; the numbers come from the app, the AI model only words
+  them (`utils/journalFacts.js`). A *Side* grouping in *What works*.
+
+### Fixed
+
+- An AI server's error message (for example Ollama's "model requires more system
+  memory") is shown instead of "HTTP 500".
+- Ollama models run through Ollama's own `/api/chat` with an 8,192-token context.
+  Through `/v1`, `qwen2.5vl:7b` asked for 39.1 GiB of memory on a 23.5 GiB PC and
+  failed; it now loads in about 13.6 GB.
+
 ## 2026-12-17 — Market context: COT, funding, policy rates, OANDA books
 
 ### Added

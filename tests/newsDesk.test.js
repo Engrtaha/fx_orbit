@@ -313,7 +313,7 @@ describe('AI analyst normalization', () => {
       trade: { symbol: 'XAU/USD', side: 'SELL', slPips: 40, tpPips: 80, horizon: 'hours' },
     };
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
-      choices: [{ message: { content: JSON.stringify(reply) } }],
+      message: { content: JSON.stringify(reply) },
     }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     try {
@@ -322,10 +322,10 @@ describe('AI analyst normalization', () => {
       expect(a.read).toEqual({ symbol: 'XAU/USD', direction: 'bullish' });
       expect(a.trade.side).toBe('BUY');
       const [url, init] = fetchMock.mock.calls[0];
-      expect(url).toBe('http://localhost:11434/v1/chat/completions'); // /v1 added
+      expect(url).toBe('http://localhost:11434/api/chat'); // Ollama's own route, from the documented address
       const body = JSON.parse(init.body);
       expect(body.model).toBe('llama3.2:latest'); // not gpt-4o-mini
-      expect(body.response_format).toEqual({ type: 'json_object' });
+      expect(body.format).toBe('json');
     } finally {
       vi.unstubAllGlobals();
       seedStorage({ pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100' });

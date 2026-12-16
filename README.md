@@ -294,6 +294,24 @@ several demo accounts, `CTRADER_ACCOUNT` names the one to use.
   bar by bar; Buy/Sell at the latest close with a stop in ATR and a target in R.
   Practice trades stay in the browser and never touch the paper account. A
   closed trade's window has *Practise this setup in Bar Replay*.
+- **Prop-firm challenge** (Bar Replay): pick FTMO-style rules, a balance, the risk
+  per trade and a time limit, then trade the replayed bars until you pass or
+  fail. Each trade risks that % of the balance at entry; an open trade's worst
+  point on each bar counts against the loss limits, as a real challenge's
+  equity does. Attempts are listed with their result. A challenge lasts while
+  the page is open, and passing one is practice, not a real evaluation.
+- **Tilt guard** (Settings → Trading Preferences): after 2 losses in a row on
+  trades you placed yourself, new ones and new orders wait 30 minutes (60 after
+  a third loss, and so on); 8 hand-placed trades a day is the most. A trade
+  within 10 minutes of a loss gets a warning, and the pre-trade checklist shows
+  a tilt meter. Signals and armed strategies are not affected. All of it can be
+  changed or turned off.
+- **Ask your journal** (History): ask about your trades in plain English. The
+  app works out the numbers (win rate, R with its margin of error and verdict,
+  by source, instrument, side, session, day, hour, setup, mistake, emotion and
+  tag, and the latest trades) and the AI model from Settings only puts them
+  into words; the numbers it was given are shown under the answer. With a
+  local Ollama model the trades never leave the machine.
 - **Journal** (a closed trade's window): rules followed or broken, mistakes,
   emotion, tags and notes; History → *What works* groups results by them.
   Comments (for a mentor) and up to three chart screenshots per trade are kept

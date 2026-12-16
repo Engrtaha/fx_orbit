@@ -8,6 +8,7 @@ import {
 import { engine } from '../data/marketEngine';
 import { UNIVERSE, GROUPS, AI_PROVIDERS, DEFAULT_ENABLED, loadSettings, saveSettings, resetSettings, checklistRules } from '../data/settings';
 import { readNumber, MAX_RISK_PCT } from '../utils/fields';
+import { TILT_DEFAULTS } from '../utils/tilt';
 import { testTvConnection, subscribeTvStatus, getTvStatus, fetchContext } from '../data/tvClient';
 import {
   aiProviderOf, aiSupportsVision, unloadOtherOllamaModels, aiChat, modelsEndpoint,
@@ -89,6 +90,8 @@ export default function SettingsPage() {
     });
   };
 
+  const tilt = { ...TILT_DEFAULTS, ...settings.tiltGuard };
+  const setTilt = (k) => (e) => setSettings((s) => ({ ...s, tiltGuard: { ...TILT_DEFAULTS, ...s.tiltGuard, [k]: k === 'on' ? e.target.checked : e.target.value } }));
   const savePreferences = () => {
     const fields = {
       risk: ['Risk per trade', readNumber(settings.riskPerTrade, 0.1, MAX_RISK_PCT)],
@@ -100,13 +103,16 @@ export default function SettingsPage() {
       perCcy: ['Same-currency limit', readNumber(settings.maxSameCurrency, 1, 10, { int: true })],
       markup: ['Swap markup', readNumber(settings.swapMarkupPct, 0, 10)],
       slip: ['Slippage', readNumber(settings.slippageSpreads, 0, 5)],
+      streak: ['Tilt guard: losses in a row', readNumber(tilt.lossStreak, 0, 10, { int: true })],
+      cool: ['Tilt guard: pause', readNumber(tilt.cooldownMin, 0, 1440, { int: true })],
+      perDay: ['Tilt guard: trades a day', readNumber(tilt.maxPerDay, 0, 100, { int: true })],
     };
     const bad = Object.values(fields).find(([, v]) => v == null);
     if (bad) {
       notify(`${bad[0]} needs a number — nothing was saved`);
       return;
     }
-    const [risk, blackout, minTrades, minPf, minWin, dailyLoss, perCcy, markup, slip] = Object.values(fields).map(([, v]) => v);
+    const [risk, blackout, minTrades, minPf, minWin, dailyLoss, perCcy, markup, slip, streak, cool, perDay] = Object.values(fields).map(([, v]) => v);
     const patch = {
       riskPerTrade: risk, defaultPair: settings.defaultPair, newsBlackoutMin: blackout,
       backtestMinTrades: minTrades, backtestMinProfitFactor: minPf,
@@ -115,6 +121,7 @@ export default function SettingsPage() {
       policyRates: Object.fromEntries(Object.entries(settings.policyRates ?? {}).map(([c, v]) => [c, v === '' || v == null || !Number.isFinite(+v) ? null : +v])),
       swapMarkupPct: markup, slippageSpreads: slip,
       dailyLossLimitPct: dailyLoss, maxSameCurrency: perCcy,
+      tiltGuard: { ...tilt, on: !!tilt.on, lossStreak: streak, cooldownMin: cool, maxPerDay: perDay },
       checklist: checklistRules(checklistText),
     };
     saveSettings(patch);
@@ -317,6 +324,23 @@ export default function SettingsPage() {
           <label htmlFor="daily-loss">Daily loss limit (% of balance, 0 = off) — stops new entries for the day</label>
           <input id="daily-loss" className="inp" type="number" min="0" max="50" step="0.5"
             value={settings.dailyLossLimitPct} onChange={setField('dailyLossLimitPct')} />
+        </div>
+        <div className="field">
+          <label>
+            <input type="checkbox" checked={!!tilt.on} onChange={setTilt('on')} /> Tilt guard on trades you place yourself
+          </label>
+          <div className="rate-grid">
+            <label className="rate-cell"><span>Losses in a row</span>
+              <input className="inp sm" type="number" min="0" max="10" step="1" value={tilt.lossStreak} aria-label="Tilt guard: losses in a row before a pause" onChange={setTilt('lossStreak')} /></label>
+            <label className="rate-cell"><span>Pause, min</span>
+              <input className="inp sm" type="number" min="0" max="1440" step="5" value={tilt.cooldownMin} aria-label="Tilt guard: pause in minutes" onChange={setTilt('cooldownMin')} /></label>
+            <label className="rate-cell"><span>Trades a day</span>
+              <input className="inp sm" type="number" min="0" max="100" step="1" value={tilt.maxPerDay} aria-label="Tilt guard: trades placed by hand a day" onChange={setTilt('maxPerDay')} /></label>
+          </div>
+          <span className="tf-hint">
+            After that many losses in a row, new trades and orders you place wait for the pause (longer with each further loss).
+            0 turns a rule off. Signals and armed strategies are not affected.
+          </span>
         </div>
         <div className="field">
           <label htmlFor="checklist">Pre-trade checklist — one rule per line, each ticked before a paper trade from the chart's position tool</label>

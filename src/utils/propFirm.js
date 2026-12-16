@@ -16,7 +16,9 @@ export const PROP_PRESETS = {
 const PRAGUE_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Prague', year: 'numeric', month: '2-digit', day: '2-digit' });
 const pragueDay = (ms) => PRAGUE_DAY.format(new Date(ms));
 
-export function propCheck(trades, { balance, target, dailyLoss, maxLoss, trailing = false, minDays = 0 }) {
+// `open`: an open trade's result at its worst moment so far, { pnl, at } (Bar
+// Replay knows it from the bars), counted against the loss limits but not the target.
+export function propCheck(trades, { balance, target, dailyLoss, maxLoss, trailing = false, minDays = 0, open = null }) {
   const start = Number(balance) || 0;
   if (!(start > 0)) return { status: 'invalid', reason: 'Set a starting balance.' };
   const closed = (trades ?? [])
@@ -39,6 +41,17 @@ export function propCheck(trades, { balance, target, dailyLoss, maxLoss, trailin
     const floor = trailing ? peak - (start * maxLoss) / 100 : start * (1 - maxLoss / 100);
     if (equity <= floor) {
       return { status: 'failed', reason: `${trailing ? 'Trailing' : 'Maximum'} loss limit (${maxLoss}%) broken on ${d}`, day: d, equity, peak, days: days.size };
+    }
+  }
+  if (open && Number.isFinite(open.pnl) && open.pnl < 0) {
+    const d = pragueDay(open.at);
+    if (d !== day) dayStart = equity;
+    const worst = equity + open.pnl;
+    if (dayStart - worst >= (start * dailyLoss) / 100) {
+      return { status: 'failed', reason: `Daily loss limit (${dailyLoss}%) broken on ${d} by the open trade`, day: d, equity: worst, peak, days: days.size };
+    }
+    if (worst <= (trailing ? peak - (start * maxLoss) / 100 : start * (1 - maxLoss / 100))) {
+      return { status: 'failed', reason: `${trailing ? 'Trailing' : 'Maximum'} loss limit (${maxLoss}%) broken on ${d} by the open trade`, day: d, equity: worst, peak, days: days.size };
     }
   }
   const gainPct = ((equity - start) / start) * 100;
