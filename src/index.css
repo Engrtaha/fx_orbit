@@ -1762,9 +1762,10 @@ select.inp { appearance: none; cursor: pointer; }
   background: linear-gradient(160deg, rgba(17, 26, 45, 0.97), rgba(9, 14, 26, 0.98));
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
 }
-.overlay-menu { position: absolute; top: calc(100% + 4px); left: 0; width: 230px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+/* z-index 7: above the drawings list (6), which sat on top of it when both were open. */
+.overlay-menu { position: absolute; z-index: 7; top: calc(100% + 4px); left: 0; width: 230px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
 .overlay-menu label { display: flex; align-items: center; gap: 7px; color: var(--ink); cursor: pointer; }
-.overlay-menu .dim { margin: 2px 0 0; color: var(--muted); line-height: 1.4; }
+.overlay-menu .dim { margin: 2px 0 0; color: var(--muted); line-height: 1.4; font-size: inherit; }
 .overlay-menu input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 .draw-list { position: absolute; top: 34px; right: 70px; width: 290px; max-height: 60%; overflow: auto; padding: 6px 8px; }
 .draw-list-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
@@ -1773,7 +1774,7 @@ select.inp { appearance: none; cursor: pointer; }
 .draw-list li.on { background: rgba(34, 211, 238, 0.1); }
 .draw-list li.off .dl-name { opacity: 0.5; }
 .draw-list .draw-btn { padding: 3px 5px; }
-.draw-list .dim { color: var(--muted); }
+.draw-list .dim { color: var(--muted); font-size: inherit; }
 .dl-name {
   flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px; font: 11px var(--ui);
   color: var(--ink); background: none; border: 0; cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden;
