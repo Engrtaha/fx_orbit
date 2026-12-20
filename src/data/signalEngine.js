@@ -10,6 +10,7 @@ import { loadSettings, isTradingPaused } from './settings';
 import { parseJsonLoose, aiReady, aiErrorText, aiChat } from '../utils/ai';
 import { notifyNewSignal } from './telegram';
 import { sendAlert } from './alerts';
+import { HALAL } from './halal';
 import { clamp, num } from '../utils/fields';
 import { STRATEGY_DEFAULT_RR } from './rules';
 import {
@@ -92,9 +93,11 @@ async function callSignalModel(settings, payload, { timeoutMs } = {}) {
 // strategy's own reward:risk — when set it decides the target, not the model.
 export function normalizeSignal(raw, s, tf, { rr = null } = {}) {
   const sideRaw = String(raw?.side ?? '').toUpperCase();
-  const side = ['LONG', 'SHORT', 'WAIT'].includes(sideRaw)
+  const read = ['LONG', 'SHORT', 'WAIT'].includes(sideRaw)
     ? sideRaw
     : (s.score >= 1 ? 'LONG' : s.score <= -1 ? 'SHORT' : 'WAIT');
+  // Halal: a short is never offered; a bearish read means wait.
+  const side = HALAL && read === 'SHORT' ? 'WAIT' : read;
   const confidence = clamp(num(raw?.confidence) ?? s.confidence, 1, 99);
   const reasons = (Array.isArray(raw?.reasons) ? raw.reasons : [])
     .map((r) => String(r).slice(0, 140)).filter(Boolean).slice(0, 3);

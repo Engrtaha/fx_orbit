@@ -3,6 +3,7 @@
 // filters, the pass gate, the Monte Carlo drawdown and the forward-test verdict.
 
 import { bookSetup, isReversalBook, strategyRewardRisk } from '../utils/riskReward';
+import { HALAL } from './halal';
 import {
   EMA_SLOW, REVERSAL_LOOKBACK, STRATEGY_DEFAULT_RR, atrAt, chandelierSeries, entrySeries, inSessions, reversalAt, sessionKey, trendEntry,
 } from './rules';
@@ -137,7 +138,7 @@ export function backtestStrategy(book, candles, {
   const rr = rrIn ?? strategyRewardRisk(book) ?? STRATEGY_DEFAULT_RR;
   const dirs = book?.directions ?? [];
   const wantLong = !dirs.length || dirs.includes('bull');
-  const wantShort = !dirs.length || dirs.includes('bear');
+  const wantShort = !HALAL && (!dirs.length || dirs.includes('bear'));
   const series = reversal ? null : entrySeries(book, closed);
   const pause = news?.minutes > 0 && news.events?.length
     ? news.events.filter((e) => (news.currencies ?? []).includes(String(e.currency ?? '').toUpperCase())).map((e) => e.time).sort((a, b) => a - b)

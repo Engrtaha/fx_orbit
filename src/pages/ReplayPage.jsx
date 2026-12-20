@@ -14,6 +14,7 @@ import { PROP_PRESETS } from '../utils/propFirm';
 import { verdictOf } from '../utils/tradeStats';
 import { crosshairTime } from '../utils/time';
 import { wheelScrollsPage } from '../utils/chartWheel';
+import { HALAL } from '../data/halal';
 
 const SPEEDS = [1, 2, 5, 10];
 const LEAD_BARS = 120; // history shown before the start date
@@ -309,7 +310,7 @@ export default function ReplayPage() {
           <input className="inp sm" type="number" min="0.5" max="10" step="0.5" aria-label="Target in R" value={rr} onChange={(e) => setRr(Number(e.target.value) || 2)} />
           <span className="k">R</span>
           <button className="btn sm buy" onClick={() => place('BUY')} disabled={!bar || !!open}><ArrowUpRight size={13} /> Buy</button>
-          <button className="btn sm sell" onClick={() => place('SELL')} disabled={!bar || !!open}><ArrowDownRight size={13} /> Sell</button>
+          <button className="btn sm sell" onClick={() => place('SELL')} disabled={HALAL || !bar || !!open} title={HALAL ? 'Buy only: short selling is not allowed' : undefined}><ArrowDownRight size={13} /> Sell</button>
           {open && (
             <>
               <span className="dim">{open.side} at {fmt(open.entry, dec)} · SL {fmt(open.sl, dec)} · TP {fmt(open.tp, dec)}</span>

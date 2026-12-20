@@ -6,7 +6,7 @@ import {
   Save, RotateCcw, Check, Activity, Download,
 } from 'lucide-react';
 import { engine } from '../data/marketEngine';
-import { UNIVERSE, GROUPS, AI_PROVIDERS, DEFAULT_ENABLED, loadSettings, saveSettings, resetSettings, checklistRules } from '../data/settings';
+import { UNIVERSE, GROUPS, AI_PROVIDERS, DEFAULT_ENABLED, SHARIAH_SCREEN, loadSettings, saveSettings, resetSettings, checklistRules } from '../data/settings';
 import { readNumber, MAX_RISK_PCT } from '../utils/fields';
 import { TILT_DEFAULTS } from '../utils/tilt';
 import { testTvConnection, subscribeTvStatus, getTvStatus, fetchContext } from '../data/tvClient';
@@ -14,6 +14,7 @@ import {
   aiProviderOf, aiSupportsVision, unloadOtherOllamaModels, aiChat, modelsEndpoint,
 } from '../utils/ai';
 import { fetchJson, BRIDGE_TIMEOUT_MS } from '../utils/http';
+import { HALAL } from '../data/halal';
 
 const OLLAMA_INSTALL = 'install it from ollama.com/download (Linux: curl -fsSL https://ollama.com/install.sh | sh), '
   + `then: ollama pull ${AI_PROVIDERS.ollama.model}`;
@@ -592,6 +593,12 @@ export default function SettingsPage() {
           <span className="panel-title">Instruments Universe</span>
           <span className="panel-sub">{selected.size} of {UNIVERSE.length} enabled</span>
         </div>
+        {HALAL && (
+          <p className="panel-sub">
+            Shariah-screened companies as of {SHARIAH_SCREEN.asOf} ({SHARIAH_SCREEN.sources.join(', ')}). Screens change every
+            quarter: check a company again before buying. Buy only, with your own money. Not a religious ruling.
+          </p>
+        )}
         <div className="inp-wrap search-settings">
           <Search size={14} />
           <input className="inp" aria-label="Search instruments to enable" placeholder="Search pairs, indices, stocks…" value={query} onChange={(e) => setQuery(e.target.value)} />

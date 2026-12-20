@@ -1,8 +1,9 @@
 // ── FxOrbit settings persistence (localStorage) ─────────────────────────────
 import { DEFAULT_POLICY_RATES, DEFAULT_SWAP_MARKUP } from './costs';
 import { TILT_DEFAULTS } from '../utils/tilt';
+import { HALAL } from './halal';
 
-export const UNIVERSE = [
+const CATALOG = [
   // Majors
   { symbol: 'EUR/USD', base: 'EUR', quote: 'USD', price: 1.08463, decimals: 5, vol: 0.00021, spread: 0.6, pip: 0.0001, group: 'Major' },
   { symbol: 'GBP/USD', base: 'GBP', quote: 'USD', price: 1.27184, decimals: 5, vol: 0.00027, spread: 0.9, pip: 0.0001, group: 'Major' },
@@ -60,6 +61,11 @@ export const UNIVERSE = [
   { symbol: 'MSFT',  base: 'MSFT',  quote: 'USD', price: 521.44, decimals: 2, vol: 0.0013, spread: 8,  pip: 0.01, group: 'Stock' },
   { symbol: 'AMZN',  base: 'AMZN',  quote: 'USD', price: 232.68, decimals: 2, vol: 0.0018, spread: 7,  pip: 0.01, group: 'Stock' },
   { symbol: 'META',  base: 'META',  quote: 'USD', price: 719.84, decimals: 2, vol: 0.0019, spread: 10, pip: 0.01, group: 'Stock' },
+  { symbol: 'AVGO',  base: 'AVGO',  quote: 'USD', price: 391.05, decimals: 2, vol: 0.0022, spread: 10, pip: 0.01, group: 'Stock' },
+  { symbol: 'CSCO',  base: 'CSCO',  quote: 'USD', price: 130.97, decimals: 2, vol: 0.0012, spread: 5,  pip: 0.01, group: 'Stock' },
+  { symbol: 'MU',    base: 'MU',    quote: 'USD', price: 806.37, decimals: 2, vol: 0.0026, spread: 15, pip: 0.01, group: 'Stock' },
+  { symbol: 'LLY',   base: 'LLY',   quote: 'USD', price: 1315,   decimals: 2, vol: 0.0016, spread: 20, pip: 0.01, group: 'Stock' },
+  { symbol: 'XOM',   base: 'XOM',   quote: 'USD', price: 154.31, decimals: 2, vol: 0.0012, spread: 5,  pip: 0.01, group: 'Stock' },
   // Crypto — quoted against USD and traded through the same engine, but the
   // tape never shuts: `alwaysOpen` exempts them from the weekend close. Seeds
   // sit near real Coinbase levels; pip/spread are tuned so a volatility stop
@@ -73,6 +79,23 @@ export const UNIVERSE = [
   { symbol: 'ADA/USD',  base: 'ADA',  quote: 'USD', price: 0.2229, decimals: 4, vol: 0.0018, spread: 12, pip: 0.00005, group: 'Crypto', alwaysOpen: true },
 ];
 
+// Halal build: the companies that passed every screen below. No forex, metals,
+// index CFDs or crypto: a currency or gold trade needs a same-moment exchange a
+// CFD never makes, an index holds non-compliant companies, and scholars
+// disagree on crypto. A screen is redone every quarter, so a company can fail a
+// later one: check it again before buying. Not a religious ruling.
+// Kept: held by both Shariah-certified US ETFs (SPUS, SP Funds holdings page;
+// HLAL, top 25 via stockanalysis.com) and rated compliant by both Zoya and
+// Musaffa. Left out: MSFT, GOOGL, META (Zoya: questionable), AMZN (Musaffa:
+// not halal), and names not checked on both screeners.
+export const HALAL_STOCKS = ['AAPL', 'NVDA', 'AVGO', 'CSCO', 'TSLA', 'LLY', 'MU', 'XOM'];
+export const SHARIAH_SCREEN = {
+  asOf: '2026-12-20',
+  sources: ['SPUS and HLAL ETF holdings (2026-12-17)', 'Zoya', 'Musaffa'],
+};
+
+export const UNIVERSE = HALAL ? CATALOG.filter((d) => HALAL_STOCKS.includes(d.symbol)) : CATALOG;
+
 // Units of the instrument in one lot — what turns a pip into money. Standard
 // broker specs: an FX lot is 100,000 of the base currency, gold 100 oz, silver
 // 5,000 oz, an index CFD 1 per point, a stock lot 100 shares, a crypto lot 1
@@ -82,14 +105,16 @@ const CONTRACT_BY_GROUP = {
 };
 export const contractSize = (def) => def?.contract ?? CONTRACT_BY_GROUP[def?.group] ?? 100_000;
 
-export const DEFAULT_ENABLED = [
+export const DEFAULT_ENABLED = HALAL ? [...HALAL_STOCKS] : [
   'EUR/USD', 'GBP/USD', 'USD/JPY', 'USD/CHF', 'AUD/USD', 'USD/CAD',
   'NZD/USD', 'EUR/GBP', 'XAU/USD', 'XAG/USD', 'US100', 'US500', 'US30',
   'BTC/USD', 'ETH/USD', 'SOL/USD',
 ];
 
-const SETTINGS_KEY = 'fxorbit-settings';
-const STRATEGIES_KEY = 'fxorbit-strategies';
+// The halal build keeps its own settings and books: the main build serves the
+// same origin, and its forex pairs and armed books must not load here.
+const SETTINGS_KEY = HALAL ? 'fxorbit-halal-settings' : 'fxorbit-settings';
+const STRATEGIES_KEY = HALAL ? 'fxorbit-halal-strategies' : 'fxorbit-strategies';
 
 // Chart layers added after people had saved their own set: switched on once.
 const NEW_LAYERS = ['hvn', 'walls'];
@@ -100,7 +125,7 @@ const defaults = {
   profileName: 'Trader',
   profileEmail: '',
   riskPerTrade: 2,
-  defaultPair: 'XAU/USD',
+  defaultPair: HALAL ? 'AAPL' : 'XAU/USD',
   initialBalance: 100,
   // Epoch ms the current account starts at. Trades closed before it stay in
   // history but no longer move the balance — 0 counts the whole book.
@@ -361,7 +386,7 @@ export function saveStrategies(list) {
   store(STRATEGIES_KEY, list);
 }
 
-export const GROUPS = ['Major', 'Cross', 'Exotic', 'Metal', 'Index', 'Stock', 'Crypto'];
+export const GROUPS = HALAL ? ['Stock'] : ['Major', 'Cross', 'Exotic', 'Metal', 'Index', 'Stock', 'Crypto'];
 
 // AI backends. Both speak the OpenAI /chat/completions shape; Ollama serves it
 // at /v1 on the local machine and needs no key.

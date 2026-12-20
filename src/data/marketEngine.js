@@ -12,6 +12,7 @@ import {
 import { backtestCovers, forwardVerdict } from './backtest';
 import { bookSetup, isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 import { nyCloseOn, swapCost } from './costs';
+import { HALAL } from './halal';
 import { verdictOf, statR } from '../utils/tradeStats';
 import { tiltState } from '../utils/tilt';
 import { findLeaks, leakLine, leakMatching } from '../utils/leaks';
@@ -45,8 +46,10 @@ const MAX_LOTS = 10;
 const PIP_VALUE_PER_LOT = 10;
 // With an instrument, the ceiling is exposure, not a lot count — 10 lots is
 // $1M of EUR/USD but 10 DOGE. A paper-thin stop may not lever the account past
-// this multiple of equity, whatever the risk maths asks for.
-const MAX_LEVERAGE = 30;
+// this multiple of equity, whatever the risk maths asks for. Halal: 1, and
+// counted over all open positions, so everything is paid with the account's own money.
+const MAX_LEVERAGE = HALAL ? 1 : 30;
+const SHORT_REFUSAL = 'short selling is not allowed: buy only';
 
 const HISTORY_RETRY_MS = 30_000;
 
@@ -915,6 +918,9 @@ class MarketEngine {
 
   // Why a new position would break an account limit, or null.
   riskBlock(symbol, side, settings = loadSettings()) {
+    if (HALAL && (side === 'SELL' || side === 'SHORT')) return SHORT_REFUSAL;
+    // Under a dollar left is rounding change, not money to buy with.
+    if (HALAL && this.accountEquity() - this.cashInUse() < 1) return 'the whole balance is already in open positions';
     if (this.checkDailyLoss(settings)) return `the daily loss limit (${settings.dailyLossLimitPct}%) is reached — new entries resume at 00:00 UTC`;
     const max = Number(settings.maxSameCurrency) || 0;
     if (max <= 0 || !side) return null;
@@ -989,6 +995,23 @@ class MarketEngine {
     return [...this.trades.filter((t) => t.status === 'open'), ...(this.activeSignalPositions?.() ?? [])];
   }
 
+  // Money held in open positions (trades and live signals), at their entry price.
+  cashInUse() {
+    return this.openPositions().reduce((sum, t) => {
+      const def = this.defs.get(t.symbol);
+      return sum + (def ? (Number(t.lots) || 0) * contractSize(def) * (Number(t.entry) || 0) * this.quoteToUsd(def.quote) : 0);
+    }, 0);
+  }
+
+  // Halal: riskLots sizes on the mid, but a buy fills at the ask; never let the
+  // fill cost more than the cash left.
+  affordableLots(symbol, lots, entry) {
+    const def = this.defs.get(symbol);
+    if (!HALAL || !def || !(entry > 0)) return lots;
+    const perLot = contractSize(def) * entry * this.quoteToUsd(def.quote);
+    return Math.min(lots, Math.floor((Math.max(0, this.accountEquity() - this.cashInUse()) / perLot) * 1e6) / 1e6);
+  }
+
   hasOpenTrade(symbol) {
     return this.trades.some((t) => t.status === 'open' && t.symbol === symbol);
   }
@@ -1020,7 +1043,7 @@ class MarketEngine {
     const tp = tpPips > 0 ? entry + dir * tpPips * s.pip : 0;
     const trade = {
       id: newTradeId(),
-      symbol, side, lots: this.riskLots(slPips, symbol), entry, sl, tp,
+      symbol, side, lots: this.affordableLots(symbol, this.riskLots(slPips, symbol), entry), entry, sl, tp,
       openedAt: this.now(), openTick: this.tickCount,
       source, strategyId, status: 'open', note,
       maxHoldMs: Number(maxHoldMs) > 0 ? Number(maxHoldMs) : null,
@@ -1055,6 +1078,7 @@ class MarketEngine {
     if (!s) return `${symbol} is not enabled`;
     if (!s.tv || this.lastLivePrice(s) == null) return `${symbol} has no live price yet`;
     if (!(price > 0)) return 'the price is missing';
+    if (HALAL && side === 'SELL') return SHORT_REFUSAL;
     if (!this.orderKind(symbol, side, price)) return 'that is the market price now: use a paper trade';
     if (this.orders.length >= MAX_ORDERS) return `there are already ${MAX_ORDERS} orders waiting`;
     return this.tilt().block;
@@ -1308,7 +1332,8 @@ class MarketEngine {
       let lots = (equity * this.riskPct()) / (stop * pipValue);
       const price = this.states.get(symbol)?.mid || def.price;
       const notionalPerLot = contractSize(def) * price * this.quoteToUsd(def.quote);
-      if (notionalPerLot > 0 && equity > 0) lots = Math.min(lots, (equity * MAX_LEVERAGE) / notionalPerLot);
+      const room = equity * MAX_LEVERAGE - (HALAL ? this.cashInUse() : 0);
+      if (notionalPerLot > 0 && equity > 0) lots = Math.min(lots, Math.max(0, room) / notionalPerLot);
       return Math.max(MIN_LOTS, Math.floor(lots * 1e6) / 1e6);
     }
     const lots = (equity * this.riskPct()) / (stop * PIP_VALUE_PER_LOT);
@@ -1505,12 +1530,12 @@ class MarketEngine {
   // exits like any trade's (TP, SL, weekend, missed minutes) and the signal
   // follows it. Returns the trade, or null.
   openSignalTrade(sig) {
-    if (!sig?.id || !this.states.get(sig.symbol) || this.trades.some((t) => t.id === sig.id)) return null;
+    if (!sig?.id || (HALAL && sig.side === 'SHORT') || !this.states.get(sig.symbol) || this.trades.some((t) => t.id === sig.id)) return null;
     const trade = {
       id: sig.id,
       symbol: sig.symbol,
       side: sig.side === 'SHORT' ? 'SELL' : 'BUY',
-      lots: Number(sig.lots) || 0,
+      lots: this.affordableLots(sig.symbol, Number(sig.lots) || 0, sig.entry),
       entry: sig.entry,
       sl: sig.sl,
       tp: sig.tp,
@@ -1676,7 +1701,7 @@ class MarketEngine {
 
       const dirs = st.directions ?? [];
       const wantLong = !dirs.length || dirs.includes('bull');
-      const wantShort = !dirs.length || dirs.includes('bear');
+      const wantShort = !HALAL && (!dirs.length || dirs.includes('bear'));
       const d = this.getDetail(s);
       let side = null;
       let slPips = Math.max(d.slPips, 3);

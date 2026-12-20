@@ -16,7 +16,7 @@ import { TOOLS, cleanDrawing } from '../src/utils/drawings.js';
 
 const REFRESH_MS = 30_000;
 const CRYPTO = /^(BTC|ETH|SOL|BNB|XRP|DOGE|ADA)\//;
-const STOCKS = new Set(['AAPL', 'NVDA', 'TSLA', 'MSFT', 'AMZN', 'META']);
+const STOCKS = new Set(['AAPL', 'NVDA', 'TSLA', 'MSFT', 'AMZN', 'META', 'AVGO', 'CSCO', 'MU', 'LLY', 'XOM']);
 export const groupOf = (symbol) => (STOCKS.has(symbol) ? 'Stock' : CRYPTO.test(symbol) ? 'Crypto' : 'FX');
 
 export function alertsConfig(env = process.env, envFile = null) {

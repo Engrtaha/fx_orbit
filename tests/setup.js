@@ -1,3 +1,9 @@
+import { vi } from 'vitest';
+
+// The engine suites run on the full catalog; tests/halal.test.js turns the
+// halal build on.
+vi.mock('../src/data/halal.js', () => ({ HALAL: false }));
+
 // App data modules read settings through localStorage; tests run in plain node,
 // so back it with an in-memory map before any module is imported.
 const store = new Map();

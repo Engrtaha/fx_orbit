@@ -41,7 +41,11 @@ const TV_INDICES = {
   GER40: 'CAPITALCOM:GER40', UK100: 'CAPITALCOM:UK100', FR40: 'CAPITALCOM:FR40',
   JP225: 'FPMARKETS:JP225', HK50: 'CAPITALCOM:HK50',
 };
-const TV_STOCKS = new Set(['AAPL', 'NVDA', 'TSLA', 'MSFT', 'AMZN', 'META']);
+// Each stock with its listing exchange, as TradingView names it.
+const TV_STOCKS = {
+  AAPL: 'NASDAQ:AAPL', NVDA: 'NASDAQ:NVDA', TSLA: 'NASDAQ:TSLA', MSFT: 'NASDAQ:MSFT', AMZN: 'NASDAQ:AMZN',
+  META: 'NASDAQ:META', AVGO: 'NASDAQ:AVGO', CSCO: 'NASDAQ:CSCO', MU: 'NASDAQ:MU', LLY: 'NYSE:LLY', XOM: 'NYSE:XOM',
+};
 // Crypto trades against USD on Coinbase; TV's flagship BINANCE pairs quote USDT.
 const TV_CRYPTO = {
   'BTC/USD': 'COINBASE:BTCUSD', 'ETH/USD': 'COINBASE:ETHUSD', 'SOL/USD': 'COINBASE:SOLUSD',
@@ -55,7 +59,7 @@ const TV_CRYPTO = {
 export function toTvSymbol(sym) {
   if (hasOwn(TV_CRYPTO, sym)) return TV_CRYPTO[sym];
   if (hasOwn(TV_INDICES, sym)) return TV_INDICES[sym];
-  if (TV_STOCKS.has(sym)) return `NASDAQ:${sym}`;
+  if (hasOwn(TV_STOCKS, sym)) return TV_STOCKS[sym];
   return `FX:${String(sym).replace('/', '')}`;
 }
 
