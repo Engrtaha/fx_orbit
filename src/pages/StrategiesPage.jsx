@@ -194,7 +194,8 @@ const tradeSummary = (s) => [
   `${SETUP_LABEL[s.setup] ?? 'Trend'}${s.adxFilter && s.setup !== 'reversal' ? ' (ADX ≥ 20)' : ''}`,
   s.sessions?.length ? `${s.sessions.join(' + ')} only` : null,
   s.chandelier ? 'Chandelier trailing stop' : `R:R ${s.rr ? rrLabel(s.rr) : '1:2.5 (default)'}`,
-  `hold ${s.holdHours ? `${+s.holdHours}h` : '4h (default)'}`,
+  // No hold set: live trading and the backtest keep the trade until TP, SL or the weekend (strategyMaxHoldMs is null).
+  s.holdHours ? `hold ${+s.holdHours}h` : 'no time limit',
 ].filter(Boolean).join(' · ');
 
 const lines = (text) => String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
@@ -1038,7 +1039,7 @@ export default function StrategiesPage() {
             </div>
             <div className="field">
               <label>Max hold (hours)</label>
-              <input aria-label="Max hold (hours)" className="inp" type="number" min="0.1" max="720" step="0.5" placeholder="4 (default)"
+              <input aria-label="Max hold (hours)" className="inp" type="number" min="0.1" max="720" step="0.5" placeholder="none (no time limit)"
                 value={edit.holdHours} onChange={(e) => setEdit({ ...edit, holdHours: e.target.value })} />
             </div>
           </div>
