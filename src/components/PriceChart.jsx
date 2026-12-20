@@ -135,8 +135,8 @@ function BarCountdown({ symbol, tf, timeframes, onTfChange }) {
   const closed = symbolMarketClosed(symbol, new Date(now)).closed;
   return (
     <div className={`bar-close${closed ? ' shut' : ''}`}>
-      <span className="bc-k">
-        <Timer size={11} /> {closed ? 'Market closed — bars are paused' : 'Bar closes in'}
+      <span className="bc-k" title={closed ? 'Bars are paused until the market reopens' : undefined}>
+        <Timer size={11} /> {closed ? 'Market closed' : 'Bar closes in'}
       </span>
       {timeframes.map((t) => {
         const period = tfPeriodMs(t);

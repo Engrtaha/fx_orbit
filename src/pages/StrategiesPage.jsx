@@ -61,10 +61,10 @@ const SYSTEM_PROMPT = [
   'Analyze the trading strategy the user describes (text plus any attached screenshots, video frames, or document excerpts) and respond with ONLY a JSON object (no markdown) shaped:',
   '{"title":"short strategy name","pair":"best instrument symbol for it, e.g. XAU/USD",',
   '"analysis":["paragraph 1","paragraph 2"],"entryRules":["rule","rule","rule"],',
-  '"riskRules":["rule","rule","rule"],"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc|divergence|london|insidebar"}',
+  '"riskRules":["rule","rule","rule"],"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc|insidebar"}',
   'Mirror the direction the user describes exactly: a strategy that buys dips is a LONG strategy — never describe it as short.',
   '"rr" is the reward:risk target the user states (1:4.5 → 4.5), null when none is stated. "maxHoldHours" is the planned hold horizon',
-  '(archive context, not an automatic time stop), null when none is stated. "setup" is "smc" for ICT / smart-money strategies that wait for a liquidity sweep, a market structure shift and a retrace into a fair value gap or order block; "divergence" for RSI divergence strategies; "london" for London-open breakouts of the Asian range; "insidebar" for inside-bar breakouts; "reversal" for other strategies that enter on sweeps, rejections or exhaustion',
+  '(archive context, not an automatic time stop), null when none is stated. "setup" is "smc" for ICT / smart-money strategies that wait for a liquidity sweep, a market structure shift and a retrace into a fair value gap or order block; "insidebar" for inside-bar breakouts; "reversal" for other strategies that enter on sweeps, rejections or exhaustion',
   'against the move, "supertrend" or "keltner" for strategies built on that indicator, "breakout" for strategies that enter when price closes beyond a recent range or channel, "trend" for other strategies that enter with the move.',
   '"timeframes" lists the chart timeframes the strategy actually trades on (choose from 1m, 5m, 15m, 1H, 4H, 1D);',
   'send an empty array or omit it when the strategy is not timeframe-specific.',
@@ -75,7 +75,7 @@ const MERGE_PROMPT = [
   'Merge the two strategies below into ONE book that preserves BOTH parents\' setups. Respond with ONLY a JSON object (no markdown) shaped:',
   '{"title":"short name for the merged book","pair":"single instrument symbol",',
   '"analysis":["paragraph 1","paragraph 2"],"entryRules":["rule"],"riskRules":["rule"],',
-  '"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc|divergence|london|insidebar"}',
+  '"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc|insidebar"}',
   'Keep EVERY rule that does not conflict, from BOTH parents: the merged book fires when EITHER parent\'s setup is fulfilled.',
   'When one parent trades long (bullish trend, green confirmation candle) and the other trades short (bearish trend, red confirmation candle), the merged book MUST contain BOTH a long setup and a short setup. Never reduce a two-sided book to one direction, and never copy only one parent.',
   'When two rules genuinely conflict, keep the stricter one and explain why in the analysis.',
@@ -189,7 +189,7 @@ function simulatedStrategy(text, snapshot) {
 }
 
 // "Reversal · R:R 1:4.5 · hold 4h" — the numbers the engine trades this book by.
-const SETUP_LABEL = { reversal: 'Reversal', trend: 'Trend', breakout: 'Breakout', supertrend: 'SuperTrend', keltner: 'Keltner', smc: 'Smart money (ICT/SMC)', divergence: 'RSI divergence', london: 'London breakout', insidebar: 'Inside-bar breakout' };
+const SETUP_LABEL = { reversal: 'Reversal', trend: 'Trend', breakout: 'Breakout', supertrend: 'SuperTrend', keltner: 'Keltner', smc: 'Smart money (ICT/SMC)', insidebar: 'Inside-bar breakout' };
 const tradeSummary = (s) => [
   `${SETUP_LABEL[s.setup] ?? 'Trend'}${s.adxFilter && s.setup !== 'reversal' ? ' (ADX ≥ 20)' : ''}`,
   s.sessions?.length ? `${s.sessions.join(' + ')} only` : null,
@@ -1012,8 +1012,6 @@ export default function StrategiesPage() {
                 <option value="supertrend">SuperTrend — enters when SuperTrend(10, 3) flips</option>
                 <option value="keltner">Keltner — closes outside the Keltner channel (EMA 20 ± 2 ATR)</option>
                 <option value="smc">Smart money (ICT / SMC) — sweep, structure shift, then a retrace into the fair value gap</option>
-                <option value="divergence">RSI divergence — a new swing low (high) while RSI(14) makes a higher low (lower high)</option>
-                <option value="london">London breakout — first close beyond the Asian range (00:00–07:00 UTC) by 10:00 UTC</option>
                 <option value="insidebar">Inside-bar breakout — close beyond the mother bar, with the 50 EMA</option>
               </select>
               <label className="adx-check">
