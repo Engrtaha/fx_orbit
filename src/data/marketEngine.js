@@ -96,7 +96,7 @@ export const ccyGradient = (code) => CCY_COLORS[code] ?? ['#64748b', '#475569'];
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export const reopenLabel = (d) => (d
-  ? `${WEEKDAYS[d.getUTCDay()]} ${String(d.getUTCHours()).padStart(2, '0')}:00 UTC`
+  ? `${WEEKDAYS[d.getUTCDay()]} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`
   : '');
 
 // The FX week runs from 17:00 New York on Sunday to 17:00 New York on Friday:
@@ -114,9 +114,39 @@ export function marketClosed(now = new Date()) {
 
 // The weekend window only binds instruments that actually shut. Crypto pairs
 // carry `alwaysOpen` in the universe catalog and stay live Saturday to Sunday.
+// New York wall clock for an instant: its minutes since midnight, weekday, and
+// the offset from UTC in ms (negative: New York is behind).
+const NY_PARTS = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York', hourCycle: 'h23', weekday: 'short', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric',
+});
+const NY_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function nyClock(ms) {
+  const p = Object.fromEntries(NY_PARTS.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  const wall = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+  return { wall, offset: wall - Math.floor(ms / 60_000) * 60_000, dow: NY_DAYS.indexOf(p.weekday), mins: +p.hour * 60 + +p.minute };
+}
+
+const STOCK_OPEN = 9 * 60 + 30;
+const STOCK_CLOSE = 16 * 60;
+// US stock exchanges: 9:30 to 16:00 New York, Monday to Friday. Outside those
+// hours the feed shows the last trade, not a price anyone can buy at.
+// shortcut: exchange holidays are not modelled; add a holiday table if a fill on one matters.
+export function stockMarketClosed(now = new Date()) {
+  const c = nyClock(now.getTime());
+  const weekday = c.dow >= 1 && c.dow <= 5;
+  if (weekday && c.mins >= STOCK_OPEN && c.mins < STOCK_CLOSE) return { closed: false, reopensAt: null };
+  let days = weekday && c.mins < STOCK_OPEN ? 0 : 1;
+  while ([0, 6].includes((c.dow + days) % 7)) days += 1;
+  const openWall = c.wall - c.mins * 60_000 + days * 86_400_000 + STOCK_OPEN * 60_000;
+  // The clocks may change before the open (a Sunday): use the offset at the open.
+  const at = openWall - nyClock(openWall - c.offset).offset;
+  return { closed: true, reopensAt: new Date(at) };
+}
+
 export function symbolMarketClosed(symbol, now = new Date()) {
   const def = UNIVERSE.find((d) => d.symbol === symbol);
   if (def?.alwaysOpen) return { closed: false, reopensAt: null };
+  if (HALAL && def?.group === 'Stock') return stockMarketClosed(now);
   return marketClosed(now);
 }
 

@@ -17,9 +17,10 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { FIELDS, tradeRow, tradeShape } from './tradeHistory.js';
 import { COLS, newsRow } from './news.js';
+import { HALAL } from '../../src/data/halal.js';
 
 export const DB_FILE = process.env.FXORBIT_DB_FILE
-  || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../data/fxorbit.db');
+  || path.resolve(path.dirname(fileURLToPath(import.meta.url)), HALAL ? '../../data/fxorbit-halal.db' : '../../data/fxorbit.db');
 // The news cache: this machine's own, never committed (data/news.db is in
 // .gitignore). Each machine fetches its own headlines; sharing them made the
 // committed file mostly news, re-committed whole on every sync.

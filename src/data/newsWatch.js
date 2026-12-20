@@ -9,7 +9,7 @@
 //     History page shows whether trades with the news actually did better.
 
 import { engine } from './marketEngine';
-import { loadSettings } from './settings';
+import { loadSettings, BRIDGE_URL } from './settings';
 import { deskAnalysis, fetchNewsFeed, pairDirectionOf } from './newsEngine';
 import { fetchJson } from '../utils/http';
 
@@ -121,7 +121,7 @@ engine.newsBiasFor = (symbol) => newsBias(symbol);
 export function startNewsWatch() {
   let stopped = false;
   const pull = async () => {
-    const base = (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
+    const base = (loadSettings().tvBackendUrl || BRIDGE_URL).replace(/\/+$/, '');
     try {
       const body = await fetchJson(`${base}/api/news?sources=calendar`);
       // An empty answer is a failed upstream (the bridge only warns), not an

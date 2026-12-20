@@ -7,14 +7,14 @@
 // here: the drawings stay in this browser and go up on a later pass.
 
 import { markSynced, mergeRemote, unsynced } from './drawingsStore';
-import { loadSettings } from './settings';
+import { loadSettings, BRIDGE_URL } from './settings';
 import { fetchJson } from '../utils/http';
 
 const SYNC_MS = 10_000;
 const PUSH_CHUNK = 500;
 const MAX_PAGES = 10; // a first pull of a big archive spreads over passes
 
-const bridgeUrl = () => (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
+const bridgeUrl = () => (loadSettings().tvBackendUrl || BRIDGE_URL).replace(/\/+$/, '');
 
 // The archive's stored time of the last row pulled. From 0 each session: a pull
 // only ever replaces a local copy with a newer one.

@@ -8,7 +8,7 @@ const TF_SEC = {
 };
 
 const hash = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) / 4294967295;
-const basePrice = (sym) => (sym.startsWith('XAU') ? 2400 : sym.startsWith('XAG') ? 30 : /JPY/.test(sym) ? 150
+const basePrice = (sym) => (/^[A-Z]{2,5}$/.test(sym) && !/^US\d/.test(sym) ? 240 : sym.startsWith('XAU') ? 2400 : sym.startsWith('XAG') ? 30 : /JPY/.test(sym) ? 150
   : /^(US|BTC|ETH|SOL)/.test(sym) ? 20000 : 1.1);
 
 // The price at a moment: a few slow waves, the same for every timeframe, so a
@@ -66,7 +66,7 @@ export async function fakeBridge(context, { trades = [] } = {}) {
     { id: 'cal-1', feed: 'calendar', kind: 'release', time: now - 3 * 3600, impact: 'high', currency: 'USD', title: 'CPI m/m' },
     { id: 'cal-2', feed: 'calendar', kind: 'release', time: now + 6 * 3600, impact: 'high', currency: 'EUR', title: 'ECB rate decision' },
   ];
-  await context.route(/^https?:\/\/(localhost|127\.0\.0\.1):5178\//, async (route) => {
+  await context.route(/^https?:\/\/(localhost|127\.0\.0\.1):517[89]\//, async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     const url = new URL(req.url());
@@ -93,7 +93,7 @@ export async function fakeBridge(context, { trades = [] } = {}) {
       default: return json({ ok: false, error: `${url.pathname} is not in the test bridge` }, 404);
     }
   });
-  await context.routeWebSocket(/^wss?:\/\/(localhost|127\.0\.0\.1):5178\/ws/, (ws) => {
+  await context.routeWebSocket(/^wss?:\/\/(localhost|127\.0\.0\.1):517[89]\/ws/, (ws) => {
     ws.onMessage((raw) => {
       let msg;
       try { msg = JSON.parse(String(raw)); } catch { return; }

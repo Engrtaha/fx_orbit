@@ -4,7 +4,7 @@
 // CORS). Fire-and-forget; an outage never holds up trading. Telegram alerts
 // for new signals are separate (telegram.js).
 
-import { loadSettings } from './settings';
+import { loadSettings, BRIDGE_URL } from './settings';
 import { fetchJson } from '../utils/http';
 
 export const ALERT_EVENTS = {
@@ -60,7 +60,7 @@ export async function sendAlert(event, x, settings = loadSettings()) {
   const url = String(settings.webhookUrl ?? '').trim();
   // A drawing alert is armed by hand on each line, so it needs no event switch.
   if (!url || (event !== 'drawing_alert' && !settings.webhookEvents?.includes(event))) return null;
-  const base = (settings.tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
+  const base = (settings.tvBackendUrl || BRIDGE_URL).replace(/\/+$/, '');
   try {
     return await fetchJson(`${base}/api/alert`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

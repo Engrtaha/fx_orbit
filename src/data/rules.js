@@ -6,6 +6,7 @@
 import { ADX, ChandelierExit, DonchianChannels, KeltnerChannels, SuperTrend } from 'trading-signals';
 import { bookSetup } from '../utils/riskReward';
 import { nyCloseOn } from './costs';
+import { HALAL } from './halal';
 
 export const EMA_FAST = 9;
 export const EMA_SLOW = 21;
@@ -22,10 +23,11 @@ export const SESSIONS = [
 
 // What the Sessions page says about each session.
 export const SESSION_INFO = {
-  Sydney: { color: '#38bdf8', desc: 'The week opens here. Thin liquidity; gaps from the weekend settle.', pairs: ['AUD/USD', 'NZD/USD'] },
-  Tokyo: { color: '#8b5cf6', desc: 'Low volatility, range-bound. Good for accumulation plays.', pairs: ['USD/JPY', 'AUD/USD', 'NZD/USD'] },
-  London: { color: '#2dd4a7', desc: 'Highest volatility. Breakout and manipulation moves common.', pairs: ['EUR/USD', 'GBP/USD', 'EUR/GBP'] },
-  'New York': { color: '#f59e0b', desc: 'Major news events. Continuation or reversal from London.', pairs: ['EUR/USD', 'GBP/USD', 'USD/CAD'] },
+  // Halal build: only US companies, which trade in the New York session.
+  Sydney: { color: '#38bdf8', desc: 'The week opens here. Thin liquidity; gaps from the weekend settle.', pairs: HALAL ? [] : ['AUD/USD', 'NZD/USD'] },
+  Tokyo: { color: '#8b5cf6', desc: 'Low volatility, range-bound. Good for accumulation plays.', pairs: HALAL ? [] : ['USD/JPY', 'AUD/USD', 'NZD/USD'] },
+  London: { color: '#2dd4a7', desc: 'Highest volatility. Breakout and manipulation moves common.', pairs: HALAL ? [] : ['EUR/USD', 'GBP/USD', 'EUR/GBP'] },
+  'New York': { color: '#f59e0b', desc: 'Major news events. Continuation or reversal from London.', pairs: HALAL ? ['US stocks, 9:30–16:00 New York'] : ['EUR/USD', 'GBP/USD', 'USD/CAD'] },
 };
 
 // Kill zones are New York clock times; their UTC hours move with US daylight

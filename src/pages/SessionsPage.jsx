@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Moon } from 'lucide-react';
 import { KILL_ZONES, SESSIONS, SESSION_INFO, hourLabel, killZoneUtc, marketClosed, reopenLabel } from '../data/marketEngine';
 import HourlyVolatility from '../components/HourlyVolatility';
+import { HALAL } from '../data/halal';
 
 const inWindow = ([a, b], h) => (a < b ? h >= a && h < b : h >= a || h < b);
 
@@ -55,7 +56,7 @@ export default function SessionsPage() {
             <b>Market closed for the weekend</b>
             <span>
               The session and kill-zone windows below are clock times only — the FX tape shut
-              Friday 17:00 New York and reopens {reopenLabel(closed.reopensAt)}. Crypto pairs trade 24/7.
+              Friday 17:00 New York and reopens {reopenLabel(closed.reopensAt)}. {HALAL ? 'US stocks trade 9:30–16:00 New York, Monday to Friday.' : 'Crypto pairs trade 24/7.'}
             </span>
           </div>
         </div>

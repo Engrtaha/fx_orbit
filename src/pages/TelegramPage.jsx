@@ -11,11 +11,12 @@ import {
 } from '../data/telegram';
 import { activeSignals, subscribeSignals } from '../data/signalEngine';
 import { ALERT_EVENTS, DESKTOP_EVENTS, desktopAlert, sendAlert } from '../data/alerts';
+import { HALAL } from '../data/halal';
 
 // The alert preview needs a signal even before the desk has one live, so the
 // page shows exactly what would be delivered instead of an empty box.
 const sampleSignal = () => ({
-  symbol: 'XAU/USD', side: 'SHORT', tf: '15m', entry: 2400, sl: 2410, tp: 2355,
+  ...(HALAL ? { symbol: 'AAPL', side: 'LONG', tf: '1H', entry: 240, sl: 236, tp: 248 } : { symbol: 'XAU/USD', side: 'SHORT', tf: '15m', entry: 2400, sl: 2410, tp: 2355 }),
   decimals: 2, rr: 4.5, confidence: 70,
   strategyRules: { name: 'My strategy' },
 });
@@ -35,7 +36,7 @@ function WebhookSection({ notify }) {
   };
   const test = async () => {
     setBusy(true);
-    const r = await sendAlert('signal_opened', { symbol: 'XAU/USD', side: 'SHORT', entry: 2400, sl: 2410, tp: 2355 },
+    const r = await sendAlert('signal_opened', HALAL ? { symbol: 'AAPL', side: 'LONG', entry: 240, sl: 236, tp: 248 } : { symbol: 'XAU/USD', side: 'SHORT', entry: 2400, sl: 2410, tp: 2355 },
       { ...loadSettings(), webhookUrl: url.trim(), webhookEvents: ['signal_opened'], desktopEvents: [] });
     setBusy(false);
     notify(r?.ok ? 'Test alert delivered' : `Test alert failed${r?.status ? ` (HTTP ${r.status})` : r?.error ? `: ${r.error}` : ' — is the bridge running?'}`);

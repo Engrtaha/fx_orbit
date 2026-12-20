@@ -4,7 +4,8 @@ vi.mock('../src/data/halal.js', () => ({ HALAL: true }));
 
 localStorage.clear();
 localStorage.setItem('fxorbit-halal-settings', JSON.stringify({ slippageSpreads: 0, initialBalance: 100, riskPerTrade: 2 }));
-const { engine } = await import('../src/data/marketEngine.js');
+const { engine, backtestStrategy, stockMarketClosed, symbolMarketClosed } = await import('../src/data/marketEngine.js');
+const { normalizeSignal } = await import('../src/data/signalEngine.js');
 const { UNIVERSE, GROUPS, HALAL_STOCKS } = await import('../src/data/settings.js');
 const { toTvSymbol } = await import('../server/feed.js');
 
@@ -56,5 +57,32 @@ describe('halal build', () => {
     expect(toTvSymbol('LLY')).toBe('NYSE:LLY');
     expect(toTvSymbol('XOM')).toBe('NYSE:XOM');
     expect(toTvSymbol('AAPL')).toBe('NASDAQ:AAPL');
+  });
+
+  it('offers no short: a bearish read waits, and a book backtests buys only', () => {
+    const s = {
+      symbol: 'AAPL', mid: 240, pip: 0.01, decimals: 2, score: -2, confidence: 60, rsi: 41, momentum: -0.02, spread: 8, changePct: -0.4,
+      candlesByTf: new Map([['1m', Array.from({ length: 20 }, () => ({ open: 240, high: 240.5, low: 239.5, close: 240 }))]]),
+    };
+    expect(normalizeSignal({ side: 'SHORT', slPips: 300, tpPips: 600 }, s, '1H').side).toBe('WAIT');
+    expect(normalizeSignal({}, s, '1H').side).toBe('WAIT');
+    const wave = Array.from({ length: 800 }, (_, i) => {
+      const c = 100 + 4 * Math.sin((2 * Math.PI * i) / 40);
+      const p = 100 + 4 * Math.sin((2 * Math.PI * (i - 1)) / 40);
+      return { time: 1_700_000_000 + i * 900, open: p, high: Math.max(p, c) + 0.05, low: Math.min(p, c) - 0.05, close: c };
+    });
+    const book = { title: 'EMA trend', pair: 'AAPL', setup: 'trend', rr: 1.5, entryRules: ['Buy and sell the 9/21 EMA cross'], riskRules: [], timeframes: ['15m'] };
+    const r = backtestStrategy(book, wave);
+    expect(r.trades.length).toBeGreaterThan(0);
+    expect(r.trades.every((t) => t.side === 'BUY')).toBe(true);
+  });
+
+  it('trades stocks only while New York is open, holidays aside', () => {
+    expect(stockMarketClosed(new Date('2026-10-12T16:00:00Z')).closed).toBe(false); // Monday 12:00 New York
+    expect(symbolMarketClosed('AAPL', new Date('2026-10-12T13:00:00Z')).reopensAt.toISOString()).toBe('2026-10-12T13:30:00.000Z');
+    expect(stockMarketClosed(new Date('2026-10-12T20:00:00Z')).reopensAt.toISOString()).toBe('2026-10-13T13:30:00.000Z'); // 16:00 sharp: shut
+    expect(stockMarketClosed(new Date('2026-10-17T12:00:00Z')).reopensAt.toISOString()).toBe('2026-10-19T13:30:00.000Z'); // Saturday
+    // The clocks go back on Sunday 1 November: Monday opens at 14:30 UTC.
+    expect(stockMarketClosed(new Date('2026-10-30T21:00:00Z')).reopensAt.toISOString()).toBe('2026-11-02T14:30:00.000Z');
   });
 });

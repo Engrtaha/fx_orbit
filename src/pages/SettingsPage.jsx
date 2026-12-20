@@ -6,7 +6,7 @@ import {
   Save, RotateCcw, Check, Activity, Download,
 } from 'lucide-react';
 import { engine } from '../data/marketEngine';
-import { UNIVERSE, GROUPS, AI_PROVIDERS, DEFAULT_ENABLED, SHARIAH_SCREEN, loadSettings, saveSettings, resetSettings, checklistRules } from '../data/settings';
+import { UNIVERSE, GROUPS, AI_PROVIDERS, DEFAULT_ENABLED, SHARIAH_SCREEN, loadSettings, saveSettings, resetSettings, checklistRules, BRIDGE_URL } from '../data/settings';
 import { readNumber, MAX_RISK_PCT } from '../utils/fields';
 import { TILT_DEFAULTS } from '../utils/tilt';
 import { testTvConnection, subscribeTvStatus, getTvStatus, fetchContext } from '../data/tvClient';
@@ -150,9 +150,9 @@ export default function SettingsPage() {
   const saveTv = () => {
     saveSettings({
       tvEnabled: !!settings.tvEnabled,
-      tvBackendUrl: settings.tvBackendUrl.trim() || 'http://localhost:5178',
+      tvBackendUrl: settings.tvBackendUrl.trim() || BRIDGE_URL,
     });
-    setSettings((s) => ({ ...s, tvBackendUrl: s.tvBackendUrl.trim() || 'http://localhost:5178' }));
+    setSettings((s) => ({ ...s, tvBackendUrl: s.tvBackendUrl.trim() || BRIDGE_URL }));
     notify('TradingView feed settings saved');
   };
 
@@ -443,7 +443,7 @@ export default function SettingsPage() {
           <label>Bridge server URL</label>
           <input aria-label="Bridge server URL"
             className="inp"
-            placeholder="http://localhost:5178"
+            placeholder={BRIDGE_URL}
             value={settings.tvBackendUrl}
             onChange={setField('tvBackendUrl')}
           />

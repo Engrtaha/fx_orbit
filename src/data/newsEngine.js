@@ -4,7 +4,7 @@
 // produces the same shape, so the page stays usable offline.
 
 import { engine, volatilityPips } from './marketEngine';
-import { UNIVERSE, loadSettings } from './settings';
+import { UNIVERSE, loadSettings, BRIDGE_URL } from './settings';
 import { parseJsonLoose, aiReady, aiErrorText, aiChat } from '../utils/ai';
 import { fetchJson, BRIDGE_TIMEOUT_MS } from '../utils/http';
 import { clamp, num } from '../utils/fields';
@@ -19,7 +19,7 @@ export const NEWS_SOURCE = 'News AI';
 const CCY_CODES = ['USD', 'EUR', 'GBP', 'JPY', 'CHF', 'AUD', 'NZD', 'CAD', 'XAU', 'XAG',
   'BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'ADA', 'BNB'];
 
-const bridgeUrl = () => (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
+const bridgeUrl = () => (loadSettings().tvBackendUrl || BRIDGE_URL).replace(/\/+$/, '');
 
 export const itemTitle = (item) => item.event ?? item.title ?? 'Untitled item';
 export const itemBlurb = (item) => item.summary || itemTitle(item);

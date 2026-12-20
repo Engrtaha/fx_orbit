@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+import { HALAL } from './src/data/halal.js'
 
 // ── File watching ────────────────────────────────────────────────────────────
 // Linux caps inotify watches per user (fs.inotify.max_user_watches, 65536 here)
@@ -84,7 +85,7 @@ export default defineConfig(({ command }) => {
     // this one (which is how a stale instance once hid the bridge).
     server: {
       host: '127.0.0.1',
-      port: 5173,
+      port: HALAL ? 5174 : 5173, // halal build: its own origin (src/data/halal.js)
       strictPort: true,
       watch: { ignored: WATCH_IGNORED, ...(usePolling ? { usePolling: true, interval: 300 } : {}) },
     },

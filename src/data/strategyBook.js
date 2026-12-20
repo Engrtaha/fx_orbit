@@ -9,6 +9,7 @@
 import { SESSIONS, TIMEFRAMES } from './marketEngine';
 import { loadSettings, loadStrategies, saveSettings, saveStrategies } from './settings';
 import { SETUPS, fieldsFromText, validHoldHours, validRr } from '../utils/riskReward';
+import { HALAL } from './halal';
 
 const SESSION_NAMES = SESSIONS.map((x) => x.name);
 
@@ -116,7 +117,7 @@ export function normalizeStrategy(s = {}) {
   const base = {
     id: s.id || newId(),
     title: String(s.title || 'Untitled Strategy').trim(),
-    pair: String(s.pair || 'EUR/USD'),
+    pair: String(s.pair || (HALAL ? 'AAPL' : 'EUR/USD')),
     analysis: toList(s.analysis),
     entryRules: toList(s.entryRules),
     riskRules: toList(s.riskRules),

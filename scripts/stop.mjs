@@ -8,6 +8,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { HALAL } from '../src/data/halal.js';
 
 const WIN = process.platform === 'win32';
 const run = (cmd, args) => {
@@ -73,7 +74,7 @@ async function end(pid, procs) {
   }
 }
 
-export async function findRunning({ web = Number(process.env.FXORBIT_WEB_PORT || 5173), bridge = Number(process.env.TV_PORT || 5178) } = {}) {
+export async function findRunning({ web = Number(process.env.FXORBIT_WEB_PORT || (HALAL ? 5174 : 5173)), bridge = Number(process.env.TV_PORT || (HALAL ? 5179 : 5178)) } = {}) {
   const look = async (port, what, page, test) => {
     const pids = listeners(port);
     // Nothing listening: not asked, as Windows takes seconds to refuse. Elsewhere lsof may be missing, so ask anyway.

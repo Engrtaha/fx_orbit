@@ -39,8 +39,9 @@ import { cleanDay } from '../src/utils/dayRecord.js';
 import { eventsIcs, pickEvents } from '../src/utils/ics.js';
 import { cleanDrawing, footprintFromTicks, niceStep } from '../src/utils/drawings.js';
 import { quoteColumns, quotedWalls, wallText } from '../src/utils/depth.js';
+import { HALAL } from '../src/data/halal.js';
 
-const PORT = Number(process.env.TV_PORT || 5178);
+const PORT = Number(process.env.TV_PORT || (HALAL ? 5179 : 5178));
 // '::' = dual-stack, so ws://localhost and ws://127.0.0.1 both resolve
 const HOST = process.env.TV_HOST || '::';
 const ALLOW_LAN = process.env.TV_ALLOW_LAN === '1';

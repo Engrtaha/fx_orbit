@@ -7,13 +7,13 @@
 // Renders nothing where neither is there.
 import { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Loader2 } from 'lucide-react';
-import { loadSettings } from '../data/settings';
+import { loadSettings, BRIDGE_URL } from '../data/settings';
 import { fetchJson } from '../utils/http';
 
 const Recognition = typeof window === 'undefined' ? null : window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
 const RATE = 16000;
 const MAX_SECONDS = 60;
-const bridgeUrl = () => (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
+const bridgeUrl = () => (loadSettings().tvBackendUrl || BRIDGE_URL).replace(/\/+$/, '');
 
 // Asked once per page load: is local dictation switched on at the bridge?
 let localAsk = null;

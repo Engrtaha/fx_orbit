@@ -7,7 +7,7 @@
 
 import { engine, fmt } from './marketEngine';
 import { allDrawings, updateDrawing } from './drawingsStore';
-import { loadSettings } from './settings';
+import { loadSettings, BRIDGE_URL } from './settings';
 import { sendTelegram, telegramReady } from './telegram';
 import { sendAlert } from './alerts';
 import { fetchJson } from '../utils/http';
@@ -30,7 +30,7 @@ export function alertText({ drawing, price, level, direction }) {
 let bridgeSends = false;
 async function readBridge() {
   try {
-    const base = (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
+    const base = (loadSettings().tvBackendUrl || BRIDGE_URL).replace(/\/+$/, '');
     const body = await fetchJson(`${base}/api/status`, { timeoutMs: 5_000 });
     bridgeSends = body?.drawingAlerts === true;
   } catch { bridgeSends = false; }

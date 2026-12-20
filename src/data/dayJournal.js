@@ -6,14 +6,14 @@
 // with the database like trades do. Newer updatedAt wins on both sides.
 
 import { fetchJson } from '../utils/http';
-import { loadSettings } from './settings';
+import { loadSettings, BRIDGE_URL } from './settings';
 import { cleanDay, emptyDay } from '../utils/dayRecord.js';
 
 export { DEFAULT_ROUTINE, MAX_MISSED, localDay, emptyDay } from '../utils/dayRecord.js';
 
 const KEY = 'fxorbit-days';
 const MAX_DAYS = 1000;
-const bridgeUrl = () => (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
+const bridgeUrl = () => (loadSettings().tvBackendUrl || BRIDGE_URL).replace(/\/+$/, '');
 function readAll() {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? '{}');

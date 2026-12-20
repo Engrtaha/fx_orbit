@@ -7,6 +7,7 @@ import { useToast } from '../utils/useToast';
 import { Pencil, Save, X, Check, RotateCcw } from 'lucide-react';
 import { engine, fmt } from '../data/marketEngine';
 import { confirmFreshStart, loadSettings, saveSettings, subscribeSettings, accountBalance, inAccount } from '../data/settings';
+import { HALAL } from '../data/halal';
 
 
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -84,7 +85,7 @@ export default function PortfolioPage() {
   const [settings, setSettings] = useState(() => loadSettings());
   const [stats, setStats] = useState(computeStats);
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState({ initialBalance: 100, riskPerTrade: 2, defaultPair: 'XAU/USD' });
+  const [draft, setDraft] = useState({ initialBalance: 100, riskPerTrade: 2, defaultPair: HALAL ? 'AAPL' : 'XAU/USD' });
   const [toast, notify] = useToast(2600);
 
   // Closed-trade numbers move only with the book; unrealized P&L moves with

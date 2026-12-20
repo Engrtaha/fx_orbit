@@ -5,7 +5,7 @@
 // an offline bridge or a stopped database must never block trading.
 
 import { engine } from './marketEngine';
-import { loadSettings } from './settings';
+import { loadSettings, BRIDGE_URL } from './settings';
 import { fetchJson } from '../utils/http';
 
 const SYNC_MS = 10_000;
@@ -22,7 +22,7 @@ let archiveLoaded = false;
 // is false, so a bridge that is down never looks like an empty account.
 export const isArchiveLoaded = () => archiveLoaded;
 
-const bridgeUrl = () => (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
+const bridgeUrl = () => (loadSettings().tvBackendUrl || BRIDGE_URL).replace(/\/+$/, '');
 
 // What this tab can change on a trade. A trade's updatedAt (its archive
 // version) moves only when one of these did, so a tab left open across a git

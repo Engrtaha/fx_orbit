@@ -41,4 +41,6 @@ backups/
 .serena/
 # This machine's news cache (server/db/sqlite.js NEWS_DB_FILE): never shared
 data/news.db
+# The halal build's own book: this machine's, never committed.
+data/fxorbit-halal.db
 data/news.db-journal

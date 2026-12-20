@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { fakeBridge } from './fakeBridge.js';
+import { HALAL } from '../src/data/halal.js';
+
+// The halal build lists screened companies only: no crypto, forex or indices.
+const ORDER_SYM = HALAL ? 'AAPL' : 'BTC/USD';
 
 // The features that need real bars, against the test bridge (fakeBridge.js):
 // generated bars over its REST and WebSocket answers, nothing on the network.
@@ -45,6 +49,7 @@ test('dashboard risk panels and the 24 h strength lines read the bars', async ({
   await expect.poll(async () => (await corr.locator('td').allInnerTexts()).filter((t) => /^-?\d\.\d\d$/.test(t)).length, { timeout: 20_000 })
     .toBeGreaterThan(4);
   await expect(page.getByText('No open trades on currency pairs.')).toBeVisible();
+  if (HALAL) return; // currency strength lines: no currencies in the halal build
   await page.getByRole('button', { name: 'Last 24 h' }).click();
   await expect.poll(() => page.locator('.sl-chart path').count(), { timeout: 20_000 }).toBeGreaterThan(2);
   expect(errors).toEqual([]);
@@ -163,7 +168,7 @@ test('volume profile: value area high and low, HVN and the share can be set and 
 
 test('paper orders: placed from the position tool, dragged, kept over a reload, cancelled', async ({ page, context }) => {
   const errors = watchErrors(page);
-  await start(page, context, { defaultPair: 'BTC/USD', emaCross: false, chartClean: true });
+  await start(page, context, { defaultPair: ORDER_SYM, emaCross: false, chartClean: true });
   await page.setViewportSize({ width: 1400, height: 1100 });
   await page.goto('/#/charts');
   await expect(page.locator('.chart-sim')).toHaveCount(0, { timeout: 20_000 });
@@ -179,7 +184,7 @@ test('paper orders: placed from the position tool, dragged, kept over a reload, 
   await page.locator('.draw-list .dl-name').click();
   await page.getByRole('button', { name: /Pending order/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Pre-trade checklist' });
-  await expect(dialog).toContainText('Paper BUY BTC/USD limit at');
+  await expect(dialog).toContainText(`Paper BUY ${ORDER_SYM} limit at`);
   await dialog.getByRole('button', { name: 'Place limit order' }).click();
   const orders = page.getByRole('list', { name: 'Orders waiting' });
   await expect(orders).toContainText('BUY LIMIT');
@@ -215,7 +220,7 @@ test('paper orders: placed from the position tool, dragged, kept over a reload, 
 
   // Leaving the page with an order on the chart used to repaint a removed chart.
   await page.goto('/#/signals');
-  await expect(orders).toContainText('BTC/USD');
+  await expect(orders).toContainText(ORDER_SYM);
   await page.waitForTimeout(300);
   await page.goto('/#/charts');
   await page.reload();
@@ -277,6 +282,7 @@ test('an account below zero says so and can start fresh; a trade placed by hand 
 });
 
 test('liquidity page: the crypto order book, and quoted size for forex, said plainly', async ({ page, context }) => {
+  test.skip(HALAL, 'the halal build has no crypto or forex');
   const errors = watchErrors(page);
   await start(page, context, {});
   await page.setViewportSize({ width: 1400, height: 1200 });

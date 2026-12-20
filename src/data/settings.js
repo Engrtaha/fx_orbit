@@ -111,10 +111,13 @@ export const DEFAULT_ENABLED = HALAL ? [...HALAL_STOCKS] : [
   'BTC/USD', 'ETH/USD', 'SOL/USD',
 ];
 
-// The halal build keeps its own settings and books: the main build serves the
-// same origin, and its forex pairs and armed books must not load here.
-const SETTINGS_KEY = HALAL ? 'fxorbit-halal-settings' : 'fxorbit-settings';
-const STRATEGIES_KEY = HALAL ? 'fxorbit-halal-strategies' : 'fxorbit-strategies';
+const SETTINGS_KEY = 'fxorbit-settings';
+const STRATEGIES_KEY = 'fxorbit-strategies';
+
+// The halal build runs on its own ports (page 5174, bridge 5179): its own
+// browser storage and its own trade book, so the main build's forex pairs,
+// armed books and trades never reach it, and both can run at once.
+export const BRIDGE_URL = HALAL ? 'http://localhost:5179' : 'http://localhost:5178';
 
 // Chart layers added after people had saved their own set: switched on once.
 const NEW_LAYERS = ['hvn', 'walls'];
@@ -134,7 +137,7 @@ const defaults = {
   activeStrategyData: null,
   activeStrategyId: '',
   tvEnabled: false,
-  tvBackendUrl: 'http://localhost:5178',
+  tvBackendUrl: BRIDGE_URL,
   newsApiKey: '',
   newsProvider: 'rss',
   newsCategory: 'forex',
@@ -259,6 +262,8 @@ export function loadSettings() {
   // defaultPair is deliberately NOT re-derived here: saveSettings() merges what
   // this returns, so "fixing" it on read would silently overwrite a pair the
   // user switched off and means to switch back on. Pages resolve it themselves.
+  // A company dropped from the list (a later screen) leaves the saved set.
+  if (HALAL) next.pairs = next.pairs.filter((p) => UNIVERSE.some((u) => u.symbol === p));
   if (!next.pairs.length) next.pairs = [...defaults.pairs];
   if (next.chartLayersRev < 1) {
     next.chartLayers = [...new Set([...next.chartLayers, ...NEW_LAYERS])];

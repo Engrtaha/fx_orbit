@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { HistogramSeries } from 'lightweight-charts';
 import { engine, tfPeriodMs } from '../../data/marketEngine';
-import { loadSettings } from '../../data/settings';
+import { loadSettings, BRIDGE_URL } from '../../data/settings';
 import { fetchBacktestBars } from '../../data/tvClient';
 import { fetchJson } from '../../utils/http';
 import {
@@ -135,7 +135,7 @@ export function useFootprint({
         if (!step) return;
         busy = true;
         try {
-          const base = (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
+          const base = (loadSettings().tvBackendUrl || BRIDGE_URL).replace(/\/+$/, '');
           // Six hours covers all 300 one-minute candles; the window ends at the
           // last candle, so a closed market (the weekend) still shows Friday's.
           const end = Math.min(Date.now(), (candles[candles.length - 1]?.time ?? 0) * 1000 + 60_000);

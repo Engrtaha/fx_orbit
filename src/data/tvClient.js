@@ -5,7 +5,7 @@
 // demand via the REST endpoint (see PriceChart).
 
 import { engine, symbolMarketClosed } from './marketEngine';
-import { loadSettings } from './settings';
+import { loadSettings, BRIDGE_URL } from './settings';
 import { fetchJson } from '../utils/http';
 import { desktopAlert } from './alerts';
 
@@ -70,7 +70,7 @@ export async function fetchBacktestBars(baseUrl, symbol, tf, { count = 5000, dee
 
 // An alert on orders of at least `min` in an instrument's book (0: off).
 export async function setDepthAlert(symbol, min) {
-  return fetchJson(bridge(loadSettings().tvBackendUrl || 'http://localhost:5178', '/api/depth/alert'), {
+  return fetchJson(bridge(loadSettings().tvBackendUrl || BRIDGE_URL, '/api/depth/alert'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol, min }),
   });
 }
@@ -91,7 +91,7 @@ export const fetchContext = (path) => bridgeGet(path, 30_000);
 
 async function bridgeGet(path, timeoutMs) {
   try {
-    return await fetchJson(`${(loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '')}${path}`, { timeoutMs });
+    return await fetchJson(`${(loadSettings().tvBackendUrl || BRIDGE_URL).replace(/\/+$/, '')}${path}`, { timeoutMs });
   } catch (err) {
     // The bridge's answer to a route it does not know: it was started before an update.
     if (err.message === 'not found') throw new Error(OLD_BRIDGE);
@@ -108,7 +108,7 @@ export function shareOrders() {
     const body = JSON.stringify({ orders: engine.orders.map(({ id, symbol, side, kind, price }) => ({ id, symbol, side, kind, price })) });
     if (body === sent) return;
     try {
-      await fetchJson(bridge(loadSettings().tvBackendUrl || 'http://localhost:5178', '/api/orders'), {
+      await fetchJson(bridge(loadSettings().tvBackendUrl || BRIDGE_URL, '/api/orders'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
       });
       sent = body;
@@ -249,7 +249,7 @@ export function syncTvFeed() {
   const settings = loadSettings();
   const symbols = engine.getSnapshot().map((s) => s.symbol);
   const enabled = !!settings.tvEnabled && symbols.length > 0;
-  const baseUrl = (settings.tvBackendUrl || 'http://localhost:5178').trim();
+  const baseUrl = (settings.tvBackendUrl || BRIDGE_URL).trim();
   const key = `${enabled}|${baseUrl}|${symbols.join(',')}`;
 
   if (!enabled) {

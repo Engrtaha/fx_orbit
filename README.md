@@ -1,5 +1,19 @@
 # fx_orbit
 
+## Halal build (this branch)
+
+`src/data/halal.js` sets `HALAL = true`: the terminal lists only Shariah-screened
+companies (AAPL, NVDA, AVGO, CSCO, TSLA, LLY, MU, XOM: held by both the SPUS and
+HLAL Shariah ETFs and rated compliant by Zoya and Musaffa, December 2026), buys
+only (no short selling), pays every position from the balance (no leverage),
+charges no overnight interest, and trades stocks in US exchange hours only.
+Screens change every quarter: check a company again before buying. Not a
+religious ruling.
+
+It runs on its own ports, page **http://localhost:5174** and bridge **:5179**, with
+its own trade book `data/fxorbit-halal.db`, so it shares nothing with the main
+build and both can run at once.
+
 ## Running it
 
 ```bash
