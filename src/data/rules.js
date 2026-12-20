@@ -104,6 +104,83 @@ export function emaCrossAt(fast, slow, i) {
   return null;
 }
 
+// ── Smart-money book (ICT / SMC / market-maker model) ────────────────────────
+// Price sweeps the 20-bar high (low) and closes back inside, then closes beyond
+// the last confirmed swing low (high): the structure shift. The displacement leg
+// must leave a fair value gap; the entry is the first close after price trades
+// back into that gap, stop beyond the sweep's extreme. One pass over closed bars
+// that only reads bars up to the one it marks, so a signal on bar i is the same
+// with or without later bars (a swing point is known SWING_SIDE bars after it).
+// Textbook values, fixed before any backtest ran. Tested 2026-12-20 on 4 FX
+// pairs and 3 coins, 15m to 1D: it passed the gate only on USD/JPY 4H (1 of 24).
+// A Malaysian SnR book (first rejection of a fresh body-close level) was tested
+// beside it and lost on all 24, so it was left out.
+const SWING_SIDE = 3;
+const SMC_EXPIRY = 20;
+
+export function smcSignals(bars) {
+  const n = bars.length;
+  const sig = new Array(n).fill(null);
+  let swingHi = null;
+  let swingLo = null;
+  const sweeps = { SELL: null, BUY: null }; // { at, extreme }
+  const setups = { SELL: null, BUY: null }; // { at, extreme, near, far } — gap edges
+  for (let i = REVERSAL_LOOKBACK; i < n; i++) {
+    const c = bars[i];
+    // A swing point SWING_SIDE bars back is now confirmed.
+    const k = i - SWING_SIDE;
+    if (k >= SWING_SIDE) {
+      let isHi = true;
+      let isLo = true;
+      for (let j = k - SWING_SIDE; j <= k + SWING_SIDE; j++) {
+        if (j === k) continue;
+        if (bars[j].high >= bars[k].high) isHi = false;
+        if (bars[j].low <= bars[k].low) isLo = false;
+      }
+      if (isHi) swingHi = bars[k].high;
+      if (isLo) swingLo = bars[k].low;
+    }
+    // Entry on a setup armed on an earlier bar.
+    for (const side of ['SELL', 'BUY']) {
+      const s = setups[side];
+      if (!s) continue;
+      const dir = side === 'BUY' ? 1 : -1;
+      if (i - s.at > SMC_EXPIRY || (c.close - s.extreme) * dir <= 0 || (c.close - s.far) * dir < 0) { setups[side] = null; continue; }
+      const touched = dir > 0 ? c.low <= s.near : c.high >= s.near;
+      if (touched && !sig[i]) {
+        sig[i] = { side, stop: s.extreme };
+        setups[side] = null;
+      }
+    }
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let j = i - REVERSAL_LOOKBACK; j < i; j++) {
+      if (bars[j].high > hi) hi = bars[j].high;
+      if (bars[j].low < lo) lo = bars[j].low;
+    }
+    if (c.high > hi && c.close < hi) sweeps.SELL = { at: i, extreme: c.high };
+    if (c.low < lo && c.close > lo) sweeps.BUY = { at: i, extreme: c.low };
+    // Structure shift after a sweep: the first close beyond the last swing.
+    for (const side of ['SELL', 'BUY']) {
+      const sw = sweeps[side];
+      if (!sw || i - sw.at > SMC_EXPIRY) { sweeps[side] = null; continue; }
+      const level = side === 'SELL' ? swingLo : swingHi;
+      if (level == null || i === sw.at) continue;
+      const broke = side === 'SELL' ? c.close < level && bars[i - 1].close >= level : c.close > level && bars[i - 1].close <= level;
+      if (!broke) continue;
+      // The newest fair value gap the displacement leg (sweep → shift) left.
+      let gap = null;
+      for (let x = i; x >= sw.at + 2 && !gap; x--) {
+        if (side === 'SELL' && bars[x].high < bars[x - 2].low) gap = { near: bars[x].high, far: bars[x - 2].low };
+        if (side === 'BUY' && bars[x].low > bars[x - 2].high) gap = { near: bars[x].low, far: bars[x - 2].high };
+      }
+      if (gap) setups[side] = { at: i, extreme: sw.extreme, ...gap };
+      sweeps[side] = null;
+    }
+  }
+  return sig;
+}
+
 // Per-bar indicator series a trend or breakout book's entry reads. ADX and
 // Donchian come from trading-signals (checked against Tulip Indicators); EMA and
 // ATR stay the engine's own so existing stops and crosses are unchanged.
@@ -111,7 +188,9 @@ export function entrySeries(book, bars) {
   const out = {};
   const setup = bookSetup(book);
   const hlc = (c) => ({ high: c.high, low: c.low, close: c.close });
-  if (setup === 'supertrend') {
+  if (setup === 'smc') {
+    out.sig = smcSignals(bars);
+  } else if (setup === 'supertrend') {
     const st = new SuperTrend(SUPERTREND);
     out.st = bars.map((c) => st.update(hlc(c), false) ?? null);
   } else if (setup === 'keltner') {
@@ -147,6 +226,14 @@ export function trendEntry(book, bars, i, series) {
   if (series.adx && !(series.adx[i] >= ADX_MIN)) return null; // not warm yet, or a ranging market
   const setup = bookSetup(book);
   const c = bars[i].close;
+  if (setup === 'smc') {
+    const s = series.sig?.[i];
+    if (!s) return null;
+    // Stop beyond the sweep's extreme plus a quarter ATR, as the reversal book
+    // pads its stop; never under half an ATR.
+    const beyond = s.side === 'SELL' ? s.stop - c : c - s.stop;
+    return { side: s.side, risk: Math.max(beyond + 0.25 * atr, 0.5 * atr), kind: setup };
+  }
   if (setup === 'supertrend') {
     const now = series.st[i];
     const before = series.st[i - 1];

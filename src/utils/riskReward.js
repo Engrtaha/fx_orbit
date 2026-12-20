@@ -45,7 +45,7 @@ export const validHoldHours = (v) => {
   const n = Number(v);
   return v != null && v !== '' && Number.isFinite(n) && n > 0 && n <= 720 ? n : null;
 };
-export const SETUPS = ['reversal', 'trend', 'breakout', 'supertrend', 'keltner'];
+export const SETUPS = ['reversal', 'trend', 'breakout', 'supertrend', 'keltner', 'smc'];
 
 // The book's final target: a plan that scales out ("partial at 1:2, runner to
 // 1:4.5") is aiming for the largest ratio it names. Accepts a strategy record,

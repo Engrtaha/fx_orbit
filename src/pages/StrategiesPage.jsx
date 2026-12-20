@@ -61,10 +61,10 @@ const SYSTEM_PROMPT = [
   'Analyze the trading strategy the user describes (text plus any attached screenshots, video frames, or document excerpts) and respond with ONLY a JSON object (no markdown) shaped:',
   '{"title":"short strategy name","pair":"best instrument symbol for it, e.g. XAU/USD",',
   '"analysis":["paragraph 1","paragraph 2"],"entryRules":["rule","rule","rule"],',
-  '"riskRules":["rule","rule","rule"],"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner"}',
+  '"riskRules":["rule","rule","rule"],"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc"}',
   'Mirror the direction the user describes exactly: a strategy that buys dips is a LONG strategy — never describe it as short.',
   '"rr" is the reward:risk target the user states (1:4.5 → 4.5), null when none is stated. "maxHoldHours" is the planned hold horizon',
-  '(archive context, not an automatic time stop), null when none is stated. "setup" is "reversal" for strategies that enter on sweeps, rejections or exhaustion',
+  '(archive context, not an automatic time stop), null when none is stated. "setup" is "smc" for ICT / smart-money strategies that wait for a liquidity sweep, a market structure shift and a retrace into a fair value gap or order block; "reversal" for other strategies that enter on sweeps, rejections or exhaustion',
   'against the move, "supertrend" or "keltner" for strategies built on that indicator, "breakout" for strategies that enter when price closes beyond a recent range or channel, "trend" for other strategies that enter with the move.',
   '"timeframes" lists the chart timeframes the strategy actually trades on (choose from 1m, 5m, 15m, 1H, 4H, 1D);',
   'send an empty array or omit it when the strategy is not timeframe-specific.',
@@ -75,7 +75,7 @@ const MERGE_PROMPT = [
   'Merge the two strategies below into ONE book that preserves BOTH parents\' setups. Respond with ONLY a JSON object (no markdown) shaped:',
   '{"title":"short name for the merged book","pair":"single instrument symbol",',
   '"analysis":["paragraph 1","paragraph 2"],"entryRules":["rule"],"riskRules":["rule"],',
-  '"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner"}',
+  '"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc"}',
   'Keep EVERY rule that does not conflict, from BOTH parents: the merged book fires when EITHER parent\'s setup is fulfilled.',
   'When one parent trades long (bullish trend, green confirmation candle) and the other trades short (bearish trend, red confirmation candle), the merged book MUST contain BOTH a long setup and a short setup. Never reduce a two-sided book to one direction, and never copy only one parent.',
   'When two rules genuinely conflict, keep the stricter one and explain why in the analysis.',
@@ -189,7 +189,7 @@ function simulatedStrategy(text, snapshot) {
 }
 
 // "Reversal · R:R 1:4.5 · hold 4h" — the numbers the engine trades this book by.
-const SETUP_LABEL = { reversal: 'Reversal', trend: 'Trend', breakout: 'Breakout', supertrend: 'SuperTrend', keltner: 'Keltner' };
+const SETUP_LABEL = { reversal: 'Reversal', trend: 'Trend', breakout: 'Breakout', supertrend: 'SuperTrend', keltner: 'Keltner', smc: 'Smart money (ICT/SMC)' };
 const tradeSummary = (s) => [
   `${SETUP_LABEL[s.setup] ?? 'Trend'}${s.adxFilter && s.setup !== 'reversal' ? ' (ADX ≥ 20)' : ''}`,
   s.sessions?.length ? `${s.sessions.join(' + ')} only` : null,
@@ -1011,6 +1011,7 @@ export default function StrategiesPage() {
                 <option value="breakout">Breakout — closes beyond the 20-bar range (Donchian)</option>
                 <option value="supertrend">SuperTrend — enters when SuperTrend(10, 3) flips</option>
                 <option value="keltner">Keltner — closes outside the Keltner channel (EMA 20 ± 2 ATR)</option>
+                <option value="smc">Smart money (ICT / SMC) — sweep, structure shift, then a retrace into the fair value gap</option>
               </select>
               <label className="adx-check">
                 <input type="checkbox" checked={edit.adxFilter} disabled={edit.setup === 'reversal'}
