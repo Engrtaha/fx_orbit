@@ -181,6 +181,141 @@ export function smcSignals(bars) {
   return sig;
 }
 
+// ── Three more books, from a second round tested 2026-12-21 ──────────────────
+// Ten popular rules went through the same 24-market grid and gate as smc, with
+// textbook values fixed before the run, beside a random-entry control (0 of 24
+// passed). A rule was kept only where it passed, both halves of its trades were
+// positive, and a neighbouring timeframe or peer market was positive too:
+//   divergence — EUR/USD 1H  (183 trades, +0.179R)
+//   london     — XAU/USD 15m (221 trades, +0.231R)
+//   insidebar  — BTC/USD 4H  (97, +0.188R) and SOL/USD 1D (38, +0.417R)
+// Left out: Candle Range Theory (0 of 24 positive), Quasimodo, Judas swing /
+// Power of 3, smc inside the kill zones, Ichimoku TK cross, TTM squeeze and
+// Connors RSI(2): none passed with that support.
+// Each returns sig[i] = { side, risk } (risk in price units), reading bars 0..i only.
+const padStop = (beyond, atr) => Math.max(beyond + 0.25 * atr, 0.5 * atr); // as the reversal book pads its stop
+const utcHour = (sec) => (sec % 86_400) / 3600;
+const utcDay = (sec) => Math.floor(sec / 86_400);
+
+// Wilder's RSI for every bar (null while warming up).
+function rsiSeries(closes, n) {
+  const out = new Array(closes.length).fill(null);
+  let gain = 0;
+  let loss = 0;
+  for (let i = 1; i < closes.length; i++) {
+    const d = closes[i] - closes[i - 1];
+    const up = Math.max(d, 0);
+    const down = Math.max(-d, 0);
+    if (i <= n) {
+      gain += up / n;
+      loss += down / n;
+      if (i < n) continue;
+    } else {
+      gain = (gain * (n - 1) + up) / n;
+      loss = (loss * (n - 1) + down) / n;
+    }
+    out[i] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+  }
+  return out;
+}
+
+// RSI(14) divergence: a swing low under the previous swing low (5 to 40 bars
+// before it) while RSI is higher, and that earlier RSI was under 30. Buy when
+// the new swing is confirmed (SWING_SIDE bars later), stop beyond it. Mirror at
+// swing highs with RSI over 70.
+export function divergenceSignals(bars) {
+  const n = bars.length;
+  const sig = new Array(n).fill(null);
+  const rsi = rsiSeries(bars.map((b) => b.close), 14);
+  let lastLo = null;
+  let lastHi = null;
+  for (let i = 2 * SWING_SIDE + 15; i < n; i++) {
+    const k = i - SWING_SIDE;
+    if (rsi[k] == null) continue;
+    let isHi = true;
+    let isLo = true;
+    for (let j = k - SWING_SIDE; j <= k + SWING_SIDE; j++) {
+      if (j === k) continue;
+      if (bars[j].high >= bars[k].high) isHi = false;
+      if (bars[j].low <= bars[k].low) isLo = false;
+    }
+    const atr = atrAt(bars, i);
+    const c = bars[i].close;
+    const apart = (p) => k - p.at >= 5 && k - p.at <= 40;
+    if (isLo) {
+      if (lastLo && apart(lastLo) && bars[k].low < lastLo.price && rsi[k] > lastLo.rsi && lastLo.rsi < 30 && atr > 0 && c > bars[k].low) {
+        sig[i] = { side: 'BUY', risk: padStop(c - bars[k].low, atr) };
+      }
+      lastLo = { price: bars[k].low, rsi: rsi[k], at: k };
+    }
+    if (isHi) {
+      if (lastHi && apart(lastHi) && bars[k].high > lastHi.price && rsi[k] < lastHi.rsi && lastHi.rsi > 70 && atr > 0 && c < bars[k].high && !sig[i]) {
+        sig[i] = { side: 'SELL', risk: padStop(bars[k].high - c, atr) };
+      }
+      lastHi = { price: bars[k].high, rsi: rsi[k], at: k };
+    }
+  }
+  return sig;
+}
+
+// London breakout: the Asian range is 00:00–07:00 UTC (at least 80% of its bars
+// present); the first close beyond it between 07:00 and 10:00 UTC enters, stop
+// at the range's middle. One trade a day, and only on bars of an hour or less.
+export function londonSignals(bars) {
+  const n = bars.length;
+  const sig = new Array(n).fill(null);
+  const step = n > 2 ? Math.min(bars[1].time - bars[0].time, bars[2].time - bars[1].time) : 0;
+  if (!(step > 0 && step <= 3600)) return sig;
+  const ranges = new Map();
+  for (const b of bars) {
+    if (utcHour(b.time) >= 7) continue;
+    const d = utcDay(b.time);
+    const r = ranges.get(d) ?? { hi: -Infinity, lo: Infinity, bars: 0 };
+    r.hi = Math.max(r.hi, b.high);
+    r.lo = Math.min(r.lo, b.low);
+    r.bars += 1;
+    ranges.set(d, r);
+  }
+  const need = Math.floor(((7 * 3600) / step) * 0.8);
+  const done = new Set();
+  for (let i = 15; i < n; i++) {
+    const c = bars[i];
+    const h = utcHour(c.time);
+    const d = utcDay(c.time);
+    const r = ranges.get(d);
+    if (h < 7 || h >= 10 || done.has(d) || !r || r.bars < need) continue;
+    const atr = atrAt(bars, i);
+    if (!(atr > 0)) continue;
+    const mid = (r.hi + r.lo) / 2;
+    if (c.close > r.hi) sig[i] = { side: 'BUY', risk: Math.max(c.close - mid, 0.5 * atr) };
+    else if (c.close < r.lo) sig[i] = { side: 'SELL', risk: Math.max(mid - c.close, 0.5 * atr) };
+    if (sig[i]) done.add(d);
+  }
+  return sig;
+}
+
+// Inside-bar breakout with the trend: bar i-1 sits inside bar i-2 (the mother
+// bar); bar i closes beyond the mother bar on the side of the 50 EMA. Stop at
+// the mother bar's other end.
+export function insideBarSignals(bars) {
+  const n = bars.length;
+  const sig = new Array(n).fill(null);
+  const ema = emaSeries(bars.map((b) => b.close), 50);
+  for (let i = 52; i < n; i++) {
+    const mother = bars[i - 2];
+    const inside = bars[i - 1];
+    if (!(inside.high <= mother.high && inside.low >= mother.low)) continue;
+    const atr = atrAt(bars, i);
+    if (!(atr > 0)) continue;
+    const c = bars[i].close;
+    if (c > mother.high && c > ema[i]) sig[i] = { side: 'BUY', risk: Math.max(c - mother.low, 0.5 * atr) };
+    else if (c < mother.low && c < ema[i]) sig[i] = { side: 'SELL', risk: Math.max(mother.high - c, 0.5 * atr) };
+  }
+  return sig;
+}
+
+const SIGNAL_SETUPS = { divergence: divergenceSignals, london: londonSignals, insidebar: insideBarSignals };
+
 // Per-bar indicator series a trend or breakout book's entry reads. ADX and
 // Donchian come from trading-signals (checked against Tulip Indicators); EMA and
 // ATR stay the engine's own so existing stops and crosses are unchanged.
@@ -188,7 +323,9 @@ export function entrySeries(book, bars) {
   const out = {};
   const setup = bookSetup(book);
   const hlc = (c) => ({ high: c.high, low: c.low, close: c.close });
-  if (setup === 'smc') {
+  if (SIGNAL_SETUPS[setup]) {
+    out.sig = SIGNAL_SETUPS[setup](bars);
+  } else if (setup === 'smc') {
     out.sig = smcSignals(bars);
   } else if (setup === 'supertrend') {
     const st = new SuperTrend(SUPERTREND);
@@ -226,6 +363,10 @@ export function trendEntry(book, bars, i, series) {
   if (series.adx && !(series.adx[i] >= ADX_MIN)) return null; // not warm yet, or a ranging market
   const setup = bookSetup(book);
   const c = bars[i].close;
+  if (SIGNAL_SETUPS[setup]) {
+    const s = series.sig?.[i];
+    return s ? { side: s.side, risk: s.risk, kind: setup } : null;
+  }
   if (setup === 'smc') {
     const s = series.sig?.[i];
     if (!s) return null;
