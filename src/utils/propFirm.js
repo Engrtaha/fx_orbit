@@ -25,6 +25,7 @@ export function propCheck(trades, { balance, target, dailyLoss, maxLoss, trailin
     .filter((t) => t.status === 'closed' && Number(t.closedAt) > 0)
     .sort((a, b) => a.closedAt - b.closedAt);
   let equity = start;
+  const pct = (e) => +(((e - start) / start) * 100).toFixed(2); // a failed check reports it too: the page printed "undefined%"
   let peak = start;
   let day = null;
   let dayStart = start;
@@ -36,11 +37,11 @@ export function propCheck(trades, { balance, target, dailyLoss, maxLoss, trailin
     days.add(d);
     peak = Math.max(peak, equity);
     if (dayStart - equity >= (start * dailyLoss) / 100) {
-      return { status: 'failed', reason: `Daily loss limit (${dailyLoss}%) broken on ${d}`, day: d, equity, peak, days: days.size };
+      return { status: 'failed', reason: `Daily loss limit (${dailyLoss}%) broken on ${d}`, day: d, equity, peak, days: days.size, gainPct: pct(equity) };
     }
     const floor = trailing ? peak - (start * maxLoss) / 100 : start * (1 - maxLoss / 100);
     if (equity <= floor) {
-      return { status: 'failed', reason: `${trailing ? 'Trailing' : 'Maximum'} loss limit (${maxLoss}%) broken on ${d}`, day: d, equity, peak, days: days.size };
+      return { status: 'failed', reason: `${trailing ? 'Trailing' : 'Maximum'} loss limit (${maxLoss}%) broken on ${d}`, day: d, equity, peak, days: days.size, gainPct: pct(equity) };
     }
   }
   if (open && Number.isFinite(open.pnl) && open.pnl < 0) {
@@ -48,10 +49,10 @@ export function propCheck(trades, { balance, target, dailyLoss, maxLoss, trailin
     if (d !== day) dayStart = equity;
     const worst = equity + open.pnl;
     if (dayStart - worst >= (start * dailyLoss) / 100) {
-      return { status: 'failed', reason: `Daily loss limit (${dailyLoss}%) broken on ${d} by the open trade`, day: d, equity: worst, peak, days: days.size };
+      return { status: 'failed', reason: `Daily loss limit (${dailyLoss}%) broken on ${d} by the open trade`, day: d, equity: worst, peak, days: days.size, gainPct: pct(worst) };
     }
     if (worst <= (trailing ? peak - (start * maxLoss) / 100 : start * (1 - maxLoss / 100))) {
-      return { status: 'failed', reason: `${trailing ? 'Trailing' : 'Maximum'} loss limit (${maxLoss}%) broken on ${d} by the open trade`, day: d, equity: worst, peak, days: days.size };
+      return { status: 'failed', reason: `${trailing ? 'Trailing' : 'Maximum'} loss limit (${maxLoss}%) broken on ${d} by the open trade`, day: d, equity: worst, peak, days: days.size, gainPct: pct(worst) };
     }
   }
   const gainPct = ((equity - start) / start) * 100;

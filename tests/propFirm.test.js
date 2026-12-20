@@ -25,7 +25,7 @@ describe('prop-firm challenge check', () => {
       // 23:30 UTC on the 1st is already the 2nd in Prague (UTC+1).
       day('2026-12-01T23:30:00Z', -300), day('2026-12-02T09:00:00Z', -250),
     ], ftmo);
-    expect(r).toMatchObject({ status: 'failed', day: '2026-12-02' });
+    expect(r).toMatchObject({ status: 'failed', day: '2026-12-02', gainPct: -1.5 });
   });
 
   it('trails the maximum loss from the highest balance when the rule says so', () => {
