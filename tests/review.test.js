@@ -60,8 +60,21 @@ describe('leak guard', () => {
     const notes = [];
     engine.onOrderEvent = (t) => notes.push(t);
     const s = engine.states.get('XAU/USD');
-    s.score = 5;
+    // Daily bars in a tight range, then a last closed bar that breaks out of
+    // it upward: the playbook's 55-day breakout says BUY on gold.
+    const now = Math.floor(Date.now() / 1000);
+    const bars = [];
+    for (let i = 0; i < 120; i++) {
+      const open = 2390 + (i % 2 ? 2 : -2);
+      const close = 2390 + (i % 2 ? -2 : 2);
+      bars.push({ time: now - 10 - (121 - i) * 86400, open, close, high: Math.max(open, close) + 2, low: Math.min(open, close) - 2, volume: 100 });
+    }
+    bars.push({ time: now - 10 - 86400, open: 2390, close: 2400, high: 2401, low: 2389, volume: 100 });
+    bars.push({ time: now - 10, open: 2400, high: 2400, low: 2400, close: 2400, volume: 1 });
+    s.candlesByTf.set('1D', bars);
+    s.liveTfs.add('1D');
     engine.maybeAutoTrade(s);
+    engine.autoSeen.clear(); // a second look at the same bar would be skipped anyway
     engine.maybeAutoTrade(s);
     expect(engine.trades.some((t) => t.status === 'open')).toBe(false);
     expect(notes).toHaveLength(1);

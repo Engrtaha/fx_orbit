@@ -160,6 +160,9 @@ export async function sendBrokerOrder(baseUrl, order) {
 // them (signal levels, reversal detection, armed strategies); the feed itself
 // only streams 1-minute bars.
 engine.historyLoader = (symbol, tf) => fetchTvHistory(loadSettings().tvBackendUrl, symbol, tf);
+// History for a signal's track record and the research scan (signalEngine): the
+// deepest the bridge has, Dukascopy's years where it carries the pair.
+engine.backtestLoader = (symbol, tf) => fetchBacktestBars(loadSettings().tvBackendUrl, symbol, tf, { deep: true });
 
 // The bars from `since` to now, the finest that reach back that far, for the
 // orders and trades nobody watched meanwhile (engine.upToDate).

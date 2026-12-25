@@ -16,25 +16,21 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-10-12T16:00:00Z')); // Monday, FX open
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  // Planted bars make a symbol read its fed price (lastLiveMid) instead of
+  // s.mid; the other tests move s.mid, so nothing planted outlives its test.
+  for (const { s, tf, hadTf, bars, mid, lastLiveMid } of planted.splice(0).reverse()) {
+    if (!hadTf) s.liveTfs.delete(tf);
+    if (bars) s.candlesByTf.set(tf, bars); else s.candlesByTf.delete(tf);
+    Object.assign(s, { mid, lastLiveMid });
+  }
+});
+const planted = [];
+// Moves the price of a symbol whose bars were planted.
+const move = (s, price) => { s.mid = price; s.lastLiveMid = price; };
 
 const pip = 0.0001;
-const makeState = (over = {}) => ({
-  symbol: 'EUR/USD',
-  mid: 1.085,
-  pip,
-  decimals: 5,
-  score: 2,
-  confidence: 61,
-  rsi: 58.4,
-  momentum: 0.021,
-  spread: 0.8,
-  changePct: 0.12,
-  candlesByTf: new Map([['1m', Array.from({ length: 20 }, () => ({ open: 1.085, high: 1.086, low: 1.084, close: 1.085 }))]]),
-  ...over,
-});
-// 20 candles × (high-low)=0.002 → volatility = 20 pips per bar.
-
 const sigResult = (symbol, side, entry, slPips, tpPips) => {
   const s = engine.getState(symbol);
   const dir = side === 'LONG' ? 1 : -1;
@@ -50,54 +46,239 @@ const sigResult = (symbol, side, entry, slPips, tpPips) => {
   };
 };
 
-describe('normalizeSignal', () => {
-  it('builds a LONG signal and lifts a thin target to the 2R minimum', () => {
-    const out = mod.normalizeSignal({ side: 'LONG', confidence: 72, slPips: 24, tpPips: 40, reasons: ['RSI 58 bullish', 'momentum rising'], summary: 'Momentum supports longs.' }, makeState(), '15m');
-    expect(out.side).toBe('LONG');
-    expect(out.confidence).toBe(72);
-    expect(out.slPips).toBe(24);
-    expect(out.tpPips).toBe(48); // 40 was only 1.67R — lifted to the floor
-    expect(out.rr).toBeCloseTo(2, 2);
-    expect(out.sl).toBeCloseTo(1.085 - 24 * pip, 5);
-    expect(out.tp).toBeCloseTo(1.085 + 48 * pip, 5);
-  });
+// 300 real-looking bars of `tf` in a steady trend with pullbacks (two bars with
+// it, one against), ending at the bar now forming: every check of the desk's
+// read holds, so it proposes `dir` (1 long, -1 short).
+const plantTrend = (symbol, tf, dir = 1, { n = 300, endMs = Date.now() } = {}) => {
+  const s = engine.getState(symbol);
+  const step = { '1m': 60, '5m': 300, '15m': 900, '1H': 3600, '4H': 14400 }[tf];
+  const t0 = Math.floor(endMs / 1000 / step) * step;
+  const bars = [];
+  let p = s.mid * (1 - dir * 0.0002 * n);
+  for (let i = 0; i < n; i++) {
+    const move = (i % 3 === 2 ? -1 : 1) * dir * 0.0006 * s.mid;
+    const open = p;
+    p += move;
+    bars.push({ time: t0 - (n - i) * step, open, close: p, high: Math.max(open, p) + 0.0001 * s.mid, low: Math.min(open, p) - 0.0001 * s.mid, volume: 100 });
+  }
+  bars.push({ time: t0, open: p, high: p, low: p, close: p, volume: 10 });
+  planted.push({ s, tf, hadTf: s.liveTfs.has(tf), bars: s.candlesByTf.get(tf), mid: s.mid, lastLiveMid: s.lastLiveMid });
+  s.candlesByTf.set(tf, bars);
+  s.liveTfs.add(tf); // planted as real bars: a live symbol never reads the walk
+  s.mid = p;
+  s.lastLiveMid = p;
+  return s;
+};
 
-  it('defaults the target to 2.5x the stop when the model omits it', () => {
-    const out = mod.normalizeSignal({ side: 'LONG', slPips: 20 }, makeState(), '15m');
-    expect(out.tpPips).toBeCloseTo(50, 1);
+// 300 bars in a tight range, then a last closed bar that closes through it:
+// a first close beyond the 20- and 55-bar channels, `dir` 1 up, -1 down.
+const plantBreakout = (symbol, tf, dir = 1) => {
+  const s = plantTrend(symbol, tf, dir);
+  const bars = s.candlesByTf.get(tf);
+  const base = bars[0].close;
+  const w = 0.0006 * base;
+  for (let i = 0; i < bars.length - 2; i++) {
+    const open = base + (i % 2 ? w : -w) / 2;
+    const close = base + (i % 2 ? -w : w) / 2;
+    Object.assign(bars[i], { open, close, high: Math.max(open, close) + w / 2, low: Math.min(open, close) - w / 2 });
+  }
+  const close = base + dir * 3 * w;
+  Object.assign(bars[bars.length - 2], { open: base, close, high: Math.max(base, close) + w / 4, low: Math.min(base, close) - w / 4 });
+  Object.assign(bars[bars.length - 1], { open: close, high: close, low: close, close });
+  s.mid = close;
+  s.lastLiveMid = close;
+  return s;
+};
+
+describe('the rules propose', () => {
+  it('proposes the trend side with an ATR stop of the signal timeframe', () => {
+    const s = plantTrend('EUR/USD', '15m', 1);
+    const out = mod.proposeSignal(s, '15m');
+    expect(out).toMatchObject({ side: 'LONG', kind: 'read' });
+    const bars = engine.liveCandles('EUR/USD', '15m').slice(0, -1);
+    expect(out.slPips).toBeCloseTo(1.5 * out.atrPips, 0);
+    expect(out.atrPips).toBeGreaterThan(5); // the 15m chart's own range, not 1-minute noise
     expect(out.rr).toBeCloseTo(2.5, 2);
+    expect(out.sl).toBeLessThan(out.entry);
+    expect(out.tp).toBeCloseTo(out.entry + out.tpPips * pip, 4);
+    expect(bars.length).toBe(300);
+    expect(out.reasons.join(' ')).toContain('Trend up');
   });
 
-  it('mirrors direction for SHORT — sl above entry, tp below', () => {
-    const out = mod.normalizeSignal({ side: 'SHORT', slPips: 30, tpPips: 75 }, makeState(), '5m');
-    expect(out.sl).toBeCloseTo(1.085 + 30 * pip, 5);
-    expect(out.tp).toBeCloseTo(1.085 - 75 * pip, 5);
+  it('trades a picked strategy by its own setup, at its own R:R', () => {
+    const s = plantBreakout('EUR/USD', '15m', -1);
+    const book = { name: 'B', rules: 'Sell the breakout of the range. TP at 1:4.5 risk to reward', setup: 'breakout' };
+    const out = mod.proposeSignal(s, '15m', book);
+    expect(out).toMatchObject({ side: 'SHORT', kind: 'breakout', rule: { name: '20-bar breakout', origin: 'strategy' } });
+    expect(out.reasons[0]).toContain('20-bar breakout triggered SHORT');
+    // The same bars with no breakout: the strategy's rule has no trigger.
+    expect(mod.proposeSignal(plantTrend('US100', '15m', -1), '15m', book)).toMatchObject({ side: 'WAIT', why: 'setup' });
+    // Long only: a short trigger is not taken.
+    expect(mod.proposeSignal(s, '15m', { ...book, directions: ['bull'] })).toMatchObject({ side: 'WAIT', why: 'setup' });
+    // Price has left the trigger bar behind: too late.
+    const { mid } = s;
+    s.mid = mid - 0.004 * mid;
+    expect(mod.proposeSignal(s, '15m', book)).toMatchObject({ side: 'WAIT', why: 'late' });
+    s.mid = mid;
+    expect(out.sl).toBeGreaterThan(out.entry);
+    expect(out.rr).toBe(4.5);
+    expect(out.tpPips / out.slPips).toBeCloseTo(4.5, 1);
   });
 
-  it('keeps WAIT as a levelless signal', () => {
-    const out = mod.normalizeSignal({ side: 'WAIT', confidence: 30, slPips: 99, tpPips: 99 }, makeState(), '15m');
-    expect(out.side).toBe('WAIT');
-    expect(out.sl).toBeNull();
-    expect(out.tp).toBeNull();
-    expect(out.rr).toBeNull();
+  it('waits, without levels, when the bars are not loaded or show no trend', () => {
+    const s = engine.getState('US100');
+    s.liveTfs.delete('4H');
+    expect(mod.proposeSignal(s, '4H')).toMatchObject({ side: 'WAIT', why: 'bars', sl: null, tp: null, rr: null });
+    const flat = plantTrend('US100', '1H', 1);
+    const bars = flat.candlesByTf.get('1H');
+    for (const b of bars) { b.open = b.close = bars[0].close; b.high = b.close * 1.0005; b.low = b.close * 0.9995; }
+    expect(mod.proposeSignal(flat, '1H')).toMatchObject({ side: 'WAIT', why: 'setup' });
   });
 
-  it('falls back to the engine score when the side is invalid', () => {
-    expect(mod.normalizeSignal({ side: 'buy' }, makeState({ score: 2 }), '15m').side).toBe('LONG');
-    expect(mod.normalizeSignal({}, makeState({ score: -2 }), '15m').side).toBe('SHORT');
-    expect(mod.normalizeSignal({}, makeState({ score: 0 }), '15m').side).toBe('WAIT');
+  it('refuses a trade whose costs are too large a share of its risk', () => {
+    const s = plantTrend('EUR/USD', '15m', 1);
+    const { spread } = s;
+    s.spread = 4; // 4 pips against a stop of about 13
+    try {
+      const out = mod.proposeSignal(s, '15m');
+      expect(out).toMatchObject({ side: 'WAIT', why: 'cost' });
+      expect(out.reasons[0]).toContain('% of the risk');
+    } finally { s.spread = spread; }
   });
 
-  it('clamps stops and targets to the instrument volatility', () => {
-    const out = mod.normalizeSignal({ side: 'LONG', slPips: 500, tpPips: 5 }, makeState(), '15m');
-    expect(out.slPips).toBeLessThanOrEqual(20 * 3.5);
-    expect(out.tpPips).toBeGreaterThanOrEqual(out.slPips * 1.1);
+  it('lets the model veto a proposal but never flip or invent one', () => {
+    const base = mod.proposeSignal(plantTrend('EUR/USD', '15m', 1), '15m');
+    expect(mod.applyVerdict(base, { decision: 'TAKE', summary: 'Fine.' })).toMatchObject({ side: 'LONG', sl: base.sl, tp: base.tp, summary: 'Fine.' });
+    expect(mod.applyVerdict(base, { side: 'LONG' }).side).toBe('LONG'); // an older reply shape
+    for (const raw of [{ decision: 'WAIT', reasons: ['a', 'b', 'c', 'd'] }, { side: 'SHORT', slPips: 1, tpPips: 99 }, {}, null]) {
+      const out = mod.applyVerdict(base, raw);
+      expect(out).toMatchObject({ side: 'WAIT', why: 'model', vetoed: 'LONG', sl: null, tp: null });
+      expect(out.reasons.length).toBeGreaterThan(0);
+      expect(out.reasons.length).toBeLessThanOrEqual(3);
+    }
+  });
+});
+
+describe('the board', () => {
+  const day = 86400;
+  const t0 = 1_700_000_000 - (1_700_000_000 % day);
+  // 300 quiet daily bars around 100, then whatever closes are appended.
+  const daily = (...closes) => [...Array.from({ length: 300 }, (_, i) => 100 + (i % 2) * 0.4), ...closes]
+    .map((c, i) => ({ time: t0 + i * day, open: c - 0.1, high: c + 0.3, low: c - 0.3, close: c, volume: 1 }));
+  const turtle = { setup: 'donchian55', directions: ['bull'] };
+  const now = (bars) => (bars.at(-1).time + 2 * day) * 1000;
+
+  it('says what close a breakout is waiting for, and when it last fired', () => {
+    const bars = daily();
+    const row = mod.boardRow(turtle, bars, now(bars));
+    expect(row).toMatchObject({ state: 'waiting', barsAgo: null, lastAt: null, price: 100.4 });
+    expect(row.level).toBeCloseTo(100.7, 6); // the highest high of the last 55 bars
+    expect(row.away).toBeCloseTo(0.3 / 100.4, 6);
   });
 
-  it('clamps confidence and caps reasons at 3', () => {
-    const out = mod.normalizeSignal({ side: 'LONG', confidence: 250, reasons: ['a', 'b', 'c', 'd', 'e'] }, makeState(), '15m');
-    expect(out.confidence).toBe(99);
-    expect(out.reasons).toHaveLength(3);
+  it('reports a trigger on the last closed bar, then counts the bars since', () => {
+    const fired = daily(103);
+    expect(mod.boardRow(turtle, fired, now(fired))).toMatchObject({ state: 'trigger', side: 'BUY', barsAgo: 0, price: 103 });
+    const later = daily(103, 102.5, 102.8);
+    const row = mod.boardRow(turtle, later, now(later));
+    expect(row).toMatchObject({ state: 'waiting', side: 'BUY', barsAgo: 2, lastAt: fired.at(-1).time });
+    expect(row.level).toBeCloseTo(103.3, 6); // back under the breakout bar's high
+  });
+
+  it('does not read a bar that is still forming, or a side the book does not trade', () => {
+    const bars = daily(103);
+    expect(mod.boardRow(turtle, bars, (bars.at(-1).time + day / 2) * 1000)).toMatchObject({ state: 'waiting', barsAgo: null });
+    expect(mod.boardRow({ setup: 'donchian55', directions: ['bear'] }, bars, now(bars))).toMatchObject({ state: 'waiting', barsAgo: null });
+    expect(mod.boardRow(turtle, bars.slice(0, 100), now(bars))).toEqual({ state: 'nodata' });
+    // A closed bar after a weekend gap is read: the spacing is not taken from that gap.
+    const gapped = bars.map((b, i) => (i === bars.length - 1 ? { ...b, time: b.time + 2 * day } : b));
+    expect(mod.boardRow(turtle, gapped, (gapped.at(-1).time + day + 60) * 1000)).toMatchObject({ state: 'trigger', barsAgo: 0 });
+  });
+});
+
+describe('the playbook', () => {
+  it('trades the tested rule where the study supports one, and the read elsewhere', () => {
+    expect(mod.deskBook('XAU/USD', '1D')).toMatchObject({ origin: 'playbook', book: { setup: 'donchian55', directions: ['bull'] } });
+    expect(mod.deskBook('BTC/USD', '1D').origin).toBe('playbook');
+    expect(mod.deskBook('XAU/USD', '15m')).toMatchObject({ origin: 'read', book: { setup: 'read' } });
+    expect(mod.deskBook('EUR/USD', '1D').origin).toBe('read');
+    const mine = { name: 'x', setup: 'keltner' };
+    expect(mod.deskBook('XAU/USD', '1D', mine)).toEqual({ book: mine, origin: 'strategy' });
+
+    const up = mod.proposeSignal(plantBreakout('XAU/USD', '1D', 1), '1D');
+    expect(up).toMatchObject({ side: 'LONG', kind: 'donchian55', rr: 2.5, rule: { origin: 'playbook' } });
+    expect(up.slPips).toBeCloseTo(2 * up.atrPips, 0);
+    // The study found shorting gold loses: a downside break is not traded.
+    expect(mod.proposeSignal(plantBreakout('XAU/USD', '1D', -1), '1D')).toMatchObject({ side: 'WAIT', why: 'setup' });
+  });
+
+  it('says what the study found for a market', async () => {
+    mod.resetSignalBook();
+    plantTrend('EUR/USD', '15m', 1);
+    expect((await mod.generateAiSignal('EUR/USD', '15m', null)).note).toContain('No rule tested has an edge on EUR/USD');
+    plantTrend('XAU/USD', '15m', 1);
+    expect((await mod.generateAiSignal('XAU/USD', '15m', null)).note).toContain('The one that does is on 1D');
+  });
+
+  it('scans every rule on an instrument, long and short apart, best first', async () => {
+    const s = plantTrend('EUR/USD', '1H', 1, { n: 900 });
+    engine.backtestLoader = async () => ({ candles: s.candlesByTf.get('1H'), source: 'dukascopy' });
+    try {
+      const seen = [];
+      const rows = await mod.researchScan('EUR/USD', { tfs: ['1H'], onProgress: (done, total) => seen.push([done, total]) });
+      expect(rows).toHaveLength(mod.SCAN_SETUPS.length * 2);
+      expect(seen.at(-1)).toEqual([rows.length, rows.length]);
+      expect(rows.map((r) => r.t)).toEqual([...rows.map((r) => r.t)].sort((a, b) => b - a));
+      expect(rows[0]).toMatchObject({ side: 'LONG', tf: '1H', source: 'dukascopy' }); // a planted uptrend pays the long side
+      expect(rows.find((r) => r.setup === 'read' && r.side === 'SHORT').count).toBe(0);
+      expect(mod.scanNote(rows)).toContain(`${rows.length} results tried`);
+      // A row saved as a book trades the rule, timeframe and side it was tested on.
+      const { normalizeStrategy } = await import('../src/data/strategyBook');
+      expect(mod.scanOffers(rows).every((r) => r.verdict === 'passing' && r.setup !== 'read')).toBe(true);
+      for (const [side, dirs] of [['LONG', ['bull']], ['SHORT', ['bear']]]) {
+        for (const r of rows.filter((x) => x.side === side && x.setup !== 'read')) {
+          const book = normalizeStrategy(mod.scanBook('EUR/USD', r, rows.length));
+          expect(book).toMatchObject({ pair: 'EUR/USD', timeframes: ['1H'], setup: r.setup, rr: r.rr, directions: dirs, origin: 'market', sweepTrials: rows.length, armed: false, backtest: null });
+        }
+      }
+    } finally { engine.backtestLoader = null; }
+    engine.backtestLoader = null;
+    await expect(mod.researchScan('EUR/USD')).rejects.toThrow('not connected');
+  });
+});
+
+describe('a signal\'s track record', () => {
+  it('replays the read with live costs and names a clear loser', () => {
+    const s = plantTrend('EUR/USD', '15m', 1, { n: 1200 });
+    const r = mod.recordOf('EUR/USD', s.candlesByTf.get('15m'), { setup: 'read' }, 2.5);
+    expect(r.count).toBeGreaterThan(0);
+    expect(r.avgR).toBeGreaterThan(0); // a planted one-way trend pays a trend rule
+    expect(mod.recordText(r)).toContain('R a trade after costs');
+    expect(mod.recordText(null)).toContain('not ready');
+    expect(r.held.count).toBeGreaterThan(0); // the last 30% of the history, reported apart
+    expect(mod.recordText({ ...r, count: 80, avgR: -0.4, verdict: 'losing' })).toContain('clearly loses');
+  });
+
+  it('turns a proposal into a WAIT where the rule has clearly lost', async () => {
+    plantTrend('EUR/USD', '15m', 1);
+    mod.resetSignalBook();
+    // A history where every trend entry fails: up-legs that collapse.
+    const bars = [];
+    let p = 1.08;
+    for (let i = 0; i < 3000; i++) {
+      const up = i % 40 < 30;
+      const open = p;
+      p += (up ? (i % 3 === 2 ? -0.0002 : 0.0004) : -0.0022);
+      bars.push({ time: 1_700_000_000 + i * 900, open, close: p, high: Math.max(open, p) + 0.0001, low: Math.min(open, p) - 0.0001, volume: 1 });
+    }
+    engine.backtestLoader = async () => ({ candles: bars });
+    try {
+      const rec = await mod.signalRecord('EUR/USD', '15m', { setup: 'read' }, 2.5);
+      const out = await mod.generateAiSignal('EUR/USD', '15m', null);
+      if (rec.verdict === 'losing') expect(out).toMatchObject({ side: 'WAIT', why: 'record', vetoed: 'LONG' });
+      else expect(out.side).toBe('LONG');
+      expect(out.record).toEqual(rec);
+    } finally { engine.backtestLoader = null; mod.resetSignalBook(); }
   });
 });
 
@@ -111,12 +292,43 @@ describe('Qwen signal adapter', () => {
       init.signal?.addEventListener('abort', () => reject(new DOMException('Timed out', 'AbortError')));
     })));
     try {
+      plantTrend('EUR/USD', '15m', 1);
       const out = await mod.generateAiSignal('EUR/USD', '15m', null, { fast: true });
       expect(out.simulated).toBe(true);
       expect(out.fastFallback).toBe(true);
-      expect(out.aiError).toContain('Fast mode');
+      expect(out.side).toBe('LONG'); // the rules' proposal stands, unreviewed
+      expect(out.aiError).toContain('unreviewed');
     } finally {
       vi.unstubAllGlobals();
+      const state = engine.getState('EUR/USD');
+      state.detail = null;
+      state.detailTick = -1;
+      seedStorage({ pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100' });
+    }
+  });
+
+  it('shows the model the news read for the instrument, and keeps it on the signal', async () => {
+    seedStorage({
+      pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100',
+      aiProvider: 'ollama', aiModel: 'qwen3-vl:8b', aiBaseUrl: 'http://localhost:11434/v1',
+    });
+    const news = { bias: -0.4, upcoming: [{ currency: 'USD', title: 'CPI m/m', inMinutes: 20 }], recent: [] };
+    const asked = [];
+    engine.newsContextFor = (symbol, aheadSec) => { asked.push([symbol, aheadSec]); return news; };
+    let sent;
+    vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
+      sent = JSON.parse(JSON.parse(init.body).messages[1].content.split('\n\n/no_think')[0]);
+      return { ok: true, json: async () => ({ message: { content: JSON.stringify({ decision: 'WAIT', reasons: ['CPI due in 20 min'] }) } }) };
+    }));
+    try {
+      plantTrend('EUR/USD', '15m', 1);
+      const out = await mod.generateAiSignal('EUR/USD', '15m');
+      expect(asked).toEqual([['EUR/USD', 3600]]); // two 15m bars, floored at an hour
+      expect(sent.news).toEqual(news);
+      expect(out).toMatchObject({ side: 'WAIT', why: 'model', vetoed: 'LONG', news });
+    } finally {
+      vi.unstubAllGlobals();
+      delete engine.newsContextFor;
       const state = engine.getState('EUR/USD');
       state.detail = null;
       state.detailTick = -1;
@@ -136,17 +348,17 @@ describe('Qwen signal adapter', () => {
         ok: true,
         json: async () => ({
           message: {
-            content: JSON.stringify({
-              side: 'LONG', confidence: 70, slPips: 20, tpPips: 50,
-              reasons: ['RSI 58 bullish', 'momentum rising'], summary: 'Momentum supports longs.',
-            }),
+            content: JSON.stringify({ decision: 'TAKE', reasons: ['RSI 58 agrees'], summary: 'Trend intact.' }),
           },
         }),
       };
     }));
     try {
+      plantTrend('EUR/USD', '15m', 1);
       const out = await mod.generateAiSignal('EUR/USD', '15m');
       expect(out.simulated).toBe(false);
+      expect(out).toMatchObject({ side: 'LONG', summary: 'Trend intact.' });
+      expect(JSON.parse(calls[0].body.messages[1].content.split('\n\n/no_think')[0]).proposal).toMatchObject({ side: 'LONG', rule: 'Desk read' });
       expect(calls[0].url).toBe('http://localhost:11434/api/chat');
       expect(calls[0].body).toMatchObject({
         model: 'qwen3-vl:8b', raw: true, think: false, format: 'json',
@@ -258,14 +470,14 @@ describe('active signal lifecycle', () => {
     expect(mod.recentOutcomes(50).filter((o) => o.symbol === 'US100')).toHaveLength(outcomesBefore);
   });
 
-  it('closes a LONG at TP, records the outcome and regenerates the next signal', async () => {
-    const st = engine.getState('XAU/USD');
-    st.score = 2; // deterministic LONG for the engine-fallback regeneration
+  it('closes a LONG at TP, records the outcome and reads again only after the next bar closes', async () => {
+    mod.resetSignalBook();
+    const st = plantTrend('XAU/USD', '15m', 1);
     const plan = sigResult('XAU/USD', 'LONG', st.mid, 50, 80);
     const saved = mod.saveSignal(plan, 'ai');
     const oldId = saved.id;
 
-    st.mid = plan.tp + 10 * st.pip; // gap through take profit
+    move(st, plan.tp + 10 * st.pip); // gap through take profit
     await settle();
 
     const hit = mod.recentOutcomes(10).find((o) => o.symbol === 'XAU/USD' && o.status === 'tp');
@@ -279,10 +491,23 @@ describe('active signal lifecycle', () => {
     expect(mod.syncSignalOutcomes()).toBe(0);
     expect(engine.getTrades()).toHaveLength(tradeCount);
 
+    // No instant re-entry: the bars are the ones that produced the last trade.
+    expect(mod.activeSignalFor('XAU/USD')).toBeNull();
+    expect(mod.pendingSignals().map((p) => p.symbol)).toEqual(['XAU/USD']);
+    expect(mod.reentryHold('XAU/USD', '15m')).toContain('next read comes when the bar closes');
+    expect((await mod.generateAiSignal('XAU/USD', '15m', null)).why).toBe('discipline');
+    await mod.tickSignals();
+    expect(mod.activeSignalFor('XAU/USD')).toBeNull();
+
+    vi.setSystemTime(new Date(Date.now() + 16 * 60e3)); // a 15m bar has closed since
+    plantTrend('XAU/USD', '15m', 1);
+    await mod.tickSignals();
     const next = mod.activeSignalFor('XAU/USD');
     expect(next).not.toBeNull();
     expect(next.id).not.toBe(oldId);
-    expect(next.entry).toBeCloseTo(st.mid + st.spread * st.pip, 6); // a long pays the spread
+    expect(next.entry).toBeCloseTo(engine.getState('XAU/USD').mid + st.spread * st.pip, 6); // a long pays the spread
+    expect(next.context).toMatchObject({ setup: 'read', origin: 'rules', tf: '15m' });
+    expect(mod.pendingSignals()).toEqual([]);
   });
 
   it('counts an open signal\'s loss toward the daily loss limit', () => {
@@ -327,12 +552,12 @@ describe('active signal lifecycle', () => {
   });
 
   it('closes a SHORT at SL and books the loss', async () => {
-    const st = engine.getState('EUR/USD');
-    st.score = -2; // deterministic SHORT for the regeneration
+    mod.resetSignalBook();
+    const st = plantTrend('EUR/USD', '15m', -1);
     const plan = sigResult('EUR/USD', 'SHORT', st.mid, 40, 60);
     const oldId = mod.saveSignal(plan, 'ai').id;
 
-    st.mid = plan.sl + 10 * st.pip; // gap through the stop
+    move(st, plan.sl + 10 * st.pip); // gap through the stop
     await settle();
 
     // A stop is a market order: the 10-pip gap is lost on top of the planned 40,
@@ -345,7 +570,37 @@ describe('active signal lifecycle', () => {
     expect(booked).toMatchObject({ status: 'closed', exitReason: 'SL Hit', source: 'Trade Signal' });
     expect(booked.pips).toBeCloseTo(lost, 1);
     expect(booked.pnl).toBeLessThan(0);
-    expect(mod.activeSignalFor('EUR/USD')).not.toBeNull();
+    expect(mod.activeSignalFor('EUR/USD')).toBeNull(); // no re-entry on the bar that stopped it
+    expect(mod.pendingSignals()).toHaveLength(1);
+  });
+
+  it('stops reading an instrument after two stops in a row on one day', async () => {
+    mod.resetSignalBook();
+    const st = plantTrend('EUR/USD', '15m', -1);
+    const before = new Set(engine.getTrades().map((t) => t.id));
+    for (let k = 0; k < 2; k++) {
+      const plan = sigResult('EUR/USD', 'SHORT', st.mid, 40, 60);
+      expect(mod.saveSignal(plan, 'ai')).not.toBeNull();
+      move(st, plan.sl + st.pip);
+      await settle();
+      vi.setSystemTime(new Date(Date.now() + 16 * 60e3));
+      plantTrend('EUR/USD', '15m', -1);
+      if (k === 0) { await mod.tickSignals(); const again = mod.activeSignalFor('EUR/USD'); if (again) mod.discardSignal(again.id); }
+    }
+    await mod.tickSignals();
+    expect(mod.activeSignalFor('EUR/USD')).toBeNull();
+    expect(mod.pendingSignals()).toEqual([]);
+    expect(mod.reentryHold('EUR/USD', '15m')).toContain('2 stops in a row');
+    const out = await mod.generateAiSignal('EUR/USD', '15m', null);
+    expect(out).toMatchObject({ side: 'WAIT', why: 'discipline' });
+    vi.setSystemTime(new Date(Date.now() + 24 * 3600e3)); // the next UTC day
+    plantTrend('EUR/USD', '15m', -1);
+    expect(mod.reentryHold('EUR/USD', '15m')).toBeNull();
+    mod.resetSignalBook();
+    // Its two losses must not trip the daily loss limit for the tests after it.
+    engine.trades = engine.trades.filter((t) => before.has(t.id));
+    engine.tradesVersion += 1;
+    resumeTrading();
   });
 
   it('closes an FX signal at the weekend close, books live P&L and does not regenerate', async () => {
@@ -468,22 +723,19 @@ describe('strategy reward:risk', () => {
     expect(rrLabel(2.5)).toBe('1:2.5');
   });
 
-  it('sizes a model target from the strategy R:R, not the 2.5 default', () => {
-    const out = mod.normalizeSignal({ side: 'LONG', slPips: 20, tpPips: 50 }, makeState(), '15m', { rr: 4.5 });
-    expect(out.tpPips).toBeCloseTo(90, 1);
-    expect(out.rr).toBe(4.5);
-  });
-
   it('builds the engine signal at the strategy R:R', async () => {
     seedStorage({ pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100' });
+    mod.resetSignalBook();
+    plantTrend('XAU/USD', '15m', 1);
     const plain = await mod.generateAiSignal('XAU/USD', '15m', null);
-    expect(plain.simulated).toBe(true);
-    if (plain.side !== 'WAIT') expect(plain.rr).toBeCloseTo(mod.DEFAULT_RR, 1);
-    const booked = await mod.generateAiSignal('XAU/USD', '15m', { name: 'Sweep', rules: 'TP at 1:4.5 risk to reward' });
-    if (booked.side !== 'WAIT') {
-      expect(booked.rr).toBeCloseTo(4.5, 2);
-      expect(booked.tpPips / booked.slPips).toBeCloseTo(4.5, 1);
-    }
+    expect(plain).toMatchObject({ simulated: true, side: 'LONG' });
+    expect(plain.rr).toBeCloseTo(mod.DEFAULT_RR, 1);
+    plantBreakout('XAU/USD', '15m', 1);
+    const booked = await mod.generateAiSignal('XAU/USD', '15m', { name: 'Range break', rules: 'Buy the breakout. TP at 1:4.5 risk to reward', setup: 'breakout' });
+    expect(booked).toMatchObject({ side: 'LONG', kind: 'breakout' });
+    expect(booked.note).toBeUndefined(); // the study's note goes with the desk's own pick only
+    expect(booked.rr).toBeCloseTo(4.5, 2);
+    expect(booked.tpPips / booked.slPips).toBeCloseTo(4.5, 1);
   });
 });
 
@@ -508,9 +760,10 @@ describe('reversal signals', () => {
 
   it('signals SHORT on a swept high, with the stop beyond the sweep', async () => {
     seedStorage({ pairs: ['US100', 'XAU/USD', 'EUR/USD'], defaultPair: 'US100' });
+    mod.resetSignalBook();
     const s = plantSweep('XAU/USD', '5m');
-    s.score = 3; // momentum alone would say LONG — the reversal must win
-    const sig = await mod.generateAiSignal('XAU/USD', '5m', null);
+    const sig = await mod.generateAiSignal('XAU/USD', '5m', { name: 'Sweep', rules: 'Fade the liquidity sweep', setup: 'reversal' });
+    expect(sig.kind).toBe('reversal');
     expect(sig.side).toBe('SHORT');
     expect(sig.reversal).toMatchObject({ side: 'SHORT', kind: 'sweep' });
     expect(sig.sl).toBeGreaterThan(s.mid * 1.004); // beyond the swept extreme
@@ -518,12 +771,21 @@ describe('reversal signals', () => {
     expect(sig.reasons[0]).toContain('reversal');
   });
 
-  it('lets a pure trend book keep its side but still reports the reversal', async () => {
-    const s = plantSweep('XAU/USD', '1H');
-    s.score = 3;
-    const sig = await mod.generateAiSignal('XAU/USD', '1H', { name: 'EMA trend', rules: 'Trade with the 21 EMA trend, buy pullbacks' });
-    expect(sig.reversal?.side).toBe('SHORT');
-    expect(sig.side).toBe(engine.getDetail(s).side);
+  it('never trades a reversal for a trend book, or with no book: it stops the read instead', async () => {
+    mod.resetSignalBook();
+    const s = plantTrend('XAU/USD', '1H', 1);
+    const bars = s.candlesByTf.get('1H');
+    // Two quiet bars under the old high, then a bar that runs it and closes back below.
+    const i = bars.length - 2;
+    const hi = Math.max(...bars.slice(i - 20, i - 2).map((b) => b.high));
+    for (const k of [i - 2, i - 1]) Object.assign(bars[k], { open: hi * 0.999, close: hi * 0.999, high: hi * 0.9994, low: hi * 0.9985 });
+    Object.assign(bars[i], { open: hi * 0.999, high: hi * 1.002, low: hi * 0.9985, close: hi * 0.9992 });
+    move(s, hi * 0.9992);
+    for (const book of [null, { name: 'EMA trend', rules: 'Trade with the 21 EMA trend, buy pullbacks' }]) {
+      const sig = await mod.generateAiSignal('XAU/USD', '1H', book);
+      expect(sig.reversal?.side).toBe('SHORT');
+      expect(sig.side).toBe('WAIT');
+    }
   });
 
   it('keeps the reversal on the stored signal for the badge', () => {
@@ -543,7 +805,7 @@ describe('explicit strategy fields on signals', () => {
   it('acts on a reversal only for a reversal setup', () => {
     expect(mod.actsOnReversal({ name: 'x', rules: 'Fade the sweep', setup: 'trend' })).toBe(false);
     expect(mod.actsOnReversal({ name: 'x', rules: 'Buy the EMA cross', setup: 'reversal' })).toBe(true);
-    expect(mod.actsOnReversal(null)).toBe(true); // AI Best — no book
+    expect(mod.actsOnReversal(null)).toBe(false); // no book: the read decides, its record is what is measured
   });
 });
 

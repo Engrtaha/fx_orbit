@@ -13,10 +13,11 @@ import PendingOrders from '../components/PendingOrders';
 import { loadSettings, isTradingPaused, stopTradingForToday, resumeTrading, subscribeSettings } from '../data/settings';
 import { allowedTimeframes, applyActive, bookDirections, loadLibrary, timeframeLabel } from '../data/strategyBook';
 import { rrLabel, strategyRewardRisk } from '../utils/riskReward';
-import { blackoutFor, blackoutText } from '../data/newsWatch';
+import { blackoutFor, blackoutText, newsContextText } from '../data/newsWatch';
 import {
-  generateAiSignal, saveSignal, activeSignals, recentOutcomes, subscribeSignals, signalProgress, closeSignalManually,
+  generateAiSignal, saveSignal, activeSignals, recentOutcomes, subscribeSignals, signalProgress, closeSignalManually, pendingSignals, recordText, researchScan, scanNote, deskBoard,
 } from '../data/signalEngine';
+import { studyNote } from '../data/rules';
 
 
 const untilLabel = (d) => {
@@ -48,6 +49,8 @@ const strategyRulesFor = (d) => {
     rr: d.rr ?? null,
     holdHours: d.holdHours ?? null,
     setup: d.setup,
+    // What the book trades, so the desk's rule and its record are the book's own.
+    directions: d.directions, adxFilter: d.adxFilter, sessions: d.sessions,
   };
 };
 
@@ -153,6 +156,35 @@ export default function SignalsPage() {
     }
   };
 
+  // Every desk rule on the picked instrument, over its deepest history.
+  // The board: every researched strategy's state on its own market, read on
+  // opening the page and on Refresh. null: loading; false: no bridge.
+  const [board, setBoard] = useState(null);
+  const readBoard = () => deskBoard().then((rows) => setBoard(rows ?? false), () => setBoard(false));
+  useEffect(() => { void readBoard(); }, []);
+  const loadBoard = () => { setBoard(null); void readBoard(); };
+  const boardPrice = (row, v) => fmt(v, engine.getState(row.pair)?.decimals ?? 2);
+  const boardDay = (sec) => new Date(sec * 1000).toISOString().slice(0, 10);
+  const boardNow = (row) => {
+    if (row.state === 'error') return `History unavailable: ${row.error}`;
+    if (row.state === 'nodata') return 'Not enough history yet';
+    if (row.state === 'trigger') return `${row.side === 'BUY' ? 'LONG' : 'SHORT'} triggered on the last closed bar (${boardPrice(row, row.price)})`;
+    if (row.level != null) return `Waiting for a ${row.tf} close ${row.away > 0 ? 'above' : 'below'} ${boardPrice(row, row.level)} (${Math.abs(row.away * 100).toFixed(1)}% from ${boardPrice(row, row.price)})`;
+    return `Waiting: no trigger on the last closed bar (${boardPrice(row, row.price)})`;
+  };
+
+  const [scan, setScan] = useState(null); // { symbol, running, done, total } | { symbol, rows, all } | { symbol, error }
+  const runScan = async () => {
+    const symbol = pair;
+    setScan({ symbol, running: true });
+    try {
+      const rows = await researchScan(symbol, { onProgress: (done, total) => setScan({ symbol, running: true, done, total }) });
+      setScan(rows.length ? { symbol, rows } : { symbol, error: 'The bridge sent no history for this instrument.' });
+    } catch (err) {
+      setScan({ symbol, error: String(err?.message ?? err) });
+    }
+  };
+
   const togglePause = () => {
     if (paused) {
       resumeTrading();
@@ -235,7 +267,7 @@ export default function SignalsPage() {
   return (
     <div className="page signals-page">
       <AccountNotice />
-      <p className="strat-lead">AI-powered analysis using {strategyName} strategy</p>
+      <p className="strat-lead">Tested rules on closed bars, each shown with its own track record</p>
 
       <section className="panel sig-controls rise">
         <div className="sig-controls-copy">
@@ -255,11 +287,45 @@ export default function SignalsPage() {
         </button>
       </section>
 
+      <section className="panel rise" style={{ animationDelay: '15ms' }}>
+        <div className="panel-head">
+          <span className="panel-title"><Radio size={14} /> Today's board</span>
+          <span className="panel-sub">what each researched strategy is doing on its market, from closed bars</span>
+          <button className="btn ghost sm" onClick={loadBoard} disabled={board === null}><RefreshCw size={13} /> Refresh</button>
+        </div>
+        {board === null && <p className="draft-note">Reading the markets…</p>}
+        {board === false && <p className="draft-note">The data bridge is not running, so the board cannot be read. Start it with npm run dev.</p>}
+        {Array.isArray(board) && (
+          <>
+            <table className="ww-table">
+              <thead><tr><th>Strategy</th><th>Market</th><th>TF</th><th>Now</th><th>Last trigger</th></tr></thead>
+              <tbody>
+                {board.map((row) => (
+                  <tr key={row.id}>
+                    <td>{row.title} <span className={`origin-chip ${row.grade === 'supported' ? 'ai' : 'merged'}`}>{row.grade}</span></td>
+                    <td>{row.pair}</td>
+                    <td>{row.tf}</td>
+                    <td style={row.state === 'trigger' ? { color: 'var(--green)' } : undefined}>{boardNow(row)}</td>
+                    <td>{row.lastAt == null ? '—' : row.barsAgo === 0 ? 'this bar' : `${row.barsAgo} bar${row.barsAgo === 1 ? '' : 's'} ago (${boardDay(row.lastAt)})`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="draft-note">
+              Most rows wait most days: the daily rules trade a handful of times a year. A trigger here is the rule firing, not an order:
+              pick the market and timeframe below to read it with its costs and record. The strategies are in your library on the Strategies page.
+            </p>
+          </>
+        )}
+      </section>
+
       <section className="panel sig-gen rise" style={{ animationDelay: '30ms' }}>
         <div className="sig-gen-icon"><Zap size={28} strokeWidth={1.8} /></div>
         <h2>Generate Trading Signal</h2>
         <p className="sig-gen-sub">
-          Select a pair and the AI will analyze it using the {subtitleStrategy} strategy.
+          My Strategy trades your strategy's own setup. AI Best Strategy trades the rule our testing supports for this
+          market, if there is one, and says so when there is none. Costs are checked against the stop; the AI model,
+          if one is set, can only turn a trade down.
         </p>
 
         <div className="sig-select-wrap">
@@ -396,7 +462,7 @@ export default function SignalsPage() {
         >
           {busy ? <Loader2 size={16} className="spin" /> : paused ? <Pause size={16} /> : closed.closed ? <Moon size={16} /> : pairLocked ? <Clock size={16} /> : <Zap size={16} />}
           {busy
-            ? 'Generating fast signal…'
+            ? 'Reading the market…'
             : paused
               ? 'Trading paused — resume to generate signals'
               : closed.closed
@@ -409,7 +475,7 @@ export default function SignalsPage() {
         </button>
         <p className="sig-tf-note">
           <Zap size={13} />
-          <span>Fast mode uses the built-in engine when the local Qwen model needs more than 1.5 seconds.</span>
+          <span>Most reads end in WAIT: a trade needs every check to hold. After a stop or target the desk reads again when the next bar closes, and two stops in a row end the day for that pair.</span>
         </p>
       </section>
 
@@ -492,9 +558,14 @@ export default function SignalsPage() {
         {liveSigs.length === 0 && (
           <p className="sig-note">
             No active signals right now. Generate one above — it stays live here and on the chart
-            until its TP, SL, manual or weekend close. After a TP or SL, the desk generates the next signal for that pair.
+            until its TP, SL, manual or weekend close. After a TP or SL, the desk reads that pair again when the next bar closes.
           </p>
         )}
+        {pendingSignals().map((p) => (
+          <p className="sig-note" key={`pending-${p.symbol}`}>
+            <Clock size={12} /> {p.symbol}: next read when the current {p.tf} bar closes.
+          </p>
+        ))}
         {liveSigs.map((sig) => {
           const prog = signalProgress(sig);
           const SideIcon = sig.side === 'LONG' ? ArrowUpRight : ArrowDownRight;
@@ -572,10 +643,10 @@ export default function SignalsPage() {
       {result && !closed.closed && (
         <section className="panel open-trade rise" style={{ animationDelay: '140ms' }}>
           <div className="panel-head">
-            <span className="panel-title">Open Trade — {result.symbol}</span>
+            <span className="panel-title">{result.side === 'WAIT' ? 'No trade' : 'Open Trade'} — {result.symbol}</span>
             <span className="panel-sub">
               {result.tf} · {result.mode === 'my' ? strategyName : 'AI Best Strategy'}
-              {result.simulated ? ' · engine fallback' : ` · ${result.source || settings.aiModel || 'AI model'}`}
+              {result.rule ? ` · ${result.rule.name}` : ''}{result.simulated ? ' · rules only' : ` · reviewed by ${settings.aiModel || 'the AI model'}`}
             </span>
           </div>
           <div className="ot-body">
@@ -599,11 +670,6 @@ export default function SignalsPage() {
             </div>
           </div>
           <div className="ot-foot">
-            <div className="conf-row">
-              <span>Confidence</span>
-              <div className="conf-bar"><i style={{ width: `${result.confidence}%` }} /></div>
-              <b>{result.confidence}%</b>
-            </div>
             {result.rr != null && <div className="ot-rr">R : R <b>{rrLabel(result.rr)}</b></div>}
             {result.reversal && (
               <div className={`rev-chip ${result.reversal.side === 'LONG' ? 'up' : 'dn'}`}>
@@ -611,16 +677,60 @@ export default function SignalsPage() {
               </div>
             )}
             <div className="reason-chips">
-              {result.reasons.slice(0, 3).map((r, i) => <span key={`${i}-${r}`} className="chip">{r}</span>)}
+              {result.reasons.slice(0, 6).map((r, i) => <span key={`${i}-${r}`} className="chip">{r}</span>)}
             </div>
           </div>
-          {result.side === 'WAIT' && (
-            <p className="sig-note">No trade — the model sees no clean setup right now. Regenerate later or pick another pair.</p>
-          )}
           {result.summary && <p className="sig-note">{result.summary}</p>}
-          {result.aiError && <p className="sig-note warn">AI backend error — showing engine fallback. {result.aiError}</p>}
+          {result.note && <p className="sig-note">{result.note}</p>}
+          {newsContextText(result.news) && <p className="sig-note">{newsContextText(result.news)}</p>}
+          {(result.record || result.side !== 'WAIT') && (
+            <p className={`sig-note${result.record?.verdict === 'losing' ? ' warn' : ''}`}>{recordText(result.record)}</p>
+          )}
+          {result.aiError && <p className="sig-note warn">The AI model did not answer. {result.aiError}</p>}
         </section>
       )}
+
+      <section className="panel">
+        <div className="panel-head">
+          <span className="panel-title">Market research — {pair}</span>
+          <button className="btn ghost sm" disabled={!!scan?.running} onClick={runScan}>
+            {scan?.running ? `Testing… ${scan.done ?? 0}/${scan.total ?? ''}` : `Test every rule on ${pair}`}
+          </button>
+        </div>
+        <p className="sig-note">{studyNote(pair, effTf)}</p>
+        {!scan && (
+          <p className="sig-note">
+            Runs each rule the desk knows on {pair}, long and short apart, over the longest history there is
+            (1H, 4H and daily; years for FX and metals), with spread, slippage and the stop floor as live.
+          </p>
+        )}
+        {scan?.error && <p className="sig-note warn">{scan.error}</p>}
+        {scan?.rows && scan.symbol === pair && (
+          <>
+            <table className="ww-table">
+              <thead>
+                <tr><th>Rule</th><th>TF</th><th>Side</th><th>Trades</th><th>Won</th><th>R a trade</th><th>t</th><th>Recent 30%</th><th>History</th></tr>
+              </thead>
+              <tbody>
+                {(scan.all ? scan.rows : scan.rows.slice(0, 12)).map((r) => (
+                  <tr key={`${r.tf}-${r.setup}-${r.side}`}>
+                    <td>{r.name}</td><td>{r.tf}</td><td>{r.side}</td><td>{r.count}</td>
+                    <td>{r.count ? `${Math.round(r.winRate * 100)}%` : '—'}</td>
+                    <td className={r.avgR > 0 ? 'up' : 'dn'}>{r.count ? `${r.avgR >= 0 ? '+' : ''}${r.avgR.toFixed(2)}` : '—'}</td>
+                    <td>{r.t.toFixed(1)}</td>
+                    <td className={r.held.avgR > 0 ? 'up' : 'dn'}>{r.held.count ? `${r.held.avgR >= 0 ? '+' : ''}${r.held.avgR.toFixed(2)} (${r.held.count})` : '—'}</td>
+                    <td>{r.days >= 730 ? `${(r.days / 365.25).toFixed(1)} y` : `${r.days} d`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!scan.all && scan.rows.length > 12 && (
+              <button className="btn ghost sm" onClick={() => setScan({ ...scan, all: true })}>Show all {scan.rows.length}</button>
+            )}
+            <p className="sig-note">{scanNote(scan.rows)}</p>
+          </>
+        )}
+      </section>
 
       {toast && <div className="toast" role="status"><Check size={14} /> {toast}</div>}
     </div>

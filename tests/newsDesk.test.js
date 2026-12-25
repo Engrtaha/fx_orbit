@@ -413,3 +413,64 @@ describe('news key handling', () => {
     expect(seen[1].key).toBeUndefined();
   });
 });
+
+// Each case is a headline class the reader got wrong on the archive (2026-12-23:
+// 71% of 98 hand-labelled headlines right before, 89% after).
+describe('reading a headline where it names its subject', () => {
+  const read = (title, over = {}) => {
+    const a = mod.deskAnalysis(headline({ title, summary: '', ...over }));
+    return a.sentiment === 'neutral' ? 'neutral' : `${a.sentiment} ${mod.subjectLabel(a.subject)}`;
+  };
+
+  it('reads the subject\'s own clause, not the rest of the title', () => {
+    expect(read('Euro dips on French turmoil, US dollar lifted as stocks rebound')).toBe('bearish EUR');
+    expect(read('U.S. dollar snaps four-week win streak, helping the euro halt a five-week slide')).toBe('bearish USD');
+    expect(read('Canadian dollar steadies after three-day rally as oil, U.S. rate outlook weigh')).toBe('neutral');
+    expect(read('Gold prices mixed as stronger dollar, Fed rate outlook weigh on bullion')).toBe('neutral');
+    expect(read('Stock markets fall again, US dollar climbs')).toBe('bullish USD');
+  });
+
+  it('lets a label hand over to the clause after its colon', () => {
+    expect(read('Sterling today: Pound set to snap 7-week losing run as dollar slips on AI fears')).toBe('bullish GBP');
+    expect(read('Silver Price Forecast: XAG/USD falls to near $60.00 amid higher oil prices')).toBe('bearish XAG');
+    expect(read('BoJ Minutes: Members agree central bank should keep raising interest rates')).toBe('bullish JPY');
+  });
+
+  it('knows edges up, is down, word-number extremes and struggles', () => {
+    expect(read('Treasury yields edge up as hot core producer prices offset softer annual inflation')).toBe('bullish USD');
+    expect(read('Euro is down eight weeks running before an expected ECB hike')).toBe('bearish EUR');
+    expect(read('Nasdaq 100 reaches a one-month high with no help from Micron')).toBe('bullish US100');
+    expect(read('Australian Dollar struggles to extend gains to near 0.7000')).toBe('bearish AUD');
+    expect(read('Gold set for three-session losing streak a day ahead of key U.S. inflation data')).toBe('bearish XAU');
+  });
+
+  it('gives no read to a title that names no subject, whatever the summary mentions', () => {
+    expect(read('Nvidia leads a monster stock market rebound', { summary: 'The dollar and the euro were little changed.', currencies: ['USD'] })).toBe('neutral');
+    expect(read('Nvidia downgraded to AA- by S&P Global Ratings. Outlook negative.')).toBe('neutral');
+    expect(read('Treasuries pause after reaching 24-year highs as $20 billion inflow absorbs supply', { impact: 'high' })).toBe('neutral');
+  });
+
+  it('reads a printed figure against the one expected, for the country\'s currency', () => {
+    expect(mod.printedSurprise('US retails sales for September 0.8% MoM vs 0.3% estimate. Prior month 1.3%')).toBe(1);
+    expect(mod.printedSurprise('US September housing starts 1.221M vs 1.305M')).toBe(-1);
+    expect(mod.printedSurprise('US existing home sales for September 3.99 million versus 3.95 million estimate')).toBe(1);
+    expect(mod.printedSurprise('US Producer Price Index rises 5.7% YoY in November vs. 5.9% expected')).toBe(-1);
+    expect(mod.printedSurprise('US November core CPI +0.2% vs +0.2% expected')).toBe(0);
+    expect(mod.printedSurprise('Bank of Canada Q3 business outlook survey -0.33 vs -0.38 prior')).toBe(0); // against the last one, no surprise
+    expect(mod.printedSurprise('British Pound approaches 210.00 vs weak Yen')).toBe(0);
+    expect(read('Canada October retail sales -1.0% vs -1.5% expected')).toBe('bullish CAD');
+    expect(read('UK December flash services PMI 50.5 vs 52.9 expected')).toBe('bearish GBP');
+    expect(read('US initial jobless claims for the week is modestly stronger at 197K vs 200K est.', { impact: 'high' })).toBe('bullish USD'); // fewer claims
+    expect(read('4.7%: United Kingdom Unemployment Rate unexpectedly falls in three months to August', { impact: 'high' })).toBe('bullish GBP');
+  });
+
+  it('takes a country for its currency only in a data headline', () => {
+    expect(mod.titleSubject({ title: 'US stocks fall as chipmakers slide' })).toBeNull();
+    expect(mod.titleSubject({ title: 'US retail sales jump in November' })).toMatchObject({ subject: { ccy: 'USD' } });
+    expect(mod.titleSubject({ title: 'Tell us about inflation' })).toBeNull(); // "us" is a word
+  });
+
+  it('flips an unemployment story only when it is the subject\'s own', () => {
+    expect(read('Euro gathers strength against British Pound as UK Unemployment Rate unexpectedly rise to 4.7%', { impact: 'high' })).toBe('bullish EUR');
+  });
+});

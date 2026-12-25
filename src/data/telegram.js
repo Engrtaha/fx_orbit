@@ -61,8 +61,10 @@ export function alertText(sig) {
     `FxOrbit signal — ${sig.symbol} ${sig.side}`,
     `Entry ${price(sig.entry, sig.decimals)}`,
     `SL ${price(sig.sl, sig.decimals)} · TP ${price(sig.tp, sig.decimals)}`,
-    `${sig.tf} · R:R ${rrLabel(sig.rr)} · confidence ${Math.round(Number(sig.confidence) || 0)}%`,
+    `${sig.tf} · R:R ${rrLabel(sig.rr)}`,
   ];
+  // The rule's measured record here, in place of a confidence figure.
+  if (sig.record?.count) lines.push(`Same rule, last ${sig.record.days} days: ${sig.record.count} trades, ${sig.record.avgR >= 0 ? '+' : ''}${Number(sig.record.avgR).toFixed(2)}R a trade after costs`);
   if (sig.strategyRules?.name) lines.push(`Strategy: ${sig.strategyRules.name}`);
   lines.push('Sent by the FxOrbit desk — not financial advice.');
   return lines.join('\n');

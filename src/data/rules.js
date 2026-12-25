@@ -219,7 +219,561 @@ export function insideBarSignals(bars) {
   return sig;
 }
 
-const SIGNAL_SETUPS = { insidebar: insideBarSignals };
+// ── The desk's read: trend continuation on the signal's own timeframe ────────
+// What the Signals page and auto-trade act on. Every figure comes from CLOSED
+// bars of the timeframe the signal is for, in units of that timeframe's ATR, so
+// the same rule means the same thing on gold, a coin or EUR/USD, and the
+// backtest can replay it bar for bar (setup 'read').
+// It replaced a score built from the 1-minute RSI and a 10-minute price change
+// in fixed percent, whatever timeframe was asked for: of 100 signals taken on
+// it (Oct-Dec 2026), 84 lost, most stopped within three minutes.
+// LONG needs all of: price above the 50 EMA with the 21 above the 50 (trend),
+// price above the 200 EMA once there are bars for it (the larger trend), a net
+// gain of half an ATR over 10 bars (momentum), RSI(14) between 50 and 75 (with
+// the move, not stretched) and ADX(14) at 20 or more (trending, not ranging).
+// SHORT mirrors it. Anything else is WAIT. Textbook values, fixed before any
+// backtest was run.
+export const READ = {
+  fast: 21, slow: 50, base: 200, baseWarm: 250, momBars: 10, momAtr: 0.5, rsiHot: 75, rsiCold: 25, stopAtr: 1.5, warm: 60,
+  // A trade is refused when spread plus slippage in and out come to more than
+  // this share of its risk: with no proven edge, costs are the expected loss.
+  maxCostShare: 0.15,
+};
+
+export function readSeries(bars) {
+  const closes = bars.map((b) => b.close);
+  const adx = new ADX(ADX_PERIOD);
+  return {
+    fast: emaSeries(closes, READ.fast),
+    slow: emaSeries(closes, READ.slow),
+    base: emaSeries(closes, READ.base),
+    adx: bars.map((c) => adx.update({ high: c.high, low: c.low, close: c.close }, false) ?? null),
+  };
+}
+
+// The read on closed bar i, from bars 0..i only: { side: LONG | SHORT | WAIT,
+// lean (1, -1, 0: where the trend points), checks, atr, rsi, mom, adx, risk }.
+// `risk` is the stop distance in price units. null while there are too few bars.
+export function readAt(bars, i, series) {
+  if (!Array.isArray(bars) || i < READ.warm || i >= bars.length) return null;
+  const atr = atrAt(bars, i);
+  if (!(atr > 0)) return null;
+  const c = bars[i].close;
+  const fast = series.fast[i];
+  const slow = series.slow[i];
+  const lean = c > slow && fast > slow ? 1 : c < slow && fast < slow ? -1 : 0;
+  const rsi = calcRsi(bars.slice(i - 14, i + 1).map((b) => b.close));
+  const mom = (c - bars[i - READ.momBars].close) / atr;
+  const adx = series.adx[i];
+  const hasBase = i >= READ.baseWarm;
+  const checks = {
+    trend: lean !== 0,
+    base: !hasBase || (lean !== 0 && Math.sign(c - series.base[i]) === lean),
+    momentum: lean !== 0 && mom * lean >= READ.momAtr,
+    rsi: lean > 0 ? rsi > 50 && rsi < READ.rsiHot : lean < 0 ? rsi < 50 && rsi > READ.rsiCold : false,
+    regime: adx != null && adx >= ADX_MIN,
+  };
+  const all = Object.values(checks).every(Boolean);
+  return {
+    side: all ? (lean > 0 ? 'LONG' : 'SHORT') : 'WAIT',
+    lean, checks, hasBase, atr, rsi, mom, adx: adx ?? null, risk: READ.stopAtr * atr,
+  };
+}
+
+// The read at every closed bar, for the backtest: it enters whenever it is flat
+// and the read names a side, as the Signals page does after each close.
+export function readSignals(bars) {
+  const series = readSeries(bars);
+  return bars.map((_, i) => {
+    const r = readAt(bars, i, series);
+    return r && r.side !== 'WAIT' ? { side: r.side === 'LONG' ? 'BUY' : 'SELL', risk: r.risk } : null;
+  });
+}
+
+// The read in words, for the page and the model: what holds and what is missing.
+export function readReasons(r) {
+  if (!r) return ['Not enough closed bars for a read yet'];
+  const way = r.lean > 0 ? 'up' : r.lean < 0 ? 'down' : null;
+  const out = [];
+  out.push(way ? `Trend ${way}: price and the 21 EMA ${r.lean > 0 ? 'above' : 'below'} the 50 EMA` : 'No trend: price and the 21 EMA disagree about the 50 EMA');
+  if (way && r.hasBase && !r.checks.base) out.push(`Against the larger trend: price is ${r.lean > 0 ? 'below' : 'above'} the 200 EMA`);
+  if (way) out.push(r.checks.momentum
+    ? `Momentum with it: ${Math.abs(r.mom).toFixed(1)} ATR over ${READ.momBars} bars`
+    : r.mom * r.lean < 0
+      ? `Momentum against it: price moved ${Math.abs(r.mom).toFixed(1)} ATR the other way over ${READ.momBars} bars`
+      : `Momentum too weak: ${Math.abs(r.mom).toFixed(1)} ATR over ${READ.momBars} bars, needs ${READ.momAtr}`);
+  if (r.rsi >= READ.rsiHot || r.rsi <= READ.rsiCold) out.push(`RSI ${r.rsi.toFixed(0)} is stretched: late to join`);
+  else if (way && !r.checks.rsi) out.push(`RSI ${r.rsi.toFixed(0)} does not agree with the trend`);
+  else if (way) out.push(`RSI ${r.rsi.toFixed(0)} agrees`);
+  out.push(r.checks.regime ? `ADX ${r.adx.toFixed(0)}: trending` : `ADX ${r.adx == null ? 'not ready' : r.adx.toFixed(0)}: ranging market`);
+  return out;
+}
+
+// ── The 2026-12-23 study, and the playbook it supports ───────────────────────
+// 14 rules (every setup here, the desk's read, and four more: 55-bar breakout,
+// time-series momentum, RSI(2) pullback in a trend, Bollinger fade in a range)
+// x 3 exits (1.5R, 2.5R, Chandelier trail) x 16 instruments, long and short
+// apart, on Dukascopy's 5 years of 1H and 8 years of 4H bars (recorded spreads)
+// and TradingView's daily bars back to 2007. Costs as live: spread, slippage,
+// financing, the stop floor and the desk's cost limit. Each history was cut in
+// three by time (first half, next quarter, last quarter) to see what lasts.
+//
+// What it found, pooled:
+// - FX (8 pairs): nothing. Every rule loses after costs on every timeframe,
+//   long and short (1H: -0.05R to -0.17R a trade, t -3 to -10).
+// - 1H, any market: every rule loses (pooled t -1.5 to -12). Costs are 0.06R
+//   to 0.08R a trade there and no rule earns them back. 15m (two years, FX
+//   and metals) is worse: -0.05R to -0.15R, t down to -10.
+// - Shorting indices or gold loses with every trend rule (t -2 to -4).
+// - US indices, 4H, long: trend rules made money in the first three quarters
+//   of the history and lost in the last (the held-out part): not kept.
+// - Gold, daily, long: channel breakouts hold. 55-bar: 153 trades in 19 years,
+//   +0.13R a trade (t 2.6), up in 15 of 20 calendar years; the 20-bar breakout
+//   and Keltner agree (t 2.6 and 2.0). Always-long with the same stop and
+//   target made +0.03R, so the breakout is doing the work. Silver: nothing.
+// - BTC, ETH and SOL, daily, long: every trend rule made money (55-bar
+//   breakout: 100 trades, +0.50R, t 2.8; always-long: +0.24R). The last
+//   quarter alone is 25 trades (+0.38R, t 1.1), and three coins move as one.
+// About 1,300 pooled results were looked at, so t 2.6 to 2.8 is support, not
+// proof. The four added rules: momentum, the pullback and the fade lose pooled
+// (t -1 to -8) and were taken out again; the 55-bar breakout stays as a setup.
+//
+// The Turtles' long channel: the first close beyond the high (low) of the 55
+// bars before it. Stop 2 ATR. sig[i] = { side, risk } from bars 0..i only.
+export function donchian55Signals(bars) {
+  const sig = new Array(bars.length).fill(null);
+  for (let i = 56; i < bars.length; i++) {
+    const atr = atrAt(bars, i);
+    if (!(atr > 0)) continue;
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let k = i - 55; k < i; k++) { hi = Math.max(hi, bars[k].high); lo = Math.min(lo, bars[k].low); }
+    const c = bars[i].close;
+    if (c > hi && bars[i - 1].close <= hi) sig[i] = { side: 'BUY', risk: 2 * atr };
+    else if (c < lo && bars[i - 1].close >= lo) sig[i] = { side: 'SELL', risk: 2 * atr };
+  }
+  return sig;
+}
+
+// ── The second study (2026-12-23): eight more rule families ──────────────────
+// On the saved history (candleStore), same costs and the same three-way split:
+// RSI(2) dips, internal bar strength, three closes down, the turn of the month
+// and a 200-bar average cross (all with a time exit where the rule needs one),
+// and the three below. 47 instruments on daily bars, 16 on 4H and 1H.
+// - Rejected everywhere: the RSI(2) dip, bar strength, three closes down, the
+//   turn of the month and the 200-bar cross (|t| under 1 or negative). Buying
+//   index dips made nothing here: a long index CFD pays financing every night.
+// - FX again: 23 more pairs on daily bars, best pooled result +0.001R.
+// - Gold, daily, long, also holds for the 20-bar breakout (216 trades, +0.11R,
+//   t 2.6) and for the reversal print (70 trades, +0.27R, t 2.7, 13 of 17 years).
+// - The 55-day breakout, long, on three coins never looked at before (ADA, DOGE,
+//   XRP): +0.30R over 50 trades, t 1.2. The same sign, not proof by itself.
+// - Kept as setups, each with one market where every third of the history was
+//   positive but the evidence is short of the first study's bar:
+//   EMA pullback, gold 1H long with a trailing stop (701 trades, +0.14R, t 2.2);
+//   MACD, US indices 4H short (159 trades, +0.27R, t 2.5, up in 5 of 8 years);
+//   squeeze, coins daily short (28 trades, +1.1R: far too few).
+// strategyBook.RESEARCHED lists these as ready-made books with their grade.
+//
+// ── The third study (2026-12-23): the Friday close ───────────────────────────
+// Both studies above closed every FX, metal and index position on Friday, as
+// live trading did: 143 of the gold daily breakout's 153 trades ended there,
+// before their stop or target. A book can now hold through the weekend
+// (holdWeekend; a Monday gap fills past the stop), and index financing is
+// charged (costs.js). Every setup, long and short, 4 exits, with the hold:
+// - Gold, long: the daily breakouts with a trailing stop make +0.5R to +0.7R a
+//   trade (t 2.4 to 2.5) against +0.1R closed on Friday, about twice the R a
+//   year; the 4H 55-bar breakout +0.35R (t 2.6) against +0.13R; the 4H EMA
+//   pullback +0.34R (t 2.6) against +0.05R. Buying gold whenever flat made
+//   +0.14R on 4H in the same years, so much of the 4H result is gold's rise.
+//   The dip reversal is better closed on Friday (it is a short trade).
+// - US indices, long, daily: +0.3R to +0.7R a trade before financing, t 3;
+//   with financing +0.2R to +0.4R, t under 2, no better than always long.
+// - USD against TRY, ZAR, MXN, long: t 5, and not real. Those currencies have
+//   no rate in costs.js, so the interest a short pays there is not charged.
+// - FX majors and crosses, 1D and 4H, and everything on 1H: still nothing
+//   (best of 400 results on 1H: t 2.7, what luck gives).
+//
+// ── The fourth study (2026-12-23): what else could lift it ──────────────────
+// - Stop size (0.5 to 1.5 times the rule's stop) x 3 exits on 23 gold and coin
+//   cases: no stop size wins across cases. A half-size stop makes more R a year
+//   on gold (4H pullback 16.5 against 12.7) with twice the drawdown and a lower t.
+// - Coins: the 4H breakout and pullback at the rule's own stop, t 0.3 to 1.6;
+//   a trailing stop on the daily breakouts makes less than the 1:2.5 target
+//   (BTC 1.7 against 2.2 R a year); ADA, DOGE, XRP: 10 to 22 trades each.
+// - Entries on 4H and 1H only on the side of the 200-day average: 15 markets,
+//   6 setups, pooled within 0.04R of zero (best t 1.0). The filter adds nothing.
+// - Hour of day, 1H: FX rises at 22:00 UTC (EUR/GBP +1.5 pips, t 14, and it
+//   holds in the last 40%). Not real: the bars are bid prices and the spread
+//   opens to 5 pips at the rollover; paying it leaves -3.3 pips (t -31).
+//   Gold, indices and coins: nothing that holds in the last 40%.
+//
+// ── The fifth study (2026-12-23): markets the app does not have ─────────────
+// Oil (WTI, Brent, gasoline, heating oil), natural gas, copper, platinum,
+// palladium, four government bonds, three grains, five softs: 20 markets,
+// daily bars 2007 to 2026 from TradingView's continuous futures, back-adjusted
+// so a contract roll is not counted as a price move (unadjusted, natural gas
+// alone hides 14.7 of roll cost in 19 years against a price of 3.5). Costs: a
+// retail CFD spread, half a spread of slippage, 1% a year markup, held over
+// the weekend. 11 rule and exit cases, long and short.
+// - Pooled, best: the 55-day breakout, long, trailing stop: 858 trades, +0.09R,
+//   t 1.6, and +0.02R in the first half. Long and short together +0.03R (t 0.6),
+//   -0.18R in the last quarter. Always long -0.10R, always short -0.26R.
+// - Energy alone +0.23R both ways (t 2.4), and it does not last: the long side
+//   lost in the first half (-0.12R, 128 trades), the short side in the last
+//   quarter (-0.70R, 65 trades). Four of its five markets are oil.
+// - Metals -0.14R, bonds -0.03R, grains -0.05R, softs -0.05R.
+// Nothing to add: these markets were not put in the app.
+
+// ── The sixth study (2026-12-23): rules taught on YouTube ───────────────────
+// 35 searches (scalping, day and swing trading, ICT/SMC, gold, indicator
+// strategies), 497 videos found, the 65 most viewed picked, 33 transcripts
+// read before YouTube stopped serving them. 20 rules could be written down and
+// were coded as their video states them (a gap in the video filled with a
+// plain default), then run with the costs above on the video own market and
+// on the rest: 5m bars with the real spread of each bar for 2 years, 15m for
+// 2 years, 1H for 5, 4H and 1D for all history. The other videos name no rule
+// (direction or level picked by eye) or need 1-minute bars or single stocks.
+// - None holds. Pooled, the best is within 0.04R of zero (t under 1).
+// - Claimed against measured, same market and timeframe: Stochastic + RSI +
+//   MACD on EUR/USD 30m, 56% wins claimed, 36% and -0.15R over 318 trades;
+//   MACD under zero with the EMA 200, 62% claimed, 43% and -0.01R (254);
+//   DEMA 200 + SuperTrend on 15m coins, 60% claimed, 34% and -0.06R (880);
+//   London-range breakout on Nasdaq 5m, 44% claimed, 33% and -0.06 to -0.09R
+//   (about 400). The videos count 18 to 100 trades over weeks, without costs.
+// - Session ranges on 5m (London range, 15-minute opening range and its
+//   failed-breakout fade, the 10:00 New York sweep, first 4-hour range):
+//   +0.02 to -0.21R pooled. Break and retest -0.08 to -0.14R (t -4 to -7).
+//   Fair value gap retest -0.03 to -0.11R. Supply/demand zone with the EMA 8
+//   -0.06 to -0.16R. Bollinger re-entry -0.09 to -0.11R (t -9).
+// - Daily FX mean reversion (four closes one way; a close in the bottom fifth
+//   of the bar under the SMA 50) wins up to 84% of trades, as claimed, and
+//   makes nothing: -0.02 to +0.01R pooled, because the rare loss is the size of the
+//   stop. On the pair each video shows: GBP/USD +0.07R (t 1.95, 203 trades in
+//   19 years, 0.7R a year), EUR/GBP +0.04R (t 1.25).
+// - The one that looked alive: a 30m SuperTrend flip with the 4H SuperTrend,
+//   Bitcoin +0.23R (t 1.6, 265 trades) and gold +0.17R (t 1.7, 250), every
+//   third positive. It is two years of one trend: on gold, entries on a fixed
+//   clock with the same direction and exit make +0.16 to +0.22R; on 1H bars
+//   over 5 years the rule makes +0.05R on gold and -0.02R on Bitcoin; on 15m
+//   bars Bitcoin is -0.02R and gold has a profit factor of 1.17, under the gate.
+// Nothing to add.
+//
+// ── The seventh study (2026-12-23): rules from Reddit and one YouTube channel ─
+// Reddit: 2,506 posts from eight trading subreddits (the year's top posts and
+// the newest); the 30 with the most rule text were read in full: 17 rule sets,
+// 6 with enough stated to code. YouTube: Craig Percoco's channel, transcribed
+// from the audio (YouTube refused the captions, then the audio: 16 strategy
+// videos of 173 were read). 15 teach one model with different filters and
+// exits; one a pre-market breakout whose order levels are never said. Run on
+// 1-minute bars with each bar's own spread (two years, Dukascopy) and on all
+// the daily history.
+// - Opening range + 1-minute fair value gap (five posts, one idea: the first 5
+//   or 15 minutes of New York, a close outside with a gap, stop at the gap's
+//   first candle, 1R to 2R). US100: 0.00 to -0.09R over 511 to 1,016 trades,
+//   42% won against the 60% one post reports from 124 trades; before costs
+//   +0.05 to -0.03R. US500, US30 and gold: -0.02 to -0.22R.
+// - Gold, the first inverted gap of the Asian session, 1:1 (67% wins claimed):
+//   53% won, -0.08R over 514 trades.
+// - Bitcoin daily z-score trend (65-day EMA and deviation; the post hides its
+//   two thresholds, so nine pairs were run): t 2.0 to 2.4 in every pair, 55 to
+//   64% a year against 54% for holding, drawdown 52 to 76% against the 27%
+//   claimed. A trend rule on a market the playbook already trades with one.
+// - Percoco's 9:30 strategy (a break of structure that leaves a 1-minute gap,
+//   limit order at the gap's midpoint, stop beyond the displacement candle,
+//   stop to break-even after the next structure break, target 1:4; his own
+//   test: 303 trades, 36% won). Here 14 to 18% won and a fifth ended at
+//   break-even: before costs -0.08 to +0.06R; after costs US100 -0.13R (975
+//   trades), US500 -0.16R, EUR/USD -0.18R, gold -0.36R, Bitcoin -0.67R. Asking
+//   first for a reaction at the previous day's high or low, or at a 15-minute
+//   gap, as taught, makes it worse (-0.16 to -0.73R). His other exit (half off
+//   at 1:2, the rest trailed behind swing points) makes -0.15 to -0.65R. The
+//   refinements of his other videos (stop beyond the swing the move began at,
+//   entry only in the discount half of the move, three same-colour gap
+//   candles, all with the 15-minute gate) on US100 and US500: -0.04 to -0.28R
+//   on 1-minute bars; on 5-minute bars 61 and 64 trades, +0.16R and +0.02R
+//   (t 0.6 and 0.1). Only after a swept swing point, only with the 15-minute
+//   structure, or both with the gate: -0.14 to +0.06R (t -2.3 to 0.4, 157 to
+//   691 trades). His results are from hand tests and live recordings.
+// - His other rule set, the pre-market range scalp: after 9:30 a 1-minute
+//   close outside the 8:00-9:30 range with EMA 20/50/200 stacked, then three
+//   limit orders at the 0.618, 0.5 and 0.382 levels of the push, sized about
+//   1 : 3 : 4.9, stop at 0.236, the target pulled in after each add-on so a win
+//   is 0.21 of the full loss (levels and sizes read off his screen by Gemini).
+//   It needs 83% winners; he shows 39 of 41 in one hand-tested week. Two
+//   years: 64 to 82% won on US100, US500, gold and EUR/USD, 24 to 41% on BTC
+//   and ETH once the spread is paid; a third to a fifth of trades take the
+//   full loss. -0.08R (EUR/USD) to -0.93R (ETH) a trade, and -0.01 to -0.19R
+//   before any cost. The first order alone with his 1.272 target: -0.03 to
+//   -0.82R. His older grid for the same idea (3- or 5-minute bars after the
+//   open window, limits at 0.618, 0.382 and 0.17, target 1.272; sizes not
+//   stated, tried equal and 1 : 3 : 4.9): 30 runs over six markets, US100 on
+//   5-minute bars +0.12R (142 trades, t 2.0), US500 zero, the rest negative.
+// - His "first 5-minute gap after 9:30" (limit at the gap's midpoint, out when
+//   RSI 14 reaches 70 or 30, one trade a day; 60% wins over 20 trades shown):
+//   25 to 34% won, -0.50R on BTC and ETH, -0.12 to +0.01R on the indices, gold
+//   and EUR/USD (400 to 600 trades each). The RSI exit does no better than
+//   holding to 16:00.
+// - Kept: the daily dip (dipSignals below). As posted, with no stop, on US500
+//   since 2007: 205 trades, 76% won (75% claimed), +0.56% a trade after
+//   financing (t 2.8); buying any close with the same exit made +0.08%. With
+//   the app's 2 ATR stop and costs: US500 +0.11R (240 trades, t 2.3, every
+//   third positive), US100 +0.16R (112 trades since 2017, t 2.7); US30 +0.02R;
+//   GER40, UK100, FR40 and JP225 about +0.05R; HK50 zero. All 25 nearby
+//   settings (band 1.5 to 3.5 ranges, bar strength 0.2 to any) were positive
+//   on both US indices. In the nine months since the post: 8 and 9 trades,
+//   +1.0% and +1.5% a trade. The second study's bar-strength rule left after
+//   a fixed time and found nothing: the exit on the first close above the day
+//   before's high carries this one, and closed every Friday it makes half.
+//
+// ── The eighth study (2026-12-23): the other published daily dip rules ───────
+// Ten more "buy an index dip, sell into strength" rules, listed before any was
+// run, on US500 (19 years) and US100 (9), 2 ATR stop, the app's costs. None is
+// added:
+// - RSI(2) under 10 above the 200-day average, three lower closes, a 7-day low
+//   close (each with its own exit and with the dip's): -0.02 to +0.15R, t under
+//   2 on both indices.
+// - A close under the lower Bollinger band (20, 2), out over the day before's
+//   high: +0.18R (133 trades, t 2.6) and +0.21R (59, t 2.4), but all but 17
+//   and 11 of those entries fall on days the dip book already holds a trade.
+// - A close in the bottom fifth of its bar, out in the top fifth: US100 +0.13R
+//   over 315 trades (t 4.4), US500 +0.02R over 601 (t 0.9). One market of two,
+//   and the nine US100 years only rose: buying any close there made +0.04R.
+// - The dip only above the 200-day average: US500 +0.19R (137 trades, t 3.0)
+//   against +0.11R, about the same R a year; US100 +0.20R (67, t 2.5) against
+//   +0.17R, a quarter less R a year. One filter of ten tries: left out.
+//
+// ── The ninth study (2026-12-24): seven books the user asked for ─────────────
+// USD/JPY SuperTrend 4H and smart money 4H, Bitcoin EMA cross 1D and inside bar
+// 4H, Solana EMA cross 1D, Keltner 4H and inside bar 1D: the cells that passed
+// the gate in the earlier lab runs. On the page's own history and costs, both
+// ways with a 1:2.5 target, all seven pass the gate again; by the studies' bar:
+// - USD/JPY SuperTrend 4H: 263 trades in 8 years, +0.11R (t 2.3), every third
+//   positive. The only one above t 2. Eight FX pairs pooled make nothing with it.
+// - The other six: 38 to 99 trades, +0.13R to +0.42R, t 1.0 to 1.6.
+// - Bitcoin inside bar 4H passes on TradingView's 2.3 years (+0.17R, 96 trades)
+//   and loses on Dukascopy's 7 years with its recorded spread (-0.05R, 309
+//   trades; cost 0.17R a trade against 0.04R).
+// - Long only, short only, a 1:1.5 target and a trailing stop were run beside
+//   each (49 results): none changes the picture, so the books trade as named.
+// Seven cells chosen because they had passed, so the gate tells nothing new:
+// added as unproven books (strategyBook.RESEARCHED) for a forward test on paper.
+
+// ── The tenth study (2026-12-24): a course's "above the 50-day average" ──────
+// A "Claude + TradingView" course backtests one rule: Bitcoin daily, long while
+// the close is above the 50-day simple average, flat under it; claimed about
+// 1.8x buy and hold since 2015 after 0.1% commission.
+// - The claim, compounded as stated on the saved daily bars: Bitcoin 3.75x buy
+//   and hold (104 trades, 59% drawdown), ahead in each third (1.13x, 1.85x,
+//   1.72x). Ether 6.6x overall, behind in 2019-2022. Gold 0.72x, US500 0.39x,
+//   EUR/USD 0.71x: it is a way to sit out crypto's bear markets, not a rule.
+//   The length matters: on Bitcoin SMA 20 gives 0.86x and SMA 200 1.04x.
+// - As a setup here (smaSignals: entry on the cross, 3 ATR stop, costs): Bitcoin
+//   +1.13R (104 trades, t 1.7, 24% won), Ether +0.73R (t 1.8), Solana +0.57R
+//   (t 1.1), gold +0.17R (t 1.5), US100 +0.16R (t 1.5), US500 -0.06R. A few
+//   large winners carry it; no market reaches t 2.
+// Kept as a setup to test with (sma50), no ready-made book: Bitcoin and Solana
+// already have a daily trend book armed. It is in the forward test.
+
+// ── The eleventh study (2026-12-24): every cell at once (server/factory.js) ──
+// The "strategy factory" of agent-framework videos, done as code: all 13 setups
+// on 26 instruments, 1H, 4H and 1D, both ways, long only and short only, with
+// the page's costs: 3,042 cells. The court (60+ trades, t 2.5+, positive in
+// both halves and in 4 of 5 periods) passed 12. A grid of that size passes
+// about 14 on the t test by luck alone, so the grid as a whole shows nothing
+// beyond chance. The 12: four on USD/TRY (one currency falling for 19 years;
+// its financing is not modelled), four on gold (three are books already
+// here), three on USD/JPY 1H, one on Bitcoin 1D. They are candidates with a
+// forward record that starts on 2026-12-24, not books.
+// Corrected the same day: the four USD/TRY passes left the carry out (the rate
+// table has no lira rate; against a long it is about 35% a year), so no cell on
+// an instrument without a financing rate can pass now (costs.swapKnown); and a
+// long-only setup was counted as two tries ("both" and "long"). 7 candidates
+// against about 12 by luck.
+//
+// ── The twelfth study (2026-12-24): a day-trading skill pack ─────────────────
+// github.com/jakeschincariol/day-trader-skill: eleven Claude skills for US
+// stocks (scanner, news, entry timer, exit planner, "Time Machine", budget,
+// risk, broker, alerts, earnings, Congress's trades). Its one rule, coded as its
+// files state it: the range of the first 15 minutes from 09:30 New York, entry
+// on the first 5-minute close above the high (09:45 to 15:30), stop at the
+// range midpoint, 2R, flat at 15:55, long only. Two years of 1-minute bars with
+// each bar's spread: US100 +0.09R (359 trades, t 1.3), US500 +0.10R (370,
+// t 1.4), US30 -0.05R, gold -0.14R, EUR/USD -0.04R, Bitcoin -0.46R, Ether
+// -0.60R; together -0.21R over 2,723 trades (t -7.7). With a 1R target (the
+// pack's worked example) the indices make +0.06R; the short mirror loses on
+// both. The pack claims no edge (its example: 13 targets and 15 stops in 33
+// signals), and the sixth and seventh studies found the same of other opening
+// ranges. No setup added; the rule is in the forward test (daytrader-orb-2r,
+// daytrader-orb-1r). Kept from the pack: its Time Machine (utils/timeMachine.js,
+// MCP time_machine), a flat-by time on a plan (propose_trade holdMinutes) and
+// its order of work (hermes/skills/fxorbit-day-trader).
+
+// ── The thirteenth study (2026-12-25): trial books, and the desk's first trades ──
+// Asked for: more paper trades, to get numbers. Twelve factory cells under its
+// court (t 1.0 to 2.1 where 2.5 is asked) that still pass the Strategies page's
+// backtest became trial books (strategyBook.js, t-*): four hourly (USD/JPY
+// Keltner long, gold SuperTrend long, EUR/USD MACD short, GBP/USD squeeze
+// short) and eight 4-hour crypto books. They trade a fifth of the risk per trade
+// (riskScale, marketEngine.bookShare) and stay out of the other books' split.
+// With about 3,000 cells tried, cells this good are what luck alone leaves: the
+// point is the forward record, not the backtest.
+// The same day Claude Code's own desk took four paper trades by chart reading and
+// lost all four (-4.3R): three crypto shorts sent together into a rally (one idea,
+// three positions) and a breakout long sent after two losses. The Time Machine
+// had rated the shorts break-even to +0.13R and the long -0.29R; its 60-day pool
+// was a falling market, so it leans with the drift. Since then the bridge refuses
+// an outside plan while one is open or after two losses in a UTC day (team.js).
+
+const smaSeries = (v, n) => {
+  const out = new Array(v.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < v.length; i++) {
+    sum += v[i];
+    if (i >= n) sum -= v[i - n];
+    if (i >= n - 1) out[i] = sum / n;
+  }
+  return out;
+};
+// sig[i] from bars 0..i only, once 200 bars of history are behind it.
+const warmSignals = (bars, at) => {
+  const sig = new Array(bars.length).fill(null);
+  for (let i = 201; i < bars.length; i++) {
+    const atr = atrAt(bars, i);
+    if (atr > 0) sig[i] = at(i, atr) ?? null;
+  }
+  return sig;
+};
+
+// Pullback in a trend: EMA 50 above EMA 200 and price above the EMA 50; the bar
+// dips to the EMA 20 and closes back above it, up on the bar. Mirrored for
+// shorts. Stop 1.5 ATR.
+export function emaPullSignals(bars) {
+  const c = bars.map((b) => b.close);
+  const e20 = emaSeries(c, 20);
+  const e50 = emaSeries(c, 50);
+  const e200 = emaSeries(c, 200);
+  return warmSignals(bars, (i, atr) => {
+    const b = bars[i];
+    if (e50[i] > e200[i] && c[i] > e50[i] && b.low <= e20[i] && c[i] > e20[i] && c[i] > b.open) return { side: 'BUY', risk: 1.5 * atr };
+    if (e50[i] < e200[i] && c[i] < e50[i] && b.high >= e20[i] && c[i] < e20[i] && c[i] < b.open) return { side: 'SELL', risk: 1.5 * atr };
+    return null;
+  });
+}
+
+// MACD(12, 26, 9) crossing its signal line on the trend's side of zero: up
+// through it below zero with price above the 200-bar average (a dip ending in
+// an uptrend), down through it above zero with price below the average.
+// Stop 2 ATR.
+export function macdSignals(bars) {
+  const c = bars.map((b) => b.close);
+  const fast = emaSeries(c, 12);
+  const slow = emaSeries(c, 26);
+  const macd = fast.map((x, i) => x - slow[i]);
+  const line = emaSeries(macd, 9);
+  const avg = smaSeries(c, 200);
+  return warmSignals(bars, (i, atr) => {
+    if (macd[i] > line[i] && macd[i - 1] <= line[i - 1] && macd[i] < 0 && c[i] > avg[i]) return { side: 'BUY', risk: 2 * atr };
+    if (macd[i] < line[i] && macd[i - 1] >= line[i - 1] && macd[i] > 0 && c[i] < avg[i]) return { side: 'SELL', risk: 2 * atr };
+    return null;
+  });
+}
+
+// Bollinger squeeze: the bands (20, 2) were within 15% of their narrowest in
+// 120 bars on the bar before, and this bar is the first close outside them.
+// Stop 2 ATR.
+export function squeezeSignals(bars) {
+  const c = bars.map((b) => b.close);
+  const mid = smaSeries(c, 20);
+  const sq = smaSeries(c.map((x) => x * x), 20);
+  const sd = mid.map((m, i) => (m == null ? null : Math.sqrt(Math.max(sq[i] - m * m, 0))));
+  const width = mid.map((m, i) => (m == null ? null : (4 * sd[i]) / m));
+  return warmSignals(bars, (i, atr) => {
+    let narrow = Infinity;
+    for (let k = i - 120; k < i; k++) narrow = Math.min(narrow, width[k]);
+    if (!(width[i - 1] <= narrow * 1.15)) return null;
+    if (c[i] > mid[i] + 2 * sd[i] && c[i - 1] <= mid[i - 1] + 2 * sd[i - 1]) return { side: 'BUY', risk: 2 * atr };
+    if (c[i] < mid[i] - 2 * sd[i] && c[i - 1] >= mid[i - 1] - 2 * sd[i - 1]) return { side: 'SELL', risk: 2 * atr };
+    return null;
+  });
+}
+
+// Daily dip (r/Daytrading and r/algotrading, 2026): the close sits more than
+// 2.5 average daily ranges (25 days) under the 10-day high and in the bottom
+// 30% of its own bar. Long only, as posted. The post has no stop; DIP_STOP_ATR
+// is the app's. Out on the first close above the bar before's high (SETUP_EXITS).
+const DIP_STOP_ATR = 2;
+export function dipSignals(bars) {
+  const sig = new Array(bars.length).fill(null);
+  for (let i = 25; i < bars.length; i++) {
+    const atr = atrAt(bars, i);
+    const c = bars[i];
+    if (!(atr > 0) || !(c.high > c.low) || (c.close - c.low) / (c.high - c.low) >= 0.3) continue;
+    let top = -Infinity;
+    let range = 0;
+    for (let k = i - 9; k <= i; k++) top = Math.max(top, bars[k].high);
+    for (let k = i - 24; k <= i; k++) range += (bars[k].high - bars[k].low) / 25;
+    if (c.close < top - 2.5 * range) sig[i] = { side: 'BUY', risk: DIP_STOP_ATR * atr };
+  }
+  return sig;
+}
+
+// Above the average (a "Claude + TradingView" course on YouTube, 2026): long on
+// the first close above the 50-bar simple average, out on the first close under
+// it (SETUP_EXITS). Long only, as taught. The course names no stop;
+// SMA_STOP_ATR is the app's, and after a stop the next entry waits for a new cross.
+export const SMA_LEN = 50;
+const SMA_STOP_ATR = 3;
+function smaAt(bars, i, n = SMA_LEN) {
+  if (i < n - 1) return null;
+  let sum = 0;
+  for (let k = i - n + 1; k <= i; k++) sum += bars[k].close;
+  return sum / n;
+}
+export function smaSignals(bars) {
+  const sig = new Array(bars.length).fill(null);
+  for (let i = SMA_LEN; i < bars.length; i++) {
+    const atr = atrAt(bars, i);
+    if (atr > 0 && bars[i].close > smaAt(bars, i) && bars[i - 1].close <= smaAt(bars, i - 1)) sig[i] = { side: 'BUY', risk: SMA_STOP_ATR * atr };
+  }
+  return sig;
+}
+
+// A setup whose rule names its own way out: (bars, j) is true when a trade is
+// closed at bar j's close. Such a book has no target; its stop stays.
+const SETUP_EXITS = {
+  dip: (bars, j) => j > 0 && bars[j].close > bars[j - 1].high,
+  sma50: (bars, j) => j >= SMA_LEN - 1 && bars[j].close < smaAt(bars, j),
+};
+export const setupExit = (book) => SETUP_EXITS[bookSetup(book)] ?? null;
+
+// The only places the study supports a trade: what the signal desk trades when
+// no strategy is picked, and all that auto-trade acts on.
+const TURTLE_LONG = { setup: 'donchian55', directions: ['bull'], rr: 2.5 };
+export const PLAYBOOK = [
+  {
+    symbols: ['XAU/USD'], tf: '1D', book: TURTLE_LONG, name: '55-day breakout, long only',
+    evidence: '153 trades in 19 years made +0.13R each after costs (t 2.6), up in 15 of 20 years.',
+  },
+  {
+    symbols: ['BTC/USD', 'ETH/USD', 'SOL/USD'], tf: '1D', book: TURTLE_LONG, name: '55-day breakout, long only',
+    evidence: '107 trades on three coins since 2015 made +0.56R each (t 3.3). Few trades, and the three coins move together.',
+  },
+];
+export const playbookFor = (symbol, tf) => PLAYBOOK.find((p) => p.tf === tf && p.symbols.includes(symbol)) ?? null;
+// What the study says about a market, for the page.
+export function studyNote(symbol, tf) {
+  const here = playbookFor(symbol, tf);
+  if (here) return `Tested rule for ${symbol} on ${tf}: ${here.name}. ${here.evidence} Support, not proof.`;
+  const other = PLAYBOOK.find((p) => p.symbols.includes(symbol));
+  if (other) return `No rule tested has an edge on ${symbol} ${tf} after costs. The one that does is on ${other.tf}: ${other.name}.`;
+  return `No rule tested has an edge on ${symbol} after costs: 22 rules, long and short, 5 to 19 years of history. A signal here is practice.`;
+}
+
+const SIGNAL_SETUPS = {
+  insidebar: insideBarSignals, read: readSignals, donchian55: donchian55Signals,
+  emapull: emaPullSignals, macd: macdSignals, squeeze: squeezeSignals, dip: dipSignals, sma50: smaSignals,
+};
 
 // Per-bar indicator series a trend or breakout book's entry reads. ADX and
 // Donchian come from trading-signals (checked against Tulip Indicators); EMA and

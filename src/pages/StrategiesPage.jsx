@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { timeAgo } from '../utils/time';
 import { useToast } from '../utils/useToast';
 import {
-  Brain, RefreshCw, ShieldCheck, FileText, Upload, Sparkles, X, AlertTriangle,
-  Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock, Grid3x3,
+  Brain, ShieldCheck, FileText, Upload, Sparkles, X, AlertTriangle,
+  Image as ImageIcon, Video, File as FileIcon, Trash2, Pencil, GitMerge, Star, Check, Layers, Clock, Grid3x3, FlaskConical, Plus,
 } from 'lucide-react';
-import { backtestCovers, backtestStrategy, engine, fmt, FORWARD_MIN_TRADES, hashStr, seededRand, SESSIONS, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
+import { backtestCovers, backtestStrategy, engine, FORWARD_MIN_TRADES, SESSIONS, tfPeriodMs, TIMEFRAMES } from '../data/marketEngine';
 import { fetchBacktestBars, fetchHighImpactEvents } from '../data/tvClient';
+import { researchScan, scanBook, scanNote, scanOffers } from '../data/signalEngine';
 import { swapCost } from '../data/costs';
 import { UNIVERSE, loadSettings, subscribeSettings } from '../data/settings';
 import {
-  ORIGINS, addStrategy, applyActive, armStrategy, bookDirections, findStrategy, forModel, fromModel, loadLibrary, mergeStrategies,
+  ORIGINS, RESEARCHED, addStrategy, applyActive, armStrategy, bookDirections, findStrategy, forModel, fromModel, loadLibrary, mergeStrategies,
   normalizeStrategy, removeStrategy, saveLibrary, timeframeLabel, updateStrategy,
 } from '../data/strategyBook';
 import PriceChart from '../components/PriceChart';
@@ -61,7 +62,7 @@ const SYSTEM_PROMPT = [
   'Analyze the trading strategy the user describes (text plus any attached screenshots, video frames, or document excerpts) and respond with ONLY a JSON object (no markdown) shaped:',
   '{"title":"short strategy name","pair":"best instrument symbol for it, e.g. XAU/USD",',
   '"analysis":["paragraph 1","paragraph 2"],"entryRules":["rule","rule","rule"],',
-  '"riskRules":["rule","rule","rule"],"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc|insidebar"}',
+  '"riskRules":["rule","rule","rule"],"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc|insidebar|donchian55|emapull|macd|squeeze|dip|sma50"}',
   'Mirror the direction the user describes exactly: a strategy that buys dips is a LONG strategy — never describe it as short.',
   '"rr" is the reward:risk target the user states (1:4.5 → 4.5), null when none is stated. "maxHoldHours" is the planned hold horizon',
   '(archive context, not an automatic time stop), null when none is stated. "setup" is "smc" for ICT / smart-money strategies that wait for a liquidity sweep, a market structure shift and a retrace into a fair value gap or order block; "insidebar" for inside-bar breakouts; "reversal" for other strategies that enter on sweeps, rejections or exhaustion',
@@ -75,7 +76,7 @@ const MERGE_PROMPT = [
   'Merge the two strategies below into ONE book that preserves BOTH parents\' setups. Respond with ONLY a JSON object (no markdown) shaped:',
   '{"title":"short name for the merged book","pair":"single instrument symbol",',
   '"analysis":["paragraph 1","paragraph 2"],"entryRules":["rule"],"riskRules":["rule"],',
-  '"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc|insidebar"}',
+  '"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc|insidebar|donchian55|emapull|macd|squeeze|dip|sma50"}',
   'Keep EVERY rule that does not conflict, from BOTH parents: the merged book fires when EITHER parent\'s setup is fulfilled.',
   'When one parent trades long (bullish trend, green confirmation candle) and the other trades short (bearish trend, red confirmation candle), the merged book MUST contain BOTH a long setup and a short setup. Never reduce a two-sided book to one direction, and never copy only one parent.',
   'When two rules genuinely conflict, keep the stricter one and explain why in the analysis.',
@@ -100,40 +101,6 @@ function resolvePair(candidate, text, enabled, settings) {
     ?? (enabled.some((p) => p.symbol === settings.defaultPair) ? settings.defaultPair : null)
     ?? enabled[0]?.symbol
     ?? 'EUR/USD';
-}
-
-const STYLES = ['Momentum continuation', 'Mean-reversion fade', 'Breakout pullback', 'Trend-following swing'];
-const TIMES = ['London open', 'New York open', 'Tokyo session', 'session overlap'];
-
-function genAiPlan(symbol, salt) {
-  const s = engine.getState(symbol);
-  const rng = seededRand(hashStr(`${symbol}:${salt}:ai-plan`));
-  const style = STYLES[Math.floor(rng() * STYLES.length)];
-  const d = s ? engine.getDetail(s) : null;
-  const bias = s ? (s.score >= 0 ? 'long' : 'short') : 'long';
-  const atrMultSl = (1 + rng() * 1.2).toFixed(1);
-  const atrMultTp = (2 + rng() * 1.6).toFixed(1);
-  return {
-    style,
-    thesis: `${style} on ${symbol}: the engine reads ${bias} pressure building on the ${TIMES[Math.floor(rng() * TIMES.length)]} ` +
-      `with volatility near its recent band. The plan trades in the direction of the 1m–15m momentum stack while ` +
-      `filtering chop with an EMA structure check, aiming to capture the next impulse leg before mean reversion kicks in.`,
-    entryRules: [
-      `Trade only in the ${bias} direction while price holds ${bias === 'long' ? 'above' : 'below'} the 21-EMA on the 15m chart`,
-      `Trigger on a ${bias === 'long' ? 'bullish' : 'bearish'} EMA-9/${20 + Math.floor(rng() * 15)} cross confirmed by a momentum tick in the same direction`,
-      s ? `Skip entries when spread exceeds ${(s.spread * 1.8).toFixed(1)} pips or RSI sits between 45–55 (no-man's land)` : 'Skip entries when RSI sits between 45–55',
-      `Maximum 1 position at a time; wait for a closed candle before re-entering after a stop`,
-    ],
-    riskRules: [
-      `Stop loss at ${atrMultSl}× ATR(14) from entry — never widen a stop`,
-      `Take profit at ${atrMultTp}× ATR(14); trail the stop once up ${(atrMultSl * 0.8).toFixed(1)}× ATR`,
-      `Risk 0.5–1% of equity per trade; daily loss cap of 3%`,
-      `Time-stop: exit any trade still open after 4 hours of stagnation`,
-    ],
-    levels: d && s ? {
-      entry: fmt(d.entry, s.decimals), sl: fmt(d.sl, s.decimals), tp: fmt(d.tp, s.decimals),
-    } : null,
-  };
 }
 
 function simulatedStrategy(text, snapshot) {
@@ -189,20 +156,23 @@ function simulatedStrategy(text, snapshot) {
 }
 
 // "Reversal · R:R 1:4.5 · hold 4h" — the numbers the engine trades this book by.
-const SETUP_LABEL = { reversal: 'Reversal', trend: 'Trend', breakout: 'Breakout', supertrend: 'SuperTrend', keltner: 'Keltner', smc: 'Smart money (ICT/SMC)', insidebar: 'Inside-bar breakout' };
+const SETUP_LABEL = { reversal: 'Reversal', trend: 'Trend', breakout: 'Breakout', supertrend: 'SuperTrend', keltner: 'Keltner', smc: 'Smart money (ICT/SMC)', insidebar: 'Inside-bar breakout', donchian55: '55-bar breakout (Turtle)', emapull: 'EMA pullback', macd: 'MACD cross', squeeze: 'Bollinger squeeze', dip: 'Daily dip', sma50: 'Above the 50-bar average' };
+// A setup that leaves on its own rule has no target (rules.SETUP_EXITS).
+const OWN_EXIT = { dip: 'out on the first close above the bar before\'s high', sma50: 'out on the first close under the 50-bar average' };
 const tradeSummary = (s) => [
   `${SETUP_LABEL[s.setup] ?? 'Trend'}${s.adxFilter && s.setup !== 'reversal' ? ' (ADX ≥ 20)' : ''}`,
   s.sessions?.length ? `${s.sessions.join(' + ')} only` : null,
-  s.chandelier ? 'Chandelier trailing stop' : `R:R ${s.rr ? rrLabel(s.rr) : '1:2.5 (default)'}`,
+  OWN_EXIT[s.setup] ?? (s.chandelier ? 'Chandelier trailing stop' : `R:R ${s.rr ? rrLabel(s.rr) : '1:2.5 (default)'}`),
   // No hold set: live trading and the backtest keep the trade until TP, SL or the weekend (strategyMaxHoldMs is null).
   s.holdHours ? `hold ${+s.holdHours}h` : 'no time limit',
+  s.holdWeekend ? 'held over the weekend' : null,
 ].filter(Boolean).join(' · ');
 
 const lines = (text) => String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
 
 
 // What the backtest ran on: anything that changes which trades the book takes.
-const tradingSig = (s) => JSON.stringify([s.pair, s.timeframes, s.rr, s.holdHours, s.setup, !!s.adxFilter, !!s.chandelier, s.sessions ?? [], s.entryRules, s.riskRules]);
+const tradingSig = (s) => JSON.stringify([s.pair, s.timeframes, s.rr, s.holdHours, s.setup, !!s.adxFilter, !!s.chandelier, !!s.holdWeekend, s.sessions ?? [], s.entryRules, s.riskRules]);
 
 const pct = (x) => `${Math.round((x ?? 0) * 100)}%`;
 const signedR = (x) => `${x >= 0 ? '+' : ''}${(x ?? 0).toFixed(2)}R`;
@@ -300,6 +270,15 @@ export default function StrategiesPage() {
   const [busy, setBusy] = useState(false);
   const [merging, setMerging] = useState(false);
   const [testingId, setTestingId] = useState(null);
+  // The bridge's forward test of rules from Reddit and YouTube (server/rulesTrial.js); absent when it is off.
+  const [trial, setTrial] = useState(null);
+  // The strategy factory's pipeline (server/factory.js); absent until it has run.
+  const [factory, setFactory] = useState(null);
+  useEffect(() => {
+    const base = (loadSettings().tvBackendUrl || 'http://localhost:5178').replace(/\/+$/, '');
+    fetch(`${base}/api/rules-trial`).then((r) => r.json()).then((t) => setTrial(t?.result ?? null)).catch(() => {});
+    fetch(`${base}/api/factory`).then((r) => r.json()).then((f) => setFactory(f?.ok ? f : null)).catch(() => {});
+  }, []);
   const [error, setError] = useState(null);
   const [drag, setDrag] = useState(false);
   const [library, setLibrary] = useState(boot.list);
@@ -311,7 +290,7 @@ export default function StrategiesPage() {
   const [pairs, setPairs] = useState(() => engine.getSnapshot());
   const [tf, setTf] = useState('15m');
   const [aiSymbol, setAiSymbol] = useState(() => engine.getSnapshot()[0]?.symbol ?? 'EUR/USD');
-  const [salt, setSalt] = useState(1);
+  const [finder, setFinder] = useState(null); // { symbol, running, done, total } | { symbol, rows } | { symbol, error }
   const [autoSet, setAutoSet] = useState(() => new Set(loadSettings().autoTrade));
   const fileRef = useRef(null);
   const aiS = loadSettings();
@@ -336,7 +315,6 @@ export default function StrategiesPage() {
       ? loadSettings().defaultPair
       : pairs[0]?.symbol ?? aiSymbol);
 
-  const plan = useMemo(() => genAiPlan(genSymbol, salt), [genSymbol, salt]);
   const active = findStrategy(library, activeId);
   const chartPair = pairs.find((p) => p.symbol === (edit?.pair ?? active?.pair)) ?? pairs[0];
 
@@ -359,6 +337,16 @@ export default function StrategiesPage() {
     applyActive(library, id);
     const s = findStrategy(library, id);
     flash(s ? `“${s.title}” is now the active strategy` : 'Active strategy cleared');
+  };
+
+  // A researched book is added once: its id is fixed, so a second click (or
+  // "Add all") leaves the user's copy, with its edits and backtest, alone.
+  const addResearched = (items) => {
+    const have = new Set(loadLibrary().map((b) => b.id));
+    const fresh = items.filter((r) => !have.has(r.id));
+    if (!fresh.length) return;
+    write(fresh.reduceRight((list, r) => addStrategy(list, { ...r.book, id: r.id }), loadLibrary()));
+    flash(fresh.length === 1 ? `“${fresh[0].book.title}” added to your library: backtest it before arming` : `${fresh.length} researched strategies added: backtest each before arming`);
   };
 
   const saveDraft = (andActivate) => {
@@ -386,6 +374,7 @@ export default function StrategiesPage() {
     setup: s.setup ?? 'trend',
     adxFilter: !!s.adxFilter,
     chandelier: !!s.chandelier,
+    holdWeekend: !!s.holdWeekend,
     sessions: [...(s.sessions ?? [])],
     analysis: s.analysis.join('\n'),
     entryRules: s.entryRules.join('\n'),
@@ -405,6 +394,7 @@ export default function StrategiesPage() {
       setup: edit.setup,
       adxFilter: edit.adxFilter,
       chandelier: edit.chandelier,
+      holdWeekend: edit.holdWeekend,
       sessions: edit.sessions,
       analysis: lines(edit.analysis),
       entryRules: lines(edit.entryRules),
@@ -676,25 +666,37 @@ export default function StrategiesPage() {
     }
   };
 
-  const savePlan = () => setDraft(normalizeStrategy({
-    title: `${plan.style} — ${genSymbol}`,
-    pair: genSymbol,
-    analysis: [plan.thesis],
-    entryRules: plan.entryRules,
-    riskRules: plan.riskRules,
-    origin: 'market',
-  }));
+  // Every rule the app has, on this instrument's saved history, long and short
+  // apart (signalEngine.researchScan): only what passes is offered as a book.
+  const runFinder = async () => {
+    const symbol = genSymbol;
+    setFinder({ symbol, running: true });
+    try {
+      const rows = await researchScan(symbol, { onProgress: (done, total) => setFinder({ symbol, running: true, done, total }) });
+      setFinder(rows.length ? { symbol, rows } : { symbol, error: 'The bridge sent no history for this instrument.' });
+    } catch (err) {
+      setFinder({ symbol, error: String(err?.message ?? err) });
+    }
+  };
+  const found = finder?.rows && finder.symbol === genSymbol ? finder.rows : null;
+  const offers = found ? scanOffers(found) : [];
+  const signedR = (x) => `${x >= 0 ? '+' : ''}${x.toFixed(2)}`;
+  // With some 78 results a scan, the best reaches t 2 to 2.5 by luck alone (scanNote).
+  const evidence = (r) => (+r.t.toFixed(1) >= 3 && r.held.avgR > 0 ? 'strong' : +r.t.toFixed(1) >= 2 ? 'possible' : 'weak'); // on t as the table shows it
+  // The same rule, timeframe and side as a book already in the library.
+  const inLibrary = (r) => library.some((b) => b.pair === genSymbol && b.timeframes?.[0] === r.tf && b.setup === r.setup
+    && (b.directions ?? []).includes(r.side === 'LONG' ? 'bull' : 'bear'));
 
   return (
     <div className="page strat-page">
-      <p className="strat-lead rise">Bring your own strategy or let AI build one from live market analysis</p>
+      <p className="strat-lead rise">Bring your own strategy, or find the rules that have paid on a market's own history</p>
 
       <div className="seg-tabs rise">
         <button className={`seg-tab${tab === 'own' ? ' active' : ''}`} onClick={() => setTab('own')}>
           <FileText size={14} /> My Own Strategy
         </button>
         <button className={`seg-tab${tab === 'ai' ? ' active' : ''}`} onClick={() => setTab('ai')}>
-          <Brain size={14} /> AI Market Strategy
+          <Brain size={14} /> Market Strategy
         </button>
       </div>
 
@@ -778,33 +780,64 @@ export default function StrategiesPage() {
       ) : (
         <section className="panel strat-input rise" style={{ animationDelay: '60ms' }}>
           <div className="panel-head">
-            <span className="panel-title"><Brain size={14} /> Strategy Generator</span>
-            <span className="panel-sub">heuristic engine — no key required</span>
+            <span className="panel-title"><Brain size={14} /> Strategy Finder</span>
+            <span className="panel-sub">every rule, tested on this market's history — no key required</span>
           </div>
           <div className="gen-bar">
             <div className="field">
               <label>Instrument</label>
-              <select aria-label="Instrument" className="inp" value={genSymbol} onChange={(e) => { setAiSymbol(e.target.value); setSalt(1); }}>
+              <select aria-label="Instrument" className="inp" value={genSymbol} onChange={(e) => setAiSymbol(e.target.value)}>
                 {pairs.map((p) => <option key={p.symbol} value={p.symbol}>{p.symbol} · {p.group}</option>)}
               </select>
             </div>
-            <button className="btn ghost" onClick={() => setSalt((x) => x + 1)}>
-              <RefreshCw size={14} /> Regenerate
+            <button className="btn primary" disabled={!!finder?.running} onClick={runFinder}>
+              <FlaskConical size={14} /> {finder?.running ? `Testing… ${finder.done ?? 0}/${finder.total ?? ''}` : `Find what passes on ${genSymbol}`}
             </button>
-            <button className="btn ghost" onClick={savePlan}>
-              <Layers size={14} /> Save this plan
-            </button>
-            <button className={`btn ${autoSet.has(genSymbol) ? 'warn' : 'primary'}`} onClick={() => toggleAuto(genSymbol)}>
+            <button className={`btn ${autoSet.has(genSymbol) ? 'warn' : 'ghost'}`} onClick={() => toggleAuto(genSymbol)}
+              title="Separate from the finder: opens a paper trade from each AI signal on this instrument (Signals page).">
               <ShieldCheck size={14} />
-              {autoSet.has(genSymbol) ? 'Auto-trade ON — disarm' : 'Enable auto-trade'}
+              {autoSet.has(genSymbol) ? 'Signal auto-trade ON — switch off' : 'Auto-trade signals'}
             </button>
           </div>
-          {plan.levels && (
-            <div className="sig-levels">
-              <div><span>Entry zone</span><b>{plan.levels.entry}</b></div>
-              <div><span>Protective stop</span><b className="dn">{plan.levels.sl}</b></div>
-              <div><span>Profit target</span><b className="up">{plan.levels.tp}</b></div>
-            </div>
+          {!finder && (
+            <p className="ai-note">
+              Runs each rule the app knows on {genSymbol}, long and short apart, on 1H, 4H and daily bars over the longest history there is,
+              with spread, slippage, financing and the stop floor as live. Only results that pass the backtest gate are offered.
+            </p>
+          )}
+          {finder?.error && finder.symbol === genSymbol && <p className="ai-error"><AlertTriangle size={13} /> {finder.error}</p>}
+          {found && (
+            <>
+              <p className="ai-note">
+                {offers.length
+                  ? `${offers.length} of ${found.length} results pass on ${genSymbol}. Use one to save it as a book; Auto-trade on its card then runs the full backtest before it can trade.`
+                  : `Nothing passes on ${genSymbol}: ${found.length} results tested. The closest are shown, and are not offered as books.`}
+              </p>
+              <table className="ww-table">
+                <thead>
+                  <tr><th>Rule</th><th>TF</th><th>Side</th><th>Trades</th><th>Won</th><th>R a trade</th><th>t</th><th>Recent 30%</th><th>History</th><th>Evidence</th><th /></tr>
+                </thead>
+                <tbody>
+                  {(offers.length ? offers : found.filter((r) => r.count >= 30).slice(0, 3)).map((r) => (
+                    <tr key={`${r.tf}-${r.setup}-${r.side}`}>
+                      <td>{r.name}</td><td>{r.tf}</td><td>{r.side}</td><td>{r.count}</td>
+                      <td>{Math.round(r.winRate * 100)}%</td>
+                      <td className={r.avgR > 0 ? 'up' : 'dn'}>{signedR(r.avgR)}</td>
+                      <td>{r.t.toFixed(1)}</td>
+                      <td className={r.held.avgR > 0 ? 'up' : 'dn'}>{r.held.count ? `${signedR(r.held.avgR)} (${r.held.count})` : '—'}</td>
+                      <td>{r.days >= 730 ? `${(r.days / 365.25).toFixed(1)} y` : `${r.days} d`}</td>
+                      <td className={evidence(r) === 'strong' ? 'up' : ''} title="strong: t 3 or more and the recent 30% made money. possible: t 2 to 3, within reach of luck. weak: under 2.">{evidence(r)}</td>
+                      <td>{offers.length > 0 && (inLibrary(r) ? <span className="dim">in library</span> : (
+                        <button className="btn ghost xs" onClick={() => setDraft(normalizeStrategy(scanBook(genSymbol, r, found.length)))}>
+                          <Layers size={12} /> Use
+                        </button>
+                      ))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="ai-note">{scanNote(found)}</p>
+            </>
           )}
           {error && <p className="ai-error"><AlertTriangle size={13} /> {error}</p>}
         </section>
@@ -844,6 +877,115 @@ export default function StrategiesPage() {
             <button className="btn ghost sm" onClick={() => setDraft(null)}><X size={13} /> Discard</button>
           </div>
           <p className="draft-note">Nothing is saved or switched until you choose — your current setup stays exactly as it is.</p>
+        </section>
+      )}
+
+      <section className="panel strat-lib-panel rise" style={{ animationDelay: '75ms' }}>
+        <div className="panel-head">
+          <span className="panel-title"><FlaskConical size={14} /> Researched strategies</span>
+          <span className="panel-sub">tested on up to 19 years of saved history, after costs</span>
+          <button className="btn ghost sm" onClick={() => addResearched(RESEARCHED)} disabled={RESEARCHED.every((r) => library.some((b) => b.id === r.id))}>
+            <Plus size={13} /> Add all
+          </button>
+        </div>
+        <p className="draft-note">
+          22 rule families were tested on 47 instruments. These are the ones with something to show; nothing held up on FX.
+          “Supported” is evidence, not proof, and “unproven” means a forward test. Each must pass its own backtest here before it can be armed.
+        </p>
+        <div className="strat-lib">
+          {RESEARCHED.map((r) => {
+            const added = library.some((b) => b.id === r.id);
+            return (
+              <article key={r.id} className="strat-card">
+                <div className="strat-card-top">
+                  <span className={`origin-chip ${r.grade === 'supported' ? 'ai' : 'merged'}`}>{r.grade === 'supported' ? 'Supported' : 'Unproven'}</span>
+                </div>
+                <h3 className="strat-card-title">{r.book.title}</h3>
+                <div className="strat-card-meta">
+                  <b className="pair">{r.book.pair}</b>
+                  <span className="tfs">{r.book.timeframes[0]}</span>
+                  <span>{SETUP_LABEL[r.book.setup]}</span>
+                  <span>{OWN_EXIT[r.book.setup] ?? (r.book.chandelier ? 'trailing stop' : `R:R ${rrLabel(r.book.rr)}`)}</span>
+                  {r.book.holdWeekend && <span>held over the weekend</span>}
+                </div>
+                <p className="strat-card-sum">{r.book.entryRules[0]}</p>
+                <p className="strat-card-bt">{r.evidence}</p>
+                <button className="btn ghost sm" onClick={() => addResearched([r])} disabled={added}>
+                  {added ? 'In your library' : <><Plus size={13} /> Add to library</>}
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      {factory?.tested > 0 && (
+        <section className="panel rise">
+          <div className="panel-head">
+            <span className="panel-title"><FlaskConical size={14} /> Strategy factory</span>
+            <span className="panel-sub">{factory.tested} of {factory.cells ?? '?'} cells tested · {factory.candidates.length} candidates · updated {new Date(factory.updatedAt).toISOString().slice(0, 16).replace('T', ' ')} UTC</span>
+          </div>
+          <p className="draft-note">
+            Every setup on every instrument and timeframe with saved history, each way, backtested once with this page&apos;s costs. The court: {factory.court}.
+            With this many cells tried, about {factory.byLuck} would pass the t test by luck alone, so a candidate is not a strategy: its forward record
+            (trades since the day it was tested) decides, and nothing here is armed.
+          </p>
+          <div className="table-scroll">
+            <table className="watch">
+              <thead>
+                <tr><th>Candidate</th><th>Trades</th><th>Won</th><th>R a trade</th><th>t</th><th>Profit factor</th><th>Forward trades</th><th>Forward R</th><th>State</th></tr>
+              </thead>
+              <tbody>
+                {factory.candidates.map((c) => (
+                  <tr key={c.id}>
+                    <td>{c.id.split('|').join(' · ')}</td>
+                    <td>{c.n}</td>
+                    <td>{c.win != null ? `${Math.round(c.win * 100)}%` : '—'}</td>
+                    <td className="up">{c.avgR?.toFixed(2)}</td>
+                    <td>{c.t?.toFixed(1)}</td>
+                    <td>{c.pf ?? '—'}</td>
+                    <td>{c.fwd?.n ?? 0}</td>
+                    <td className={c.fwd?.n ? (c.fwd.sumR > 0 ? 'up' : 'dn') : ''}>{c.fwd?.n ? c.fwd.sumR.toFixed(1) : '—'}</td>
+                    <td>{c.status ?? 'forward'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {trial && (
+        <section className="panel rise">
+          <div className="panel-head">
+            <span className="panel-title"><FlaskConical size={14} /> Rules on trial</span>
+            <span className="panel-sub">from Reddit and YouTube, on the real market since {trial.since}; bars through {trial.through}</span>
+          </div>
+          <p className="draft-note">
+            Each rule runs as its author states it on every new day's 1-minute bars, with that minute's real spread. The rules were fixed on 2026-12-22,
+            the last day of their two-year backtest, so this is their record on days nobody had seen. R is the result in units of the risk taken,
+            after costs. Nothing here opens a position; a rule that holds up becomes a strategy you can arm.
+          </p>
+          <div className="table-scroll">
+            <table className="watch">
+              <thead>
+                <tr><th>Rule</th><th>Its author's claim</th><th>Backtest R</th><th>Trades</th><th>Won</th><th>R a trade</th><th>Total R</th></tr>
+              </thead>
+              <tbody>
+                {trial.rules.map((r) => (
+                  <tr key={r.id} title={r.rows.map((m) => `${m.market}: ${m.n} trades${m.n ? `, ${m.sumR}R` : ''}`).join(' · ')}>
+                    <td>{r.name}<span className="panel-sub"> · {r.source}</span></td>
+                    <td>{r.claim}</td>
+                    <td className={r.backtest?.avgR > 0 ? 'up' : 'dn'}>{r.backtest ? r.backtest.avgR.toFixed(2) : '—'}</td>
+                    <td>{r.n}</td>
+                    <td>{r.n ? `${r.win}%` : '—'}</td>
+                    <td className={r.n ? (r.avgR > 0 ? 'up' : 'dn') : ''}>{r.n ? r.avgR.toFixed(2) : '—'}</td>
+                    <td className={r.n ? (r.sumR > 0 ? 'up' : 'dn') : ''}>{r.n ? r.sumR.toFixed(1) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
 
@@ -1013,6 +1155,12 @@ export default function StrategiesPage() {
                 <option value="keltner">Keltner — closes outside the Keltner channel (EMA 20 ± 2 ATR)</option>
                 <option value="smc">Smart money (ICT / SMC) — sweep, structure shift, then a retrace into the fair value gap</option>
                 <option value="insidebar">Inside-bar breakout — close beyond the mother bar, with the 50 EMA</option>
+                <option value="donchian55">55-bar breakout (Turtle) — first close beyond the 55-bar channel</option>
+                <option value="emapull">EMA pullback — in a 50/200 EMA trend, a dip to the EMA 20 that closes back beyond it</option>
+                <option value="macd">MACD cross — signal-line cross on the trend's side of zero, with the 200-bar average</option>
+                <option value="squeeze">Bollinger squeeze — first close outside the bands after they narrow</option>
+                <option value="dip">Daily dip — long a close far under the 10-day high and low in its bar; out on the first close above the bar before's high</option>
+                <option value="sma50">Above the average — long the first close above the 50-bar average; out on the first close under it</option>
               </select>
               <label className="adx-check">
                 <input type="checkbox" checked={edit.adxFilter} disabled={edit.setup === 'reversal'}
@@ -1023,6 +1171,11 @@ export default function StrategiesPage() {
                 <input type="checkbox" checked={edit.chandelier}
                   onChange={(e) => setEdit({ ...edit, chandelier: e.target.checked })} />
                 Trail with a Chandelier exit (22, 3×ATR) instead of a fixed target
+              </label>
+              <label className="adx-check">
+                <input type="checkbox" checked={edit.holdWeekend}
+                  onChange={(e) => setEdit({ ...edit, holdWeekend: e.target.checked })} />
+                Hold over the weekend instead of closing on Friday (a Monday gap can fill past the stop)
               </label>
               <div className="tf-chips" role="group" aria-label="Sessions to enter in">
                 {SESSIONS.map(({ name }) => (
@@ -1116,7 +1269,7 @@ export default function StrategiesPage() {
               </>
             ) : (
               <p className="dim empty-strat">
-                Describe your strategy above and hit Analyze, or open the AI Market Strategy tab to generate one from live market analysis.
+                Describe your strategy above and hit Analyze, or open the Market Strategy tab to find the rules that pass on an instrument's history.
               </p>
             )}
           </div>

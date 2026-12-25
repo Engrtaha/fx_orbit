@@ -16,6 +16,7 @@ const NewsPage = lazy(() => import('./pages/NewsPage'));
 const StrategiesPage = lazy(() => import('./pages/StrategiesPage'));
 const PortfolioPage = lazy(() => import('./pages/PortfolioPage'));
 const SessionsPage = lazy(() => import('./pages/SessionsPage'));
+const TeamPage = lazy(() => import('./pages/TeamPage'));
 const TelegramPage = lazy(() => import('./pages/TelegramPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const ReplayPage = lazy(() => import('./pages/ReplayPage'));
@@ -27,6 +28,7 @@ import { shareOrders, syncTvFeed } from './data/tvClient';
 import { tickSignals, syncSignalOutcomes } from './data/signalEngine';
 import { startTradeSync } from './data/persistence';
 import { startNewsWatch } from './data/newsWatch';
+import { startTeamDesk } from './data/team';
 import { sendAlert } from './data/alerts';
 import { startDrawingSync } from './data/drawingSync';
 import { startWeeklyReview } from './data/weeklyReview';
@@ -41,6 +43,7 @@ const TITLES = {
   '/replay': { eyebrow: 'Practice', title: 'Bar Replay' },
   '/news': { eyebrow: 'Desk Feed', title: 'News Analysis' },
   '/strategies': { eyebrow: 'Systems', title: 'Trading Strategy' },
+  '/team': { eyebrow: 'Agents', title: 'Agent Team' },
   '/portfolio': { eyebrow: 'Account', title: 'Portfolio' },
   '/sessions': { eyebrow: 'Market Hours', title: 'Trading Sessions' },
   '/telegram': { eyebrow: 'Notifications', title: 'Telegram Bot' },
@@ -98,8 +101,10 @@ function startTrading() {
   const stopDrawingSync = startDrawingSync();
   const stopDrawingAlerts = startDrawingAlerts();
   const stopWeekly = startWeeklyReview(); // only the tab holding the engine lock sends it
+  const stopTeamDesk = startTeamDesk(); // approved plans of the agent team become paper trades here
   return () => {
     stopWeekly();
+    stopTeamDesk();
     stopDrawingSync();
     stopDrawingAlerts();
     engine.afterCandle = null;
@@ -212,6 +217,7 @@ function Layout() {
             <Route path="/replay" element={<ReplayPage />} />
             <Route path="/news" element={<NewsPage />} />
             <Route path="/strategies" element={<StrategiesPage />} />
+            <Route path="/team" element={<TeamPage />} />
             <Route path="/portfolio" element={<PortfolioPage />} />
             <Route path="/sessions" element={<SessionsPage />} />
             <Route path="/telegram" element={<TelegramPage />} />

@@ -10,7 +10,7 @@ import { fetchJson, BRIDGE_TIMEOUT_MS } from '../utils/http';
 import { clamp, num } from '../utils/fields';
 
 export const NEWS_PROVIDERS = [
-  { id: 'rss', label: 'RSS — FXStreet / ForexLive / Investing.com', hint: 'no key needed · headlines land within minutes' },
+  { id: 'rss', label: 'Wires and central banks — 24 feeds, no key', hint: 'FXStreet, investingLive, WSJ, FT, CNBC, Investing.com, ActionForex, eight central banks, three crypto desks' },
   { id: 'alphavantage', label: 'Alpha Vantage — macro headlines + sentiment', hint: 'free key at alphavantage.co/support/#api-key · 25 requests/day' },
   { id: 'finnhub', label: 'Finnhub — economic calendar + headlines', hint: 'free key at finnhub.io/dashboard' },
 ];
@@ -54,7 +54,8 @@ export async function fetchNewsFeed() {
   const settings = loadSettings();
   const token = (settings.newsApiKey || '').trim();
   const provider = settings.newsProvider || 'alphavantage';
-  const params = new URLSearchParams({ newsProvider: provider, sources: 'calendar,news' });
+  // 'social' (X and Reddit posts) is empty unless the bridge collects them (server/social.js).
+  const params = new URLSearchParams({ newsProvider: provider, sources: 'calendar,news,social' });
   if (provider === 'finnhub') params.set('category', settings.newsCategory || 'forex');
   // The key travels in a header, not the URL (URLs end up in logs and history),
   // and only to a provider that needs one: RSS is keyless.
@@ -78,7 +79,7 @@ export async function fetchNewsFeed() {
 // match is masked once found, so "Canadian dollar" is CAD and never also USD.
 const NAME_PATTERNS = [
   ['US100', /\b(?:nasdaq(?:\s*100)?|nq)\b/gi],
-  ['US500', /\b(?:s&p\s*500|s&p|spx)\b/gi],
+  ['US500', /\b(?:s&p\s*500|s&p(?!\s+global)|spx)\b/gi],
   ['US30', /\b(?:dow jones|dow)\b/gi],
   ['GER40', /\b(?:dax|ger40)\b/gi],
   ['UK100', /\b(?:ftse(?:\s*100)?)\b/gi],
@@ -93,7 +94,7 @@ const NAME_PATTERNS = [
   ['GBP', /\b(?:british pound|pound sterling|sterling|pound|cable|bank of england|boe|gilts?)\b/gi],
   ['JPY', /\b(?:japanese yen|yen|bank of japan|boj)\b/gi],
   ['EUR', /\b(?:euro area|eurozone|euro|ecb|lagarde)\b/gi],
-  ['USD', /\b(?:u\.?s\.? dollar|us dollar|dollar|greenback|federal reserve|fomc|fed|powell|treasur(?:y|ies))\b/gi],
+  ['USD', /\b(?:u\.?s\.? dollar|us dollar|dollar|greenback|federal reserve|fomc|fed|powell|(?:treasury|u\.?s\.?)\s+(?:bond\s+)?(?:\d+-year\s+)?yields?)\b/gi],
   ['XAU', /\b(?:gold|bullion)\b/gi],
   ['XAG', /\bsilver\b/gi],
   ['BTC', /\bbitcoin\b/gi],
@@ -153,10 +154,58 @@ function currenciesOf(item) {
 // What the item's tone is about: { symbol } for an instrument named outright,
 // { ccy } for a currency, {} when nothing is identifiable. Calendar releases are
 // about their country's currency by definition.
+// A data headline names its country, not its currency: "US retail sales 0.8% vs
+// 0.3% expected". The country stands for the currency only in such a headline;
+// "US stocks fall" says nothing about the dollar. US and UK must be capitals.
+const COUNTRY_CCY = [
+  ['USD', /\b(?:U\.?S\.?|United States)(?![a-z])/],
+  ['GBP', /\b(?:U\.?K\.?|United Kingdom|Britain)(?![a-z])/],
+  ['CAD', /\bCanad(?:a|ian)\b/i],
+  ['JPY', /\bJapan(?:ese)?\b/i],
+  ['AUD', /\bAustralian?\b/i],
+  ['NZD', /\bNew Zealand\b/i],
+  ['CHF', /\b(?:Swiss|Switzerland)\b/i],
+  ['EUR', /\b(?:Eurozone|Euro area|German[y]?|France|French|Ital(?:y|ian)|Spain|Spanish)\b/i],
+];
+const DATA_RE = /\b(?:CPI|PPI|GDP|PMI|PCE|inflation|retail sales|payrolls?|unemployment|jobless|jobs|employment|industrial production|manufacturing|trade balance|consumer (?:sentiment|confidence|spending)|housing starts|home sales|import prices?|import price index|business inventories|durable goods|factory orders|services sector|card spending)\b/i;
+
+// "0.8% MoM vs 0.3% estimate", "1.221M vs 1.305M": the figure a headline prints
+// against the one expected. +1 above, -1 below, 0 when equal or when there is
+// none; a comparison with the previous figure is not a surprise.
+const UNIT = '(%|[KMB]\\b|million|billion|trillion)?';
+const VS_RE = new RegExp(`([-+]?\\d[\\d,]*(?:\\.\\d+)?)\\s*${UNIT}\\s*(?:[myq]\\/[myq]|mom|yoy|qoq)?(?:\\s+(?:in|for)\\s+\\w+)?\\s*(?:vs\\.?|versus)\\s*([-+]?\\d[\\d,]*(?:\\.\\d+)?)\\s*${UNIT}\\s*(?:[myq]\\/[myq]|mom|yoy|qoq)?\\s*(\\w+)?`, 'i');
+const WORD_SCALE = { K: 1e3, M: 1e6, B: 1e9, MILLION: 1e6, BILLION: 1e9, TRILLION: 1e12 };
+export function printedSurprise(title) {
+  const m = VS_RE.exec(String(title ?? ''));
+  if (!m || /^(?:prior|previous|prev|last)$/i.test(m[5] ?? '')) return 0;
+  const value = (n, unit) => Number(n.replace(/,/g, '')) * (WORD_SCALE[String(unit ?? '').toUpperCase()] ?? 1);
+  const actual = value(m[1], m[2] ?? m[4]);
+  const expected = value(m[3], m[4] ?? m[2]);
+  return Number.isFinite(actual) && Number.isFinite(expected) ? Math.sign(actual - expected) : 0;
+}
+
+// The subject a headline's own title names, and where (an index into the title).
+// null when the title names none: the summary and the feed's tags mention
+// whatever the story touches, which is no guide to what its tone is about.
+export function titleSubject(item) {
+  const title = itemTitle(item ?? {});
+  const first = mentions(title)[0];
+  if (first) return { subject: first.symbol ? { symbol: first.symbol } : { ccy: first.ccy }, at: first.at - 1 };
+  if (!DATA_RE.test(title) && !VS_RE.test(title)) return null;
+  let best = null;
+  for (const [ccy, re] of COUNTRY_CCY) {
+    const m = re.exec(title);
+    if (m && (!best || m.index < best.at)) best = { subject: { ccy }, at: m.index };
+  }
+  return best;
+}
+
 export function subjectOf(item) {
   if (item?.subject && typeof item.subject === 'object') return item.subject;
   if (item?.feed === 'calendar' && item.currency) return { ccy: String(item.currency).toUpperCase() };
-  const first = mentions(itemTitle(item ?? {}))[0] ?? mentions(item?.summary ?? '')[0];
+  const named = titleSubject(item);
+  if (named) return named.subject;
+  const first = mentions(item?.summary ?? '')[0];
   if (first) return first.symbol ? { symbol: first.symbol } : { ccy: first.ccy };
   const tagged = item?.currency ?? item?.currencies?.[0];
   return tagged ? { ccy: String(tagged).toUpperCase() } : {};
@@ -226,8 +275,9 @@ const HIGH_KEYS = ['RATE', 'INTEREST', 'FOMC', 'CPI', 'INFLATION', 'NFP', 'JOBS'
 const MED_KEYS = ['RETAIL', 'PPI', 'PMI', 'MANUFACTURING', 'TRADE', 'HOUSING', 'CONSUMER', 'CONFIDENCE', 'AUCTION', 'EMPLOYMENT', 'INDUSTRIAL'];
 // Word-start keys; a trailing $ means the whole word, so ROSE is not Rosengren
 // (a Fed official), MISS is not missile and FELL is not fellow.
-const BULLISH_KEYS = ['BEAT', 'RAISE', 'HIGHER', 'STRONG', 'STRENGTH', 'SURGE', 'GROWTH', 'EXPANSION', 'HIKE', 'TIGHTEN', 'OPTIMISTIC', 'RECORD', 'UPGRADE', 'GAIN', 'ROBUST', 'SOAR', 'RALL', 'CLIMB', 'RISE', 'RISING', 'ROSE$', 'JUMP', 'HAWKISH', 'REBOUND', 'RECOVER'];
-const BEARISH_KEYS = ['MISS$', 'MISSES$', 'MISSED$', 'LOWER', 'WEAK', 'SLOW', 'CONTRACT', 'RECESSION', 'DOVISH', 'CUT', 'DOWNGRADE', 'FALL', 'FELL$', 'SLUMP', 'PLUNGE', 'TUMBLE', 'DROP', 'SLIDE', 'SLID$', 'SLIP', 'SINK', 'SANK$', 'DECLINE', 'RETREAT', 'SOFTER', 'EASE', 'EASING', 'SELLOFF', 'SELL-OFF', 'CRASH'];
+const BULLISH_KEYS = ['BEAT', 'RAISE', 'HIGHER', 'STRONG', 'STRENGTH', 'SURGE', 'GROWTH', 'EXPANSION', 'HIKE', 'TIGHTEN', 'OPTIMISTIC', 'RECORD', 'UPGRADE', 'GAIN', 'ROBUST', 'SOAR', 'RALL', 'CLIMB', 'RISE', 'RISING', 'ROSE$', 'JUMP', 'HAWKISH', 'REBOUND', 'RECOVER', 'ADVANC', 'WIN$', 'WINS$', 'WINNING', 'RAISING', 'UPSIDE', 'BEST$', 'OUTPERFORM'];
+const BEARISH_KEYS = ['MISS$', 'MISSES$', 'MISSED$', 'LOWER', 'WEAK', 'SLOW', 'CONTRACT', 'RECESSION', 'DOVISH', 'CUT', 'DOWNGRADE', 'FALL', 'FELL$', 'SLUMP', 'PLUNGE', 'TUMBLE', 'DROP', 'SLIDE', 'SLID$', 'SLIP', 'SINK', 'SANK$', 'DECLINE', 'RETREAT', 'SOFTER', 'EASE', 'EASING', 'SELLOFF', 'SELL-OFF', 'CRASH',
+  'DIP$', 'DIPS$', 'DIPPED$', 'DIPPING$', 'STRUGGL', 'VULNERAB', 'DEPRESS', 'DOWNSIDE', 'LOSING', 'LOSS$', 'LOSSES$', 'STUMBL', 'UNDERPERFORM', 'CORRECTION'];
 
 // Releases where a HIGHER print is bad for the currency. Scoring them like CPI
 // called a jump in unemployment or jobless claims bullish.
@@ -246,11 +296,16 @@ const wordIs = (word, keys) => keys.some((k) => (k.endsWith('$') ? word === k.sl
 
 // Words that turn the next few words around: "fails to rally", "halts slide",
 // "pares gains", "no rate cut". Not "ends" — "stocks end higher" is no negation.
-const NEGATORS = /^(?:NOT|NO|NEVER|FAILS?|FAILED|UNABLE|HALTS?|HALTED|PARES?|PARED|ERASES?|ERASED|SNAPS?|SNAPPED)$/;
+// STRUGGLES is bearish itself and turns what follows: "struggles to extend gains".
+const NEGATORS = /^(?:NOT|NO|NEVER|FAILS?|FAILED|UNABLE|HALTS?|HALTED|PARES?|PARED|ERASES?|ERASED|SNAPS?|SNAPPED|CAPS?|CAPPED|LIMITS?|LIMITED|TRIMS?|TRIMMED|STRUGGL\w*)$/;
 const NEGATION_REACH = 3;
 // Extremes read as one call: "18-month lows" is bearish, "record high" bullish —
 // RECORD alone would otherwise score "record low" as bullish.
-const EXTREME = '(?:RECORD|ALL-TIME|MULTI-YEAR|FRESH|NEW|\\d+-(?:DAY|WEEK|MONTH|YEAR))';
+const EXTREME = '(?:RECORD|ALL-TIME|MULTI-(?:WEEK|MONTH|YEAR)|FRESH|NEW|WEEKLY|MONTHLY|YEARLY|(?:\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN)-(?:DAY|WEEK|MONTH|YEAR))';
+// "edges up", "is down", "ticks back up": UP and DOWN alone are not tone words.
+const MOVES = '(?:EDG(?:E|ES|ED|ING)|TICK(?:S|ED|ING)?|INCH(?:ES|ED|ING)?|MOV(?:E|ES|ED|ING)|DRIFT(?:S|ED|ING)?|HEAD(?:S|ED|ING)?|TRAD(?:E|ES|ED|ING)|PUSH(?:ES|ED|ING)?|IS|ARE|WAS|ENDS?|ENDED|CLOS(?:E|ES|ED)|OPENS?|OPENED|TURNS?|TURNED|GOES|WENT)\\s+(?:BACK\\s+|FURTHER\\s+|SLIGHTLY\\s+)?';
+const UP_PHRASE = new RegExp(`\\b(?:${MOVES}UP|ATTRACTS?\\s+(?:\\w+\\s+)?(?:BIDS|BUYERS|DEMAND))\\b`, 'g');
+const DOWN_PHRASE = new RegExp(`\\b(?:${MOVES}DOWN|ATTRACTS?\\s+(?:\\w+\\s+)?SELLERS|UNDER\\s+PRESSURE)\\b`, 'g');
 const BULL_PHRASE = new RegExp(`\\b${EXTREME}\\s+HIGHS?\\b`, 'g');
 const BEAR_PHRASE = new RegExp(`\\b${EXTREME}\\s+LOWS?\\b`, 'g');
 
@@ -260,12 +315,14 @@ export function toneOf(text) {
   const words = String(text)
     .replace(BULL_PHRASE, ' ~BULL ')
     .replace(BEAR_PHRASE, ' ~BEAR ')
+    .replace(UP_PHRASE, ' ~BULL ')
+    .replace(DOWN_PHRASE, ' ~BEAR ')
     .split(/[^A-Z0-9~'-]+/)
     .filter(Boolean);
   let score = 0;
   let reach = -1;
   words.forEach((w, i) => {
-    if (NEGATORS.test(w)) { reach = i + NEGATION_REACH; return; }
+    if (NEGATORS.test(w)) { reach = i + NEGATION_REACH; if (w.startsWith('STRUGGL')) score -= 1; return; }
     let v = w === '~BULL' ? 1 : w === '~BEAR' ? -1 : wordIs(w, BULLISH_KEYS) ? 1 : wordIs(w, BEARISH_KEYS) ? -1 : 0;
     if (v && i <= reach) v = -v;
     score += v;
@@ -276,11 +333,31 @@ export function toneOf(text) {
 // The verb next to the subject carries its tone: in "Gold falls as dollar
 // strengthens" FALL is gold's and STRENGTH is the dollar's. The title is cut at
 // its first connective and the subject's clause scored on its own.
-const CLAUSE_BREAK = /\s(?:as|while|after|amid|despite|but|on|with|ahead of|before|since|because)\s|[,;:–—]|\s-\s/i;
+const CLAUSE_BREAK = /\s(?:as|while|after|amid|despite|but|on|with|ahead of|before|since|because|against|versus|vs\.?)\s|[,;:–—]|\s-\s/i;
 function headlineTone(title) {
   const lead = title.split(CLAUSE_BREAK)[0];
   const own = toneOf(lead);
   return own !== 0 ? own : toneOf(title);
+}
+
+// The tone of the clause that names the subject, and that clause. A label with
+// no tone of its own ("Sterling today:", "Silver Price Forecast:") hands over to
+// the clause after its colon. Nothing else is borrowed: the rest of the title
+// is about something else ("…as the dollar slips"), and reading it for the
+// subject called half of such headlines the wrong way.
+export function subjectTone(title, at) {
+  const clauses = [];
+  let start = 0;
+  for (const m of title.matchAll(new RegExp(CLAUSE_BREAK.source, 'gi'))) {
+    clauses.push({ start, text: title.slice(start, m.index), colon: m[0] === ':' });
+    start = m.index + m[0].length;
+  }
+  clauses.push({ start, text: title.slice(start), colon: false });
+  let k = clauses.findLastIndex((c) => c.start <= at);
+  if (k < 0) k = 0;
+  let tone = toneOf(clauses[k].text.toUpperCase());
+  if (tone === 0 && clauses[k].colon && clauses[k + 1]) { k += 1; tone = toneOf(clauses[k].text.toUpperCase()); }
+  return { tone, text: clauses[k].text };
 }
 
 // "4.2%", "215K", "-0.3", "1,250" → comparable numbers (same unit on both sides).
@@ -300,17 +377,28 @@ export function deskAnalysis(item) {
   const impact = item.impact ?? keywordImpact(`${title} ${blurb}`);
   const actual = figure(item.actual);
   const estimate = figure(item.estimate) ?? figure(item.previous);
-  const inverted = INVERTED.test(title);
+  const event = item.feed === 'calendar';
+  // A headline is read where it names its subject; one that names none in its
+  // title gets no read from its wording (titleSubject).
+  const named = event ? null : titleSubject(item);
+  const own = named ? subjectTone(itemTitle(item), named.at) : null;
+  const print = event ? 0 : printedSurprise(itemTitle(item));
+  // "Jobless claims fall" is good news, so an inverted release flips its
+  // wording too: the release named in the title for a calendar event or a
+  // printed figure, the subject's own clause for any other headline ("Euro
+  // gains as UK unemployment rises" is not an unemployment story about the euro).
+  const inverted = INVERTED.test(event || print ? title : (own?.text ?? '').toUpperCase());
   const sign = inverted ? -1 : 1;
   // Provider sentiment (Alpha Vantage scores headlines) leads the desk read.
   let score = item.sentiment === 'bullish' ? 2 : item.sentiment === 'bearish' ? -2 : 0;
   if (actual != null && estimate != null && actual !== estimate) score += sign * (actual > estimate ? 2 : -2);
-  // The headline carries the signal; long RSS summaries mention both sides, so
-  // they only tip the read when at least two of their words agree. "Jobless
-  // claims fall" is good news, so inverted releases flip their wording too.
-  score += sign * headlineTone(title);
-  const tone = toneOf(blurb);
-  if (Math.abs(tone) >= 2) score += sign * Math.sign(tone);
+  if (event) {
+    score += sign * headlineTone(title);
+    const tone = toneOf(blurb);
+    if (Math.abs(tone) >= 2) score += sign * Math.sign(tone);
+  } else if (named) {
+    score += sign * (2 * print + own.tone);
+  }
   // The bridge's optional FinBERT read (server/sentiment.js) only breaks a tie:
   // it knows a headline's tone, not which currency it is about.
   if (score === 0 && (item.modelSentiment === 'bullish' || item.modelSentiment === 'bearish')) {

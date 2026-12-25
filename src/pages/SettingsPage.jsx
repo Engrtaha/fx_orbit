@@ -165,6 +165,7 @@ export default function SettingsPage() {
 
   const provider = aiProviderOf(settings);
   const prov = AI_PROVIDERS[provider];
+  const baseLabel = provider === 'claudecode' ? 'Bridge URL' : provider === 'anthropic' ? 'Base URL' : 'Base URL (OpenAI-compatible)';
 
   // The provider pills, model pills and fields only edit this page's draft;
   // every other page reads what is SAVED. A passing "Test connection" on an
@@ -179,12 +180,15 @@ export default function SettingsPage() {
     const cur = settings.aiModel.trim();
     // Only swap the model when it's still the other provider's default — a
     // user-typed model is kept.
-    const keepModel = cur && cur !== AI_PROVIDERS[provider].model && cur !== 'gpt-4o-mini';
+    const keepModel = cur && cur !== prov.model && cur !== 'gpt-4o-mini' && !prov.models?.some((m) => m.model === cur);
+    // One key field serves every provider: never carry a key to the wrong company.
+    const wrongKey = AI_PROVIDERS[p].keyRequired && settings.aiApiKey.trim().startsWith('sk-ant-') !== (p === 'anthropic');
     setSettings({
       ...settings,
       aiProvider: p,
       aiBaseUrl: AI_PROVIDERS[p].base,
       aiModel: keepModel ? cur : AI_PROVIDERS[p].model,
+      aiApiKey: wrongKey ? '' : settings.aiApiKey,
     });
     setOllamaModels([]);
     setModelsHint(null);
@@ -234,7 +238,7 @@ export default function SettingsPage() {
       const model = settings.aiModel.trim() || prov.model;
       let why = provider === 'ollama'
         ? 'Is Ollama running with this model pulled?'
-        : `Check the base URL and API key. (${err.message})`;
+        : provider === 'claudecode' ? err.message : `Check the base URL and API key. (${err.message})`;
       if (provider === 'ollama') {
         // A daemon that is down and a model that is still downloading both show
         // up as a failure here — ask Ollama which one it is before reporting.
@@ -471,8 +475,8 @@ export default function SettingsPage() {
           <span className="panel-sub">{prov.label}</span>
         </div>
         <p className="section-desc">
-          Call a cloud OpenAI-compatible endpoint with your own API key, or run a local model
-          through Ollama — free and private, no key needed.
+          Use Claude through the Claude Code login on this machine, call Claude or a cloud OpenAI-compatible
+          endpoint with your own API key, or run a local model through Ollama — free and private, no key needed.
         </p>
         <div className="pills ai-provider-pills">
           {Object.entries(AI_PROVIDERS).map(([id, p]) => (
@@ -497,11 +501,16 @@ export default function SettingsPage() {
             {provider === 'ollama'
               ? 'Use any model you\'ve pulled with ollama. Default: '
                 + `${AI_PROVIDERS.ollama.model} — hit "Fetch installed models" to list what is on this machine.`
-              : 'Any OpenAI-compatible chat model id, e.g. gpt-4o-mini, deepseek-chat.'}
+              : provider === 'claudecode'
+                ? 'Any Claude model id your plan includes.'
+              : provider === 'anthropic'
+                ? 'Any current Claude model id. Get a key at platform.claude.com — it is billed per use, '
+                  + 'separately from a Claude subscription.'
+                : 'Any OpenAI-compatible chat model id, e.g. gpt-4o-mini, deepseek-chat.'}
           </span>
         </div>
 
-        {provider === 'ollama' && prov.models?.length > 0 && (
+        {prov.models?.length > 0 && (
           <div className="field">
             <label>Which model to use</label>
             <div className="pills model-pills">
@@ -541,7 +550,7 @@ export default function SettingsPage() {
               <input aria-label="AI API key"
                 className="inp"
                 type={showAiKey ? 'text' : 'password'}
-                placeholder="sk-xxxxxxxxxxxxxxxx"
+                placeholder={provider === 'anthropic' ? 'sk-ant-xxxxxxxxxxxxxxxx' : 'sk-xxxxxxxxxxxxxxxx'}
                 value={settings.aiApiKey}
                 onChange={setField('aiApiKey')}
               />
@@ -550,14 +559,19 @@ export default function SettingsPage() {
               </button>
             </div>
           </div>
+        ) : provider === 'claudecode' ? (
+          <span className="field-hint ok">
+            No API key: the bridge asks the <code>claude</code> command signed in on this machine. Questions go to Anthropic and
+            count against your Claude plan&apos;s usage limits, shared with Claude Code itself. For your own use only.
+          </span>
         ) : (
           <span className="field-hint ok">
             Runs locally via Ollama — no API key, requests never leave this machine. Start the server with <code>ollama serve</code>.
           </span>
         )}
         <div className="field">
-          <label>Base URL (OpenAI-compatible)</label>
-          <input aria-label="Base URL (OpenAI-compatible)" className="inp" placeholder={prov.base} value={settings.aiBaseUrl} onChange={setField('aiBaseUrl')} />
+          <label>{baseLabel}</label>
+          <input aria-label={baseLabel} className="inp" placeholder={prov.base} value={settings.aiBaseUrl} onChange={setField('aiBaseUrl')} />
         </div>
         <div className="btn-row">
           <button className="btn primary" onClick={saveAiModel}><Save size={14} /> Save AI Settings</button>
@@ -583,7 +597,7 @@ export default function SettingsPage() {
             ? (settings.aiApiKey
               ? 'News desk, strategies and screenshot analysis will call your model for real analysis. Keys stay in this browser only.'
               : 'Leave empty to keep the built-in simulated analysis engines.')
-            : 'News desk and strategy analysis will call your local model — no key needed.'}
+            : `News desk and strategy analysis will call ${provider === 'ollama' ? 'your local model' : 'Claude on your plan'} — no key needed.`}
         </span>
       </section>
 

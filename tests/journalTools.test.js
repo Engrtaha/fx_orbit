@@ -174,9 +174,47 @@ describe('MCP server', () => {
     expect((await handle({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '1999-01-01' } })).result.protocolVersion).toBe('2025-11-25');
     expect(await handle({ jsonrpc: '2.0', method: 'notifications/initialized' })).toBeNull();
     const names = (await handle({ jsonrpc: '2.0', id: 3, method: 'tools/list' })).result.tools.map((t) => t.name);
-    expect(names).toEqual(['journal_summary', 'breakdown', 'find_leaks', 'edge_score', 'list_trades', 'economic_calendar', 'market_context', 'day_journal']);
+    expect(names).toEqual(['journal_summary', 'breakdown', 'find_leaks', 'edge_score', 'list_trades', 'economic_calendar', 'market_context', 'price_history', 'history_coverage', 'team_decisions', 'desk_status', 'radar', 'team_run', 'chart_read', 'chart_draw', 'chart_clear', 'backtest', 'position_size', 'factory_status', 'paper_check', 'time_machine', 'day_journal']);
     expect((await handle({ jsonrpc: '2.0', id: 4, method: 'nope' })).error.code).toBe(-32601);
     expect((await call('place_order')).error.code).toBe(-32602);
+  });
+
+  it('asks the running app for the agent team, and says so when it is not running', async () => {
+    const asked = [];
+    const team = createHandler({}, undefined, undefined, async (path, body) => {
+      asked.push([path, body]);
+      return {
+        auto: { on: true }, running: { symbol: 'XAU/USD' }, lastError: null, memory: { enabled: true },
+        decisions: [
+          { id: 'TD-1', at: 0, symbol: 'XAU/USD', tf: '1H', action: 'BUY', sl: 1, tp: 3, taken: { tradeId: 'T-1' }, reports: [{ name: 'Technical analyst', text: 'up' }], cases: [] },
+          { id: 'TD-2', at: 0, symbol: 'EUR/USD', tf: '1H', action: 'WAIT', why: 'mixed', reports: [], cases: [] },
+        ],
+      };
+    });
+    const tool = async (name, args) => (await team({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result;
+    const out = JSON.parse((await tool('team_decisions', { symbol: 'xau/usd', reports: true })).content[0].text);
+    expect(out.decisions).toHaveLength(1);
+    expect(out.decisions[0]).toMatchObject({ id: 'TD-1', action: 'BUY', taken: { tradeId: 'T-1' }, reports: [{ member: 'Technical analyst', text: 'up' }] });
+    expect((await tool('team_run', { symbol: 'XAU/USD' })).content[0].text).toMatch(/started on XAU\/USD 1H/);
+    expect(asked.at(-1)).toEqual(['/api/team/run', { symbol: 'XAU/USD', tf: '1H' }]);
+
+    // The desk at a glance still answers from the journal with the app closed.
+    const closed = createHandler({
+      loadTrades: async () => [
+        { id: 'T-1', symbol: 'XAU/USD', side: 'BUY', status: 'open', source: 'Agent Team', entry: 100, sl: 98, tp: 104, openedAt: Date.now() },
+        { id: 'T-2', symbol: 'XAU/USD', side: 'BUY', status: 'closed', source: 'Agent Team', entry: 100, sl: 98, exit: 104, pnl: 40, openedAt: Date.now(), closedAt: Date.now() },
+      ],
+    }, undefined, undefined, async () => { throw new Error('FX Orbit is not running on this machine'); });
+    const desk = JSON.parse((await closed({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'desk_status', arguments: {} } })).result.content[0].text);
+    expect(desk.open).toHaveLength(1);
+    expect(desk.closedToday).toMatchObject({ trades: 1, pnl: 40, bySource: { 'Agent Team': { trades: 1, pnl: 40 } } });
+    expect(desk.agentTeam).toEqual({ closed: 1, won: 1, netR: 2 });
+    expect(desk.desk).toMatchObject({ running: false });
+
+    const off = createHandler({}, undefined, undefined, async () => { throw new Error('FX Orbit is not running on this machine'); });
+    const res = (await off({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'team_run', arguments: { symbol: 'XAU/USD' } } })).result;
+    expect(res).toMatchObject({ isError: true });
+    expect(res.content[0].text).toMatch(/not running/);
   });
 
   it('runs each tool on the journal', async () => {

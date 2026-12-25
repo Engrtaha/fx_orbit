@@ -141,6 +141,8 @@ const defaults = {
   chartLayers: ['trades', 'news', 'stacked', 'divergence', ...NEW_LAYERS],
   // 1 once layers added later (NEW_LAYERS) were switched on in an older saved set.
   chartLayersRev: 0,
+  // Which set of researched strategies this library has been given (strategyBook.withResearched).
+  researchedAdded: 0,
   // Clean chart: candles, volume, your drawings and orders only.
   chartClean: false,
   // The chart's EMA cross indicator and its two lengths (utils/emaCross.js).
@@ -372,6 +374,31 @@ export const AI_PROVIDERS = {
     model: 'gpt-4o-mini',
     keyRequired: true,
     vision: true,
+  },
+  // The bridge runs this machine's own `claude` command (server/claudeCode.js).
+  claudecode: {
+    label: 'Claude Code (my plan)',
+    base: 'http://localhost:5178',
+    model: 'claude-haiku-5-5',
+    keyRequired: false,
+    vision: true,
+    models: [
+      { model: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', note: 'Fastest, uses least of your plan' },
+      { model: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', note: 'Stronger, uses more' },
+      { model: 'claude-opus-5-6', label: 'Claude Opus 5.6', note: 'Strongest, uses most' },
+    ],
+  },
+  anthropic: {
+    label: 'Claude (API key)',
+    base: 'https://api.anthropic.com/v1',
+    model: 'claude-opus-5-6',
+    keyRequired: true,
+    vision: true,
+    models: [
+      { model: 'claude-opus-5-6', label: 'Claude Opus 5.6', note: 'Strongest of the three' },
+      { model: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', note: 'Half the price of Opus' },
+      { model: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', note: 'Cheapest' },
+    ],
   },
   ollama: {
     label: 'Ollama (local)',

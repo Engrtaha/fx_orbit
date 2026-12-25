@@ -8,7 +8,7 @@ seedStorage({
   activeStrategyData: { title: 'Legacy Dip Book', pair: 'US100', analysis: 'one paragraph', entryRules: ['buy dips'], riskRules: ['1.4x ATR stop'] },
 });
 const book = await import('../src/data/strategyBook.js');
-const { loadStrategies } = await import('../src/data/settings.js');
+const { loadStrategies, loadSettings, saveSettings, saveStrategies } = await import('../src/data/settings.js');
 
 const seed = (over = {}) => book.normalizeStrategy({
   title: 'Alpha Book', pair: 'US100',
@@ -46,6 +46,35 @@ describe('loadLibrary', () => {
     expect(first[0].title).toBe('Legacy Dip Book');
     expect(loadStrategies()).toHaveLength(1);
     expect(book.loadLibrary()).toHaveLength(1);
+  });
+
+  it('adds the researched books once, unarmed, after the user\'s own, and leaves a deleted one deleted', async () => {
+    const before = loadStrategies();
+    saveSettings({ researchedAdded: 0 });
+    const first = book.loadLibrary();
+    expect(first.map((b) => b.id)).toEqual([...before.map((b) => b.id), ...book.RESEARCHED.map((r) => r.id)]);
+    expect(first.filter((b) => b.origin === 'research').every((b) => !b.armed && !b.backtest)).toBe(true);
+    await Promise.resolve(); // the flag is saved after the call returns
+    expect(loadSettings().researchedAdded).toBe(book.RESEARCHED_VERSION);
+    saveStrategies(first.filter((b) => b.id !== 'r-xau-d20'));
+    expect(book.loadLibrary().some((b) => b.id === 'r-xau-d20')).toBe(false);
+    saveStrategies(before); // the tests below start from the library as it was
+  });
+
+  it('upgrades a version-1 library: new books, new rules for untouched copies, the user\'s own left alone', async () => {
+    const before = loadStrategies();
+    const old = (id, over = {}) => book.normalizeStrategy({ ...book.RESEARCHED.find((r) => r.id === id).book, id, chandelier: false, rr: 2.5, holdWeekend: false, ...over });
+    saveStrategies([old('r-xau-d55'), old('r-xau-d20', { armed: true }), { ...old('r-xau-d55-4h'), updatedAt: Date.now() + 5 }]);
+    saveSettings({ researchedAdded: 1 });
+    const lib = book.loadLibrary();
+    const get = (id) => lib.find((b) => b.id === id);
+    expect(get('r-xau-d55')).toMatchObject({ holdWeekend: true, chandelier: true, backtest: null }); // untouched: the new rule
+    expect(get('r-xau-d20')).toMatchObject({ holdWeekend: false, armed: true }); // armed: theirs
+    expect(get('r-xau-d55-4h').holdWeekend).toBe(false); // edited: theirs
+    expect(get('r-xau-pull-4h')).toMatchObject({ holdWeekend: true, armed: false }); // new in version 2
+    expect(lib.some((b) => b.id === 'r-btc-d55')).toBe(false); // deleted under version 1: stays deleted
+    await Promise.resolve();
+    saveStrategies(before);
   });
 });
 

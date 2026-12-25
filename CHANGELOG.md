@@ -4,6 +4,470 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-25 — Trial books and an hourly desk
+
+### Added
+
+- **Twelve trial books** (`strategyBook.js`, version 6, ids `t-*`): factory cells that
+  pass the Strategies page's backtest but not the factory's court (t 1.0 to 2.1 where
+  2.5 is asked). Four hourly books (USD/JPY Keltner long, gold SuperTrend long, EUR/USD
+  MACD short, GBP/USD squeeze short) and eight 4-hour crypto books. Armed to collect a
+  forward record, not because they are proven.
+- **A book can trade a fraction of the risk per trade** (`riskScale`,
+  `marketEngine.bookShare`): the trial books take a fifth and are left out of the split
+  between an instrument's other books, so arming one changes nobody else's size.
+- **Hourly entry review** for Hermes (`fxorbit-entry-hourly`, minute 5 of every hour,
+  every day): replaces the three weekday entry reviews, which are paused.
+
+### Changed
+
+- **The bridge holds an outside desk to one position at a time and two losses a day
+  (UTC)** (`server/team.js` `submit`, from the journal). Before, only the skill file said
+  so, and a fourth plan went out after two losses.
+- A plan on an instrument the trading window has not switched on is reported as
+  refused; it used to wait unopened with no message (`src/data/team.js`).
+- `fxorbit-chart-desk`: one plan a wake-up; markets that move together count as one
+  idea; crypto only while the other markets are shut.
+
+### Measured
+
+- Claude Code's desk: 4 paper trades on 24 and 25 December, 0 won, -4.3R (three crypto
+  shorts into a rally, one breakout long).
+
+## 2026-12-24 — Chart desk for Claude (MCP)
+
+### Added
+
+- **Claude can read and mark up FX Orbit's chart.** Five tools on the MCP server
+  (`server/mcp.js`), after the workflows of a "Claude + TradingView" course (market
+  structure, key levels, indicator confluence, multi-timeframe read, a rule tested,
+  position size and plan), on FX Orbit's own bars instead of a TradingView bridge:
+  `chart_read` (swing structure, BOS/CHOCH, key levels, SMA/RSI/MACD/ATR per
+  timeframe; `src/utils/chartRead.js`), `chart_draw` and `chart_clear` (levels and
+  marks on the app's chart through the drawings archive; its own ids only),
+  `backtest` (the app's backtest and costs for a named setup: US500 daily dip gives
+  the Strategies page's 240 trades, +0.11R, profit factor 1.42) and `position_size`.
+  No tool opens a trade.
+- **Skill `fxorbit-chart-desk`** (`hermes/skills/`): the six workflows and the
+  pre-trade checklist, for Claude Code and Hermes; a weekday morning-plan job for
+  Hermes (levels drawn, a plan note in the vault, no orders).
+- **Paper orders from Claude Code.** With `FXORBIT_PAPER_ORDERS=1` the MCP server
+  offers `propose_trade`. The bridge gates the plan like the agent team's
+  (`server/team.js` `submit`: stop 0.3 to 5 ATR, reward at least 1x, six a day) and
+  the engine window opens it on the paper account with the engine's limits; source
+  `Claude Code`. Off by default; no brokerage route.
+- **Scheduled entry reviews (Hermes).** After a video of an AI running a trading
+  challenge on scheduled wake-ups: three weekday jobs (London open, mid-London, New
+  York open) read the morning plan and the last handoff, reconcile with the desk, send
+  at most two paper plans through `propose_trade`, and leave a handoff note in the
+  vault. Hermes' server entry sets `FXORBIT_PAPER_ORDERS`; `hermes/SOUL.md` names the
+  one exception to "never trades". Paper account only.
+- **Strategy factory** (`server/factory.js`, `npm run factory`), after a video of a
+  "quant floor" run on Hermes (research, engineer, backtest court, forward test, edge
+  decay). Here the grinding is code, not a model: 3,042 cells (setup x instrument x
+  timeframe x direction) backtested once with the app's costs, judged by a fixed court,
+  candidates tracked on their forward record with a decay state. First run: 7
+  candidates against about 12 expected by luck (first reported as 12 against 14: four
+  were USD/TRY cells with the carry left out, one a long-only setup counted twice; an
+  instrument without a financing rate can no longer pass).
+- **Day trader** (from github.com/jakeschincariol/day-trader-skill): MCP `time_machine`
+  (seeded replays of the rest of a plan's session from the instrument's own bars, with
+  a verdict), `holdMinutes` on `propose_trade` (a flat-by the engine enforces), the
+  skill `fxorbit-day-trader`, and the pack's opening-range breakout in the forward test
+  (two years: US100 +0.09R, US500 +0.10R, all seven markets together -0.21R; not armed).
+- **Three hourly books on trial**: the factory's hourly candidates (USD/JPY SuperTrend long, gold MACD, USD/JPY 50-bar average long) are researched books (`strategyBook.js`, version 5), so the engine paper-trades them. 7 cells passed where about 12 would by luck: on trial, not found edges.
+- **Paper check** (MCP `paper_check`, `server/paperCheck.js`): the armed books' trades
+  on the saved bars since each was armed, matched one by one to the journal. The
+  trading window now reports its armed books, and whether the engine trades each, to
+  the bridge (`POST /api/team/armed`). Strategies page panel, MCP
+  `factory_status`, bridge `/api/factory`, nightly Hermes job without a model.
+- **Setup `sma50`** (close crosses above the 50-bar average, out on a close under
+  it): the course's rule, tested (rules.js, tenth study) and added to the forward test.
+
+## 2026-12-24 — Market Strategy finder
+
+### Changed
+
+- **Strategies → AI Market Strategy is now Market Strategy, a finder.** The old
+  tab drew its plan at random (style name, EMA length, stop and target
+  multiples; only the direction came from the market), and the saved book did
+  not trade the numbers it showed. Six of its plans, saved and backtested in
+  the app on two years of 15-minute bars, all failed: EUR/USD -0.25R a trade
+  (1,092 trades), gold -0.08R, GBP/USD -0.18R, USD/JPY -0.32R, silver -0.41R,
+  and Bitcoin -0.12R on five weeks. The finder runs every rule the app has on
+  the instrument (1H, 4H, daily; long and short apart; 78 results), offers
+  only what passes the backtest gate, and saves a pick as a book on exactly
+  that rule, timeframe and side. Checked in the app: gold 10 of 78 pass,
+  EUR/USD 5, USD/JPY 9, Bitcoin 8; the top pick of each then passed the page's
+  full backtest (gold daily reversal long +0.27R over 70 trades; EUR/USD 1H
+  MACD short +0.19R over 211; USD/JPY 1H SuperTrend long +0.21R over 326;
+  Bitcoin daily Keltner long +0.70R over 54).
+- Passing is not proof. Rows are labelled strong, possible or weak by t, the
+  78 results count as trials in the book's deflated Sharpe (EUR/USD's top pick
+  scores 0.26, the other three 0.65 to 0.77), and a rule already in the
+  library is marked, not offered again.
+- The tab's *Enable auto-trade* button never traded the plan: it switches on
+  auto-trading of AI signals for the instrument. It now says so.
+
+## 2026-12-24 — Seven more ready-made books
+
+### Added
+
+- **Seven books on the Strategies page**, graded unproven, each trading long and
+  short with a 1:2.5 target: USD/JPY SuperTrend 4H, USD/JPY smart money 4H,
+  Bitcoin EMA cross 1D, Bitcoin inside bar 4H, Solana EMA cross 1D, Solana
+  Keltner 4H, Solana inside bar 1D. A library from before gets them once, unarmed.
+  Measured with the page's own costs (`rules.js`, ninth study):
+
+  | Book | Trades | Years | R a trade | t | R a year |
+  |---|---|---|---|---|---|
+  | USD/JPY SuperTrend 4H | 263 | 8 | +0.11 | 2.3 | 3.7 |
+  | USD/JPY smart money 4H | 99 | 8 | +0.13 | 1.3 | 1.6 |
+  | Bitcoin EMA cross 1D | 90 | 12 | +0.29 | 1.6 | 2.2 |
+  | Bitcoin inside bar 4H | 96 | 2.3 | +0.17 | 1.0 | 6.9 |
+  | Solana EMA cross 1D | 44 | 5.5 | +0.29 | 1.1 | 2.3 |
+  | Solana Keltner 4H | 67 | 2.3 | +0.26 | 1.3 | 7.7 |
+  | Solana inside bar 1D | 38 | 5.5 | +0.42 | 1.5 | 2.9 |
+
+  All pass the gate; none reaches the bar for "supported" (t 2.5). The Bitcoin
+  inside bar lost 0.05R a trade over 309 trades on Dukascopy's 7 years with its
+  recorded spread. Long only, short only, a 1:1.5 target and a trailing stop
+  were run beside each and change nothing worth keeping.
+
+### Changed
+
+- **Each armed book holds its own position.** The books of an instrument used to
+  share one position, so the first to signal locked the others out. Replayed
+  together on their common history, the 14 armed books lost these shares of
+  their trades to that rule: gold 55-day breakout 93% (1 of 14 kept), gold 4H
+  breakout 82%, gold 20-day breakout 65%, gold 4H pullback 56%, gold 1H
+  pullback 48%, Solana books 34 to 50%, USD/JPY smart money 38%. Now only a
+  book's own open trade, or a position that is not a book's (manual, signal,
+  agent team), keeps it out, and two books may hold opposite sides.
+- **The armed books of an instrument split the risk per trade** between them, so
+  an instrument carries one trade's risk however many books trade it, and the
+  same-currency limit counts an instrument once. R is unchanged by size.
+- **The radar asks the team at 55 or more** (was 60). Measured first: scores of
+  55 to 59 were followed by -0.07 ATR over 24 hours (1,916 readings, t -0.7)
+  against +0.25 at 60 or more, but 50 to 54 made +0.12 and, on the four
+  instruments the team trades, 60 or more made +0.06 (t 0.3). The score does not
+  sort outcomes; the threshold sets the pace: about 59 asks a week instead of
+  31 (roughly 470 Claude questions instead of 250).
+- Not changed: the daily loss limit is shared by everything. Over the 1.7 years
+  all six markets have bars for, no day lost the 4R that reaches it at 0.5% a
+  trade (worst day -3.2R, closed trades only).
+
+## 2026-12-23 — Agent team
+
+### Added
+
+- **Agent Team page** (`server/team.js`): four analysts, a bull and a bear, a
+  trader and a risk manager decide BUY, SELL or WAIT for one instrument, each as
+  one question to Claude on this machine's own login. Indicators are worked out
+  in code, and a plan passes only with a stop 0.3 to 5 ATR away on the right side
+  and a reward of at least 1x the risk; a veto or an unreadable approval waits.
+- **Paper trades from approved plans** (source `Agent Team`), opened by the
+  window that holds the live feed through `engine.openTrade`, so the risk per
+  trade, daily loss limit, one trade per instrument and news pause apply. A plan
+  for an instrument an armed strategy book trades is refused, so the team cannot
+  take fills from that book's forward test. Off
+  until switched on; so is the schedule that asks the team every 15 minutes to
+  24 hours from the bridge.
+- **Context Nest memory** (`FXORBIT_NEST`): each decision is a published note in
+  the vault; published `#lesson` notes are given to the trader.
+- **Radar** (`radarScore`, `GET /api/team/radar`): scores instruments 0 to 100 on
+  1H bars alone (4H trend, hourly swings, RSI pullback, momentum, in ATR), after
+  the technical pillar of Chris0x88/hyperliquid-agent. In radar mode the schedule
+  scans its instruments and asks the team only about the best one at 60 or more.
+  On saved 1H history (16 instruments, one reading a day, before costs) the next
+  24 hours averaged +0.25 ATR in the radar's direction at 60 or more (1,674
+  readings, t 2.4) against +0.03 under 40 (7,591, t 0.6): a weak screen, not a
+  signal. `node scripts/radar-check.mjs` repeats the measurement.
+- **MCP tools `team_run`, `team_decisions`, `desk_status` and `radar`**, and
+  `hermes/` (persona, two skills, config snippet, setup steps) to run a Hermes
+  agent as the desk's outside operator: a desk check every two hours and a
+  nightly review that writes lessons for approval. It has no tool that trades.
+
+Not measured: the team has no closed trades, so nothing is known about its results.
+
+## 2026-12-23 — Rules from Reddit and YouTube, tested; one kept
+
+### Added
+
+- **Daily dip setup** (`dip`), from a rule posted on Reddit: long a daily close
+  more than 2.5 average daily ranges under the 10-day high and in the bottom
+  30% of its own bar; stop 2 ATR; out at the first close above the day before's
+  high. Two ready-made books, *US500 daily dip* and *US100 daily dip*, graded
+  unproven: +0.11R a trade over 240 trades in 19 years (t 2.3) and +0.16R over
+  112 trades since 2017 (t 2.7), after costs and financing. They buy the same
+  days: one bet. The post's 75% win rate holds (76% here without a stop).
+- **A setup can name its own exit** (`rules.SETUP_EXITS`). The backtest closes
+  such a trade at that bar's close and gives it no target; live trading closes
+  it at the market when the bar is seen (`Rule Exit`), also for a close the
+  app was not running for.
+
+- **Rules on trial**: every rule from Reddit and YouTube that was coded keeps
+  running on the real market's new 1-minute bars from 2026-12-23 on, and the
+  Strategies page shows its record beside its author's claim and its backtest
+  (`server/rulesTrial.js`, `/api/rules-trial`, `FXORBIT_RULES_TRIAL`).
+
+### Tested, not added
+
+Written up in `src/data/rules.js` (the seventh study). On 1-minute bars with
+each bar's real spread, two years:
+
+- Opening-range breakout with a 1-minute fair value gap (five Reddit posts):
+  US100 0.00 to -0.09R a trade over 511 to 1,016 trades; 42% won against the
+  60% one post reports. Worse on US500, US30 and gold.
+- Gold, first inverted gap of the Asian session (67% wins claimed): 53%, -0.08R.
+- Craig Percoco's 9:30 open strategy from YouTube (structure break, limit at
+  the gap's midpoint, break-even, 1:4; 36% wins in his own 303-trade test):
+  14 to 18% won; about zero before costs, -0.13R (US100) to -0.67R (Bitcoin)
+  after. His other exit (half off at 1:2, the rest trailed) does the same.
+  His pre-market range scalp (three averaged-down limit orders for a small
+  target; 39 wins in 41 in his hand-tested week): 64 to 82% won where 83% is
+  needed, -0.08R to -0.93R a trade, negative before costs too. His older
+  scale-in grid and his "first 5-minute gap, out on RSI" rule: no edge on six
+  markets (one run of thirty reached t 2.0).
+- A Bitcoin daily trend rule from Reddit: no better than the 55-day breakout
+  the playbook already trades there.
+- Ten other published daily dip rules for stock indices (RSI(2), three lower
+  closes, 7-day low, bar strength, Bollinger band, a 200-day filter), the
+  eighth study: none adds trades with an edge that the daily dip book does
+  not already take on both US500 and US100.
+
+### Hermes
+
+- `hermes/skills/fxorbit-research`: how an outside agent turns a video, a
+  Reddit post or an X thread into a tested rule and records the result in
+  Context Nest. For video it uses the `watch` skill of
+  bradautomates/claude-video, installed beside it (not in this repo).
+
+## 2026-12-23 — X and Reddit posts on the desk
+
+### Added
+
+- **Social feed** (`server/social.js`, off until `.env` names the scrapers). The
+  bridge pulls five X accounts every 10 minutes and four subreddits every 20,
+  as separate processes without its keys, and archives the posts with the
+  headlines. The News page lists them with a `SOCIAL` chip.
+- **Social bias**, recorded with each trade apart from the news bias, a
+  *Social alignment* grouping on History, and `news.social` in a signal's
+  review. It is recorded, not traded on: the one test run (r/Gold activity
+  against the next XAU/USD daily bar, 232 bars) found no effect.
+
+### Changed
+
+- The news archive keeps 50,000 items, up from 5,000.
+
+## 2026-12-23 — Strategies can hold over the weekend
+
+#### A second search, nothing added
+
+Run after the above to look for more: stop size (0.5 to 1.5 times) across 23
+gold and coin cases, coins on 4H, a 200-day trend filter on 4H and 1H entries
+(15 markets, 6 setups) and hour-of-day drift on 1H. Nothing new holds. One
+result looked large and is not real: FX rises at 22:00 UTC (EUR/GBP t 14),
+because the bars are bid prices and the spread opens to 5 pips at the
+rollover; paying that spread leaves a loss of 3.3 pips a trade. Notes are in
+`src/data/rules.js` (the fourth study).
+
+### New markets tested, none added
+
+Oil, natural gas, copper, platinum, palladium, bonds, grains and softs: 20
+markets, daily futures bars 2007 to 2026 with contract rolls removed, retail
+CFD costs. The trend rules that work on gold do not work there: the best,
+the 55-day breakout long with a trailing stop, made +0.09R a trade over 858
+trades (t 1.6) and +0.02R in the first half of the history. Energy alone
+looked better (+0.23R, t 2.4) and did not last. Notes: the fifth study in
+`src/data/rules.js`.
+
+### YouTube strategies tested, none added
+
+The 65 most viewed videos from 35 searches on trading strategies; 33
+transcripts read, 20 rules coded as stated and run with costs on 2 to 19
+years of bars. None holds: the best is within 0.04R of zero. Win rates the
+videos claim (56%, 62%, 60%, 44%) measured 36%, 43%, 34% and 33% on the same
+market and timeframe. Notes: the sixth study in `src/data/rules.js`.
+
+## Why
+
+Every FX, metal and index trade was closed on Friday. For a daily trend rule
+that is most of the trade: 143 of the gold 55-day breakout's 153 backtest
+trades ended at a Friday close, 9 at the stop and 1 at the target.
+
+### Changed
+
+- **A strategy can hold over the weekend** (a checkbox in its editor). The
+  backtest then keeps the trade through the gap, and a stop the Monday open has
+  gapped past fills at that open, in the backtest and live. A pass recorded
+  without the hold does not cover the book with it.
+- **Index financing is charged**: a long pays the index currency's rate plus
+  the markup each night, a short earns the rate less the markup. It was zero,
+  which made holding an index for weeks look free.
+- **Ready-made strategies**: the gold 55-day and 20-day breakouts hold over the
+  weekend with a trailing stop, the gold 4H 55-bar breakout holds with its 1:2.5
+  target, and a gold 4H EMA pullback is added (unproven). A library that already
+  has them gets the new rule for a copy never armed or edited; an armed or
+  edited copy stays as it is. The 20-day breakout's stop line said 1.5 ATR; the
+  rule trades 2 ATR and the line now says so.
+
+### Measured (the app's backtest, all costs, saved history)
+
+| | Before | After |
+|---|---|---|
+| R a year, each book over its own history, summed | 39.5 | 57.8 |
+| All books together, last 5 years, R a year | 43.8 | 68.5 |
+| The same, worst drawdown | 30.9R | 24.6R |
+| The same, last 18 months, R a year | 38.5 | 66.5 |
+| Books passing the gate | 9 of 11 | 10 of 12 |
+
+1.45 times the R a year, not 100. Nine of the twelve books are long gold or
+long coins: three bets, not twelve.
+
+### Tested and not added
+
+- Long US indices on daily bars held for weeks: +0.3R to +0.7R a trade before
+  financing, +0.2R to +0.4R after (t under 2), the same as always being long.
+- Long USD against the lira, rand and peso: t 5 in the backtest because the
+  interest that position pays is not modelled. Not an edge.
+- FX majors and crosses with the hold, and every rule on 1H: nothing.
+- Holding the gold 1H pullback, the gold dip reversal and the index MACD shorts
+  over the weekend: no better, or a deeper drawdown for the same return.
+
+## 2026-12-23 — Wider news, released figures, news in the signal review
+
+### Changed
+
+- **Keyless headlines come from 24 feeds**, not 4: FXStreet (news and
+  analysis), investingLive (ForexLive's new name; news and central banks),
+  ActionForex, Investing.com (FX, economy, commodities, crypto), CNBC, WSJ
+  Markets, FT Markets, the Fed, ECB, Bank of England, Bank of Japan, SNB, Bank
+  of Canada, RBA, RBNZ, Cointelegraph, The Block and Decrypt. Each answered
+  with dated items when added. A central bank's release is tagged with its
+  currency when the title names none; bitcoin, ether, solana and XRP are
+  tagged; a feed gets 8 seconds, and items older than three days are dropped.
+- **The calendar shows the released figure.** ForexFactory's file has forecast
+  and previous only, so no release could be read as a beat or a miss. The
+  actual now comes from Myfxbook's public feed and is copied onto the matching
+  ForexFactory event (same currency and minute, a figure in common). A release
+  is read again when its figure prints.
+- **A signal carries the news about its instrument**: high-impact releases due
+  within two bars (one to six hours) and how the last six hours of headlines
+  read for it. The card shows it, and the model that reviews a proposal gets it
+  and may turn the trade down for a release due within a bar or high-impact
+  news against it. It still cannot open or flip a trade.
+
+- **The headline reader reads the subject's own clause.** It used to fall back
+  on the whole title ("Euro dips on French turmoil, US dollar lifted" read
+  bullish euro), took its subject from the summary when the title named none,
+  and missed data headlines ("US retail sales 0.8% vs 0.3% expected"). Now: the
+  clause that names the subject, a label handing over to the clause after its
+  colon, the printed figure against the expected one, a country standing for
+  its currency in a data headline only. On 98 archived headlines labelled by
+  hand before the test, right went from 71% to 89%, the calls it makes from
+  65% right to 87%, clear headlines caught from 58% to 80%.
+
+### Measured: a headline read does not say where price goes next
+
+- 1,156 archived headlines (28 Sep to 23 Dec) against the saved 15-minute
+  bars, one instrument per headline. The read agrees with the move of the four
+  hours BEFORE the headline 68% of the time (61% with the old reader), and with
+  the next hour 48% and the next four hours 53% (t 0.0 and 1.0). Headlines
+  report moves; they do not lead them. The news bias stays recorded with each
+  trade and is not an entry rule.
+
+### Tested and not added
+
+- Macro filters on the playbook rule: gold's 55-day breakout only when the 10-year
+  real yield, or the broad dollar, is below its 50-day average, or when
+  speculators' net long (CFTC) is under its 3-year 80th percentile; the coins'
+  only when Fear & Greed is under 80. None separated winners from losers (gap t
+  between -1.2 and +0.9 on 153 and 97 trades), so none is in the app.
+- FXStreet's calendar API answers only to requests that claim to come from its
+  own site, Trading Economics has closed its guest key, and the free news APIs
+  with keys (Marketaux: 3 articles a request) add little to the feeds above.
+
+## 2026-12-23 — Trade Signals rebuilt on tested rules
+
+### Why
+
+The journal's 100 closed Trade Signals won 16% and lost 0.56R a trade. The
+signal ignored the timeframe picked (it scored the 1-minute RSI and a 10-minute
+price change), put stops a few hundredths of a percent away with 4.5R targets,
+and opened the next signal the moment one closed: 41 of the 48 opened within
+two minutes of a stop were stopped again.
+
+### The study behind it
+
+Every setup, the desk's read and four more rules (55-bar breakout, time-series
+momentum, RSI(2) pullback, Bollinger fade), three exits each, long and short
+apart, on 16 instruments: Dukascopy's 2 years of 15m, 5 of 1H and 8 of 4H bars
+with recorded spreads, and daily bars back to 2007. Each history was cut in
+three by time to see what lasts. Costs as live.
+
+- FX (8 pairs): nothing works. Every rule loses after costs on every timeframe.
+- 15m and 1H, any market: every rule loses (pooled t down to -12).
+- Shorting gold or the US indices loses with every trend rule.
+- Trend rules long on US indices, 4H: made money for six years, lost in the
+  held-out last two. Not kept.
+- Holds: daily channel breakouts, long only, on gold (55-bar: 153 trades in 19
+  years, +0.13R each, t 2.6, up in 15 of 20 years) and on BTC, ETH and SOL
+  (100 trades, +0.50R, t 2.8; few trades, and the coins move together). Support,
+  not proof: about
+  1,300 pooled results were looked at.
+
+The full findings are in `src/data/rules.js`, above `PLAYBOOK`.
+
+### Changed
+
+- **Playbook.** With no strategy picked, the desk trades the rule the study
+  supports for the instrument and timeframe (`rules.PLAYBOOK`: the 55-day
+  breakout, long only, on XAU/USD, BTC/USD, ETH/USD and SOL/USD daily). Anywhere
+  else it says no tested rule has an edge there, and its read is practice.
+- **My Strategy trades the strategy's own setup** (EMA cross, 20-bar breakout,
+  SuperTrend, Keltner, smart money, inside bar, reversal, 55-bar breakout), its
+  directions and sessions, so the signal and its record are the rule the
+  Strategies page backtests. A trigger price has moved away from is not chased.
+- **New setup: 55-bar breakout (Turtle)** on the Strategies page.
+- **Market research** on Trade Signals: tests every rule on the picked
+  instrument, long and short apart, over the longest history there is, and
+  lists them best first with the recent 30% beside each.
+- **Track records use the deep history** (years, not TradingView's 5,000 bars
+  alone), with financing, and report the most recent 30% apart.
+- Stops come from the signal's own timeframe (ATR or the setup's level); a
+  trade whose spread and slippage exceed 15% of its risk is refused.
+- The AI model reviews the rules' proposal and can only turn it down. No model
+  call is made for a WAIT.
+- After a stop or target the pair is read again when the next bar closes. Two
+  stops in a row on a pair end the day (UTC) for it.
+- The invented confidence figure is gone; the record replaces it, and a rule
+  that clearly loses on an instrument and timeframe is not traded there.
+- **Auto-trade acts only on the playbook** (daily bars, once per bar). On any
+  other instrument it opens nothing and says so when switched on.
+- **Second study, three more setups, ready-made strategies.** Eight more rule
+  families were tested on the saved history (47 instruments on daily bars, 16
+  on 4H and 1H). Five were rejected (RSI(2) dip, bar strength, three closes
+  down, turn of the month, 200-bar cross); FX failed again on 23 more pairs.
+  Kept as setups on the Strategies page: **EMA pullback**, **MACD cross** and
+  **Bollinger squeeze**. A **Researched strategies** panel there lists eleven
+  ready-made books with their evidence and a grade, added to the library with
+  a click: six "supported" (gold daily: 55-day breakout, 20-day breakout, dip
+  reversal; BTC, ETH, SOL: 55-day breakout) and five "unproven" (gold EMA
+  pullback 1H, gold 55-bar 4H, US100 and US500 MACD short 4H, BTC squeeze
+  short). Each still has to pass its own backtest before it can be armed. The
+  findings are in `src/data/rules.js`.
+- **Today's board** on Trade Signals: for each researched strategy, whether its
+  rule fired on the last closed bar, when it last did, and for a breakout the
+  close it is waiting for. Read from the saved history; it places nothing.
+- **The researched strategies are added to the library once**, unarmed, after
+  the user's own (`settings.researchedAdded`). One deleted later stays deleted.
+- **Price history is saved** in `data/history.db` (local, not committed): 15m,
+  1H, 4H and 1D bars for 16 instruments, updated hourly by the bridge and with
+  `npm run history`. Backtests, track records and the research scan read it,
+  and Claude Code can read it through the MCP server (`price_history`,
+  `history_coverage`). The MCP server still cannot place an order.
+
 ## 2026-12-17 — A smaller shared file, a backup per sync
 
 ### Changed

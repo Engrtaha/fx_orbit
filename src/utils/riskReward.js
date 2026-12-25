@@ -45,7 +45,7 @@ export const validHoldHours = (v) => {
   const n = Number(v);
   return v != null && v !== '' && Number.isFinite(n) && n > 0 && n <= 720 ? n : null;
 };
-export const SETUPS = ['reversal', 'trend', 'breakout', 'supertrend', 'keltner', 'smc', 'insidebar'];
+export const SETUPS = ['reversal', 'trend', 'breakout', 'supertrend', 'keltner', 'smc', 'insidebar', 'donchian55', 'emapull', 'macd', 'squeeze', 'dip', 'sma50'];
 
 // The book's final target: a plan that scales out ("partial at 1:2, runner to
 // 1:4.5") is aiming for the largest ratio it names. Accepts a strategy record,
@@ -107,10 +107,17 @@ const BREAKOUT_BOOK = /break[\s-]?out|donchian|turtle|channel\s+break/i;
 const setupOfText = (text) => (REVERSAL_BOOK.test(text) ? 'reversal'
   : /super\s?trend/i.test(text) ? 'supertrend'
   : /keltner/i.test(text) ? 'keltner'
+  : /\bmacd\b/i.test(text) ? 'macd'
+  : /squeeze/i.test(text) ? 'squeeze'
+  : /ema\s+pull[\s-]?back|pull[\s-]?back\s+to\s+the\s+(?:20[\s-]?)?ema/i.test(text) ? 'emapull'
+  : /turtle|55[- ]?(bar|day|period)|donchian\s*55/i.test(text) ? 'donchian55'
   : BREAKOUT_BOOK.test(text) ? 'breakout' : 'trend');
 // The entry a book trades: its own setup field, else what its rule text says.
+// 'read' is the desk's own signal read (rules.readAt): replayed by the backtest,
+// never offered as a book's setup.
+export const READ_SETUP = 'read';
 export const bookSetup = (strategy) =>
-  (has(strategy, 'setup') && SETUPS.includes(strategy.setup) ? strategy.setup : setupOfText(asText(strategy)));
+  (has(strategy, 'setup') && (SETUPS.includes(strategy.setup) || strategy.setup === READ_SETUP) ? strategy.setup : setupOfText(asText(strategy)));
 export const isReversalBook = (strategy) => bookSetup(strategy) === 'reversal';
 
 // What the rule TEXT says, ignoring any explicit fields — how a record saved

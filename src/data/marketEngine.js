@@ -7,7 +7,7 @@ import {
   accountBalance, contractSize, inAccount, isTradingPaused, loadSettings, saveSettings, startNewAccount, stopTradingForToday, UNIVERSE, loadStrategies, saveStrategies,
 } from './settings';
 import {
-  SESSIONS, STRATEGY_DEFAULT_RR, atrAt, calcRsi, chandelierSeries, entrySeries, inSessions, latestReversal, sessionOpen, trendEntry,
+  PLAYBOOK, READ, SESSIONS, STRATEGY_DEFAULT_RR, atrAt, calcRsi, chandelierSeries, entrySeries, inSessions, latestReversal, playbookFor, sessionOpen, setupExit, trendEntry,
 } from './rules';
 import { backtestCovers, forwardVerdict } from './backtest';
 import { bookSetup, isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
@@ -172,6 +172,8 @@ const CURRENCY_GROUPS = new Set(['Major', 'Cross', 'Exotic', 'Metal']);
 const pausedByNews = (source) => source !== 'News AI';
 // The newest bar is still forming and opened within the last two minutes, so
 // the bar before it has only just closed.
+// The timeframe auto-trade reads: the playbook's (rules.PLAYBOOK).
+const AUTO_TF = '1D';
 const freshClose = (bars) => bars.length > 1 && Date.now() / 1000 - bars[bars.length - 1].time <= 120;
 // Collaborators share one archive (data/fxorbit.db through git), so two machines
 // counting T-001, T-002… would mint the same id and one trade would overwrite
@@ -448,7 +450,7 @@ class MarketEngine {
     if (price == null || !this.upToDate(s)) return;
     this.checkTradeExits(s, price);
     for (const t of this.trades) {
-      if (t.status === 'open' && t.symbol === s.symbol && this.manages(t)) this.closeTrade(t, price, 'Weekend Close');
+      if (t.status === 'open' && t.symbol === s.symbol && this.manages(t) && !t.context?.holdWeekend) this.closeTrade(t, price, 'Weekend Close');
     }
   }
 
@@ -918,10 +920,15 @@ class MarketEngine {
     if (this.checkDailyLoss(settings)) return `the daily loss limit (${settings.dailyLossLimitPct}%) is reached — new entries resume at 00:00 UTC`;
     const max = Number(settings.maxSameCurrency) || 0;
     if (max <= 0 || !side) return null;
-    const positions = [
+    // One entry per instrument and side: the books of an instrument split one
+    // trade's risk between them (bookShare), so together they lean once, and a
+    // book joining a side its instrument already holds adds no new lean.
+    const held = new Map([
       ...this.trades.filter((t) => t.status === 'open').map((t) => [t.symbol, t.side]),
       ...(this.activeSignalSides?.() ?? []).map((x) => [x.symbol, x.side]),
-    ];
+    ].map((p) => [p.join('|'), p]));
+    if (held.has(`${symbol}|${side}`)) return null;
+    const positions = [...held.values()];
     for (const [ccy, lean] of this.currencyLean(symbol, side)) {
       const same = positions.filter(([sym, sd]) => this.currencyLean(sym, sd).some(([c, l]) => c === ccy && l === lean)).length;
       if (same >= max) return `${same} open position${same === 1 ? '' : 's'} already lean ${lean > 0 ? 'long' : 'short'} ${ccy} (limit ${max})`;
@@ -967,7 +974,7 @@ class MarketEngine {
   // The solid leak a trade opened now would fall in (leak guard), or null.
   leakFor(symbol, side, source, settings = loadSettings()) {
     if (settings.leakGuard === false) return null;
-    const context = { ...this.entryContext(this.states.get(symbol)), ...(source === 'AI Signal' ? { setup: 'momentum' } : {}) };
+    const context = { ...this.entryContext(this.states.get(symbol)), ...(source === 'AI Signal' ? { setup: 'donchian55' } : {}) };
     return leakMatching(this.leaks().leaks, { symbol, side, source, status: 'open', openedAt: this.now(), context });
   }
 
@@ -993,9 +1000,32 @@ class MarketEngine {
     return this.trades.some((t) => t.status === 'open' && t.symbol === symbol);
   }
 
+  // An armed book holds its own position: only its own open trade, or one that
+  // is not a book's (manual, a signal, the agent team), keeps it out. Sharing
+  // one position between the books of an instrument let the fastest take it:
+  // replayed together (2026-12-24) the gold 55-day breakout kept 1 of its 14
+  // trades and the 4H breakout 18 of 101, so no forward test read its own book.
+  busyFor(symbol, source, strategyId) {
+    const book = source === 'Strategy' && strategyId;
+    return this.trades.some((t) => t.status === 'open' && t.symbol === symbol
+      && (!book || t.source !== 'Strategy' || t.strategyId === strategyId));
+  }
+
+  // The share of the risk per trade one book's position takes: the armed books
+  // of an instrument split it, so six books on gold risk together what one
+  // trade does. R is measured against the stop, whatever the size.
+  // A trial book (riskScale) takes its own fixed fraction and is left out of the
+  // split, so arming one does not shrink the other books' positions.
+  bookShare(symbol, strategyId = null) {
+    const scale = this.strategies.find((b) => b.id === strategyId)?.riskScale;
+    if (scale > 0 && scale < 1) return scale;
+    return 1 / Math.max(1, this.strategies.filter((b) => b.armed && b.pair === symbol && backtestCovers(b) && !(b.riskScale > 0 && b.riskScale < 1)).length);
+  }
+
   openTrade({ symbol, side, source = 'Manual', strategyId = null, slPips, tpPips, note = null, maxHoldMs = null, context = null, fillPrice = null }) {
     const s = this.states.get(symbol);
-    if (!s || this.hasOpenTrade(symbol) || this.hasActiveSignal?.(symbol) || (pausedByNews(source) && this.entryBlock?.(symbol, this.now()))
+    const share = source === 'Strategy' && strategyId ? this.bookShare(symbol, strategyId) : 1;
+    if (!s || this.busyFor(symbol, source, strategyId) || this.hasActiveSignal?.(symbol) || (pausedByNews(source) && this.entryBlock?.(symbol, this.now()))
       || symbolMarketClosed(symbol, new Date(this.now())).closed || isTradingPaused(this.now()) || this.riskBlock(symbol, side)) return null;
     // Without the bridge the engine is a random walk, and those fills would sit
     // in the archived book forever and drag the balance with them.
@@ -1020,7 +1050,7 @@ class MarketEngine {
     const tp = tpPips > 0 ? entry + dir * tpPips * s.pip : 0;
     const trade = {
       id: newTradeId(),
-      symbol, side, lots: this.riskLots(slPips, symbol), entry, sl, tp,
+      symbol, side, lots: Math.max(MIN_LOTS, Math.floor(this.riskLots(slPips, symbol) * share * 1e6) / 1e6), entry, sl, tp,
       openedAt: this.now(), openTick: this.tickCount,
       source, strategyId, status: 'open', note,
       maxHoldMs: Number(maxHoldMs) > 0 ? Number(maxHoldMs) : null,
@@ -1210,7 +1240,7 @@ class MarketEngine {
         this.checkOrders(s, bar.close, bar);
         for (const t of mine()) t.restored = true;
         this.checkTradeExits(s, bar.close, bar);
-        if (symbolMarketClosed(s.symbol, new Date(end + 1000)).closed) for (const t of mine()) this.closeTrade(t, bar.close, 'Weekend Close');
+        if (symbolMarketClosed(s.symbol, new Date(end + 1000)).closed) for (const t of mine()) if (!t.context?.holdWeekend) this.closeTrade(t, bar.close, 'Weekend Close');
       }
     } finally {
       for (const x of [...mine(), ...this.orders]) { x.checkedAt = Date.now(); x.restored = false; }
@@ -1257,6 +1287,7 @@ class MarketEngine {
     if (this.at != null) return { sessions: SESSIONS.filter((x) => sessionOpen(x, hour)).map((x) => x.name), hourUtc: hour, newsBias: null };
     const d = this.getDetail(s);
     const bias = this.newsBiasFor?.(s.symbol);
+    const chatter = this.socialBiasFor?.(s.symbol);
     // The 15m bars stops are sized on (getDetail); none yet → not recorded.
     const c15 = s.tv ? (this.liveCandles(s.symbol, '15m') ?? []) : this.getCandles(s.symbol, '15m');
     return {
@@ -1269,6 +1300,7 @@ class MarketEngine {
       sessions: SESSIONS.filter((x) => sessionOpen(x, hour)).map((x) => x.name),
       hourUtc: hour,
       newsBias: Number.isFinite(bias) ? +bias.toFixed(2) : null,
+      socialBias: Number.isFinite(chatter) ? +chatter.toFixed(2) : null,
     };
   }
 
@@ -1521,7 +1553,7 @@ class MarketEngine {
       status: 'open',
       note: sig.summary || null,
       maxHoldMs: null, // a signal is held until TP, SL, the weekend or a manual close
-      context: { ...sig.context, initialSl: sig.sl, ...this.ownerStamp() },
+      context: { ...sig.context, holdWeekend: !!sig.strategyRules?.holdWeekend, initialSl: sig.sl, ...this.ownerStamp() },
     };
     this.trades.unshift(trade);
     this.tradesVersion += 1;
@@ -1596,7 +1628,10 @@ class MarketEngine {
       // 8-hour sleep booked a BTC stop 14R past its level.
       if (this.at != null && (Number(t.openedAt) || 0) > this.at) continue; // replayed: not open yet
       const now = this.now();
-      const unwatched = t.restored || (t.checkedAt > 0 && now - t.checkedAt > UNWATCHED_MS);
+      // Not so for a trade held through the weekend: nobody could fill while
+      // the market was shut, so a stop it gapped past fills at the open.
+      const overWeekend = !!t.context?.holdWeekend && t.checkedAt > 0 && symbolMarketClosed(t.symbol, new Date(t.checkedAt + UNWATCHED_MS)).closed;
+      const unwatched = !overWeekend && (t.restored || (t.checkedAt > 0 && now - t.checkedAt > UNWATCHED_MS));
       t.restored = false;
       t.checkedAt = now;
       // A stop is a market order and slips; a target is a limit and does not.
@@ -1611,7 +1646,27 @@ class MarketEngine {
       if (t.status === 'open' && Number(t.maxHoldMs) > 0 && this.now() - (Number(t.openedAt) || 0) >= Number(t.maxHoldMs)) {
         this.closeTrade(t, price, 'Time Stop');
       }
+      if (t.status === 'open' && this.ruleExitDue(t)) this.closeTrade(t, price, 'Rule Exit');
     }
+  }
+
+  // A setup with its own exit (rules.setupExit): true once a bar of the trade's
+  // timeframe that closed after the entry meets it. The backtest leaves at that
+  // bar's close; here the trade is closed at the market when the bar is seen,
+  // so a close the app was not running for still takes the trade out, late.
+  ruleExitDue(t) {
+    const tf = t.context?.tf;
+    const exit = tf ? setupExit({ setup: t.context.setup }) : null;
+    if (!exit) return false;
+    const bars = (this.liveCandles(t.symbol, tf) ?? []).slice(0, -1); // the newest bar is still forming
+    const last = bars[bars.length - 1];
+    if (!last || t.ruleSeenAt === last.time) return false; // once per closed bar
+    t.ruleSeenAt = last.time;
+    const stepSec = (TF_MINUTES[tf] ?? 15) * 60;
+    for (let j = bars.length - 1; j > 0 && (bars[j].time + stepSec) * 1000 > (Number(t.openedAt) || 0); j--) {
+      if (exit(bars, j)) return true;
+    }
+    return false;
   }
 
   maybeAutoTrade(s) {
@@ -1622,9 +1677,29 @@ class MarketEngine {
       if (!t || t.status !== 'open') this.autoOpen.delete(s.symbol);
       else return;
     }
-    if (Math.abs(s.score) < 3) return;
-    const d = this.getDetail(s);
-    const side = s.score > 0 ? 'BUY' : 'SELL';
+    // Only what the 2026-12-23 study supports (rules.PLAYBOOK): the playbook's
+    // rule on the last closed daily bar, looked at once per bar. Anything else
+    // has no tested edge, and an entry nobody looked at needs one. It used to
+    // fire on a score of the 1-minute RSI and a 10-minute price change.
+    const play = playbookFor(s.symbol, AUTO_TF);
+    if (!play) return;
+    const all = this.liveCandles(s.symbol, AUTO_TF);
+    if (!all) { this.requestHistory(s.symbol, AUTO_TF); return; }
+    const bars = all.slice(0, -1);
+    const last = bars.length - 1;
+    const at = bars[last]?.time;
+    this.autoSeen ??= new Map();
+    if (at == null || this.autoSeen.get(s.symbol) === at) return;
+    this.autoSeen.set(s.symbol, at);
+    const e = trendEntry(play.book, bars, last, entrySeries(play.book, bars));
+    if (!e || !(play.book.directions ?? []).includes(e.side === 'BUY' ? 'bull' : 'bear')) return;
+    // After a reload: this bar's signal was traded already.
+    if (this.trades.some((t) => t.symbol === s.symbol && t.source === 'AI Signal' && t.context?.bar === at)) return;
+    const { side } = e;
+    const stop = Math.max(e.risk, this.minStopPips(s) * s.pip);
+    // The backtest enters at the bar's close: not once price has left it behind.
+    if (Math.abs(s.mid - bars[last].close) > 0.5 * stop) return;
+    if ((this.spreadPrice(s) + 2 * this.slippagePrice(s.symbol)) / stop > READ.maxCostShare) return;
     // Leak guard: no auto-trade in a group that clearly loses against the rest.
     // shortcut: skipped trades add no new record, so a leak only clears once the
     // guard is off; a timed re-test would need a sample of trades let through.
@@ -1640,8 +1715,8 @@ class MarketEngine {
     }
     const t = this.openTrade({
       symbol: s.symbol, side, source: 'AI Signal',
-      slPips: Math.max(d.slPips, 3), tpPips: Math.max(d.tpPips, 5),
-      context: { setup: 'momentum' },
+      slPips: stop / s.pip, tpPips: (stop / s.pip) * (play.book.rr ?? STRATEGY_DEFAULT_RR),
+      context: { setup: play.book.setup, tf: AUTO_TF, bar: at },
     });
     if (t) this.autoOpen.set(s.symbol, t.id);
   }
@@ -1650,6 +1725,9 @@ class MarketEngine {
     const settings = loadSettings();
     const set = new Set(settings.autoTrade);
     if (on) set.add(symbol); else set.delete(symbol);
+    if (on && !playbookFor(symbol, AUTO_TF)) {
+      this.onOrderEvent?.(`Auto-trade is on for ${symbol}, but no tested rule covers it, so it will not open trades. It acts on ${PLAYBOOK.flatMap((p) => p.symbols).join(', ')} (daily bars).`);
+    }
     saveSettings({ autoTrade: [...set], ...(on ? { autoTradeSince: { ...settings.autoTradeSince, [symbol]: Date.now() } } : {}) });
   }
 
@@ -1729,12 +1807,13 @@ class MarketEngine {
       const rr = strategyRewardRisk(st) ?? STRATEGY_DEFAULT_RR;
       this.openTrade({
         symbol: s.symbol, side, source: 'Strategy', strategyId: st.id,
-        slPips, tpPips: st.chandelier ? null : slPips * rr,
+        slPips, tpPips: st.chandelier || setupExit(st) ? null : slPips * rr,
         maxHoldMs: strategyMaxHoldMs(st),
         context: {
           setup: bookSetup(st),
           adxFilter: !!st.adxFilter,
           trail: st.chandelier ? 'chandelier' : null,
+          holdWeekend: !!st.holdWeekend,
           tf: st.timeframes?.[0] ?? '15m',
           rr,
           backtestAvgR: st.backtest?.avgR ?? null,

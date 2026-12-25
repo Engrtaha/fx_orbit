@@ -1,0 +1,33 @@
+# The parts of Hermes' config.yaml this setup adds (%LOCALAPPDATA%\hermes\config.yaml on
+# Windows, ~/.hermes/config.yaml elsewhere). Replace the paths with your own.
+# hermes/README.md has the commands that write most of it.
+
+model:
+  provider: claude-subscription-directsdk-experimental   # the installed `claude` program, on its own login
+  default: sonnet
+
+auth:
+  adopt_external_logins: false   # Hermes never borrows another program's stored login
+
+plugins:
+  entries:
+    claude-subscription-directsdk-experimental:
+      settings:
+        extra_usage: stop        # refuse requests at the plan limit instead of going past it
+
+mcp_servers:
+  # FX Orbit's journal, price history, radar, chart desk and agent team. No tool reaches a brokerage account.
+  fx-orbit:
+    command: node
+    args: ["D:/fx_orbit/fx_orbit/server/mcp.js"]
+    env:
+      FXORBIT_PAPER_ORDERS: "1"   # offers propose_trade (paper account only); leave out for a desk that only watches
+  # The team's memory. Read and create only, so a note Hermes writes waits for
+  # `ctx review approve`.
+  contextnest:
+    command: node
+    args: ["C:/Users/you/AppData/Roaming/npm/node_modules/@promptowl/contextnest-mcp-server/dist/index.js", "D:/fx_orbit/fxorbit-nest"]
+    env:
+      CONTEXTNEST_VAULT_PATH: "D:/fx_orbit/fxorbit-nest"
+    tools:
+      include: [context_get, context_list, context_search, context_query, context_resolve, context_create]

@@ -28,6 +28,10 @@ describe('overnight financing', () => {
     expect(swapPerNight(EURUSD, 'SELL', 1.1, { rates, markup: 1 })).toBeCloseTo((1.1 * 0.01) / 365, 12);
     expect(swapPerNight({ ...EURUSD, group: 'Crypto' }, 'BUY', 1.1)).toBeNull();
     expect(swapPerNight({ ...EURUSD, quote: 'TRY' }, 'BUY', 1.1)).toBeNull(); // no rate: not modelled
+    // An index yields nothing: a long pays the dollar rate plus the markup, a short earns it less the markup.
+    const us100 = { symbol: 'US100', base: 'NQ', quote: 'USD', group: 'Index' };
+    expect(swapPerNight(us100, 'BUY', 20000, { rates, markup: 1 })).toBeCloseTo((20000 * -0.05) / 365, 9);
+    expect(swapPerNight(us100, 'SELL', 20000, { rates, markup: 1 })).toBeCloseTo((20000 * 0.03) / 365, 9);
     expect(swapCost(EURUSD, 'BUY', 1.1, utc(2026, 12, 9, 12), utc(2026, 12, 10, 12), { rates, markup: 1 }))
       .toBeCloseTo((3 * 1.1 * -0.03) / 365, 12);
   });

@@ -26,7 +26,7 @@ import DayJournal from '../components/DayJournal';
 const FILTERS = ['All', 'Open', 'Wins', 'Losses', 'To review'];
 const VERDICTS = { few: 'too few trades', unclear: 'unclear', losing: 'losing', winning: 'making money' };
 // Every source the engines book under (marketEngine.js, newsEngine.js).
-const SOURCES = ['All Sources', 'Manual', 'AI Signal', 'Trade Signal', 'News AI', 'Strategy', 'MT5 Import', 'File Import'];
+const SOURCES = ['All Sources', 'Manual', 'AI Signal', 'Trade Signal', 'News AI', 'Strategy', 'Agent Team', 'Claude Code', 'MT5 Import', 'File Import'];
 
 
 // Cumulative P&L of the closed book, in time order, with its drawdown.

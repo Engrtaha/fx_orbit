@@ -85,6 +85,12 @@ describe('weekend handling', () => {
     expect(shut.trades.at(-1)).toMatchObject({ outcome: 'weekend', side: 'BUY' });
     const crypto = backtestStrategy(book, bars, { closesWeekend: false });
     expect(crypto.trades.some((x) => x.outcome === 'weekend')).toBe(false);
+    // A book that holds over the weekend is not closed on Friday either, and
+    // its result says so (a pass without the hold does not cover the book).
+    const held = backtestStrategy({ ...book, holdWeekend: true }, bars, { closesWeekend: true });
+    expect(held.trades.some((x) => x.outcome === 'weekend')).toBe(false);
+    expect(held.holdWeekend).toBe(true);
+    expect(shut.holdWeekend).toBe(false);
   });
 });
 
@@ -227,6 +233,23 @@ describe('rolling windows, new setups and the Chandelier trail', () => {
     expect(r.chandelier).toBe(true);
     expect(r.trades.some((x) => x.outcome === 'tp')).toBe(false);
     expect(r.trades.some((x) => x.outcome === 'trail')).toBe(true);
+  });
+});
+
+describe('a setup with its own exit', () => {
+  it('leaves a dip trade at the first close above the bar before\'s high, with no target', () => {
+    const day = (i, open, high, low, close) => ({ time: 1_700_000_000 + i * 86400, open, high, low, close });
+    const bars = Array.from({ length: 60 }, (_, i) => day(i, 100, 100.5, 99.5, 100));
+    bars.push(day(60, 100, 100.1, 96.9, 97)); // the dip: bought at 97, stop 2 ATR under it
+    bars.push(day(61, 97, 97.3, 96.5, 96.8)); // lower close: held
+    bars.push(day(62, 96.8, 110, 96.7, 98.4)); // spikes far past any 2.5R target, closes above 97.3: out at 98.4
+    for (let i = 63; i < 70; i++) bars.push(day(i, 98.4, 98.9, 97.9, 98.4));
+    const r = backtestStrategy({ pair: 'US500', setup: 'dip', timeframes: ['1D'] }, bars);
+    const risk = 2 * ((13 * 1 + 3.2) / 14);
+    expect(r.setup).toBe('dip');
+    expect(r.trades).toHaveLength(1);
+    expect(r.trades[0]).toMatchObject({ side: 'BUY', kind: 'dip', outcome: 'rule', entry: 97 });
+    expect(r.trades[0].R).toBeCloseTo((98.4 - 97) / risk, 2);
   });
 });
 

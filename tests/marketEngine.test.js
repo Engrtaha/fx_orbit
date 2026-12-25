@@ -136,6 +136,50 @@ describe('trade lifecycle', () => {
     engine.closeTrade(next, next.entry, 'cleanup');
   });
 
+  it('lets each armed book of an instrument hold its own position, at its share of the risk', () => {
+    const book = (id) => ({ id, pair: 'XAU/USD', armed: true, backtest: { version: 4, passed: true } });
+    engine.syncStrategies([book('a'), book('b')]);
+    const of = (strategyId, side = 'BUY') => engine.openTrade({ symbol: 'XAU/USD', side, slPips: 10, tpPips: 20, source: 'Strategy', strategyId });
+    const a = of('a');
+    const b = of('b', 'SELL'); // another book, even the other way
+    expect(a).not.toBeNull();
+    expect(b).not.toBeNull();
+    expect(of('a')).toBeNull(); // one position a book
+    expect(engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20 })).toBeNull(); // not a book: one per instrument
+    engine.closeTrade(a, a.entry, 'cleanup');
+    engine.closeTrade(b, b.entry, 'cleanup');
+    const manual = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20 });
+    expect(a.lots / manual.lots).toBeCloseTo(0.5, 2); // two armed books: half a trade's risk each
+    expect(b.lots).toBe(a.lots);
+    expect(of('a')).toBeNull(); // a manual position keeps the books out
+    engine.closeTrade(manual, manual.entry, 'cleanup');
+    engine.syncStrategies([]);
+  });
+
+  it('sizes a trial book at its own fraction and leaves the other books\' split alone', () => {
+    const book = (id, riskScale = null) => ({ id, pair: 'XAU/USD', armed: true, riskScale, backtest: { version: 4, passed: true } });
+    engine.syncStrategies([book('a'), book('b'), book('t', 0.2)]);
+    const of = (strategyId) => engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20, source: 'Strategy', strategyId });
+    const [a, t] = [of('a'), of('t')];
+    engine.closeTrade(a, a.entry, 'cleanup');
+    engine.closeTrade(t, t.entry, 'cleanup');
+    const manual = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20 });
+    expect(a.lots / manual.lots).toBeCloseTo(0.5, 2); // still two full books: the trial one is not in the split
+    expect(t.lots / manual.lots).toBeCloseTo(0.2, 2);
+    engine.closeTrade(manual, manual.entry, 'cleanup');
+    engine.syncStrategies([]);
+  });
+
+  it('counts an instrument once toward the same-currency limit, however many books hold it', () => {
+    const book = (id) => ({ id, pair: 'XAU/USD', armed: true, backtest: { version: 4, passed: true } });
+    engine.syncStrategies([book('a'), book('b'), book('c')]);
+    const open = ['a', 'b', 'c'].map((strategyId) => engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20, source: 'Strategy', strategyId }));
+    expect(open.every(Boolean)).toBe(true); // three longs on gold lean short USD once, under the limit of 2
+    expect(engine.riskBlock('US100', 'BUY')).toBeNull();
+    for (const t of open) engine.closeTrade(t, t.entry, 'cleanup');
+    engine.syncStrategies([]);
+  });
+
   it('blocks new entries while paused but still manages existing exits', () => {
     const s = engine.getState('XAU/USD');
     const open = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 10, tpPips: 20 });
@@ -389,6 +433,27 @@ describe('weekend market hours', () => {
     engine.tick();
 
     expect(t).toMatchObject({ status: 'closed', exitReason: 'TP Hit', exit: t.tp, pips: 50 });
+  });
+
+  it('holds a weekend-holding book\'s trade through Friday and fills a gapped stop at the open', () => {
+    vi.setSystemTime(new Date('2026-10-09T20:59:00Z'));
+    engine.setTvLive('XAU/USD', true);
+    const s = engine.getState('XAU/USD');
+    const t = engine.openTrade({ symbol: 'XAU/USD', side: 'BUY', slPips: 20, tpPips: 50, context: { holdWeekend: true } });
+    engine.applyTvTick('XAU/USD', { price: t.entry + 5 * s.pip });
+    vi.setSystemTime(new Date('2026-10-09T21:00:00Z'));
+    engine.tick();
+    expect(t.status).toBe('open');
+
+    // The stop has trailed above the entry; Monday opens under it. Nobody
+    // filled at the level while the market was shut: the fill is the open.
+    t.sl = t.entry + 10 * s.pip;
+    vi.setSystemTime(new Date('2026-10-11T21:00:05Z'));
+    const open = t.entry + 4 * s.pip;
+    engine.applyTvTick('XAU/USD', { price: open });
+    engine.tick();
+    expect(t).toMatchObject({ status: 'closed', exitReason: 'SL Hit' });
+    expect(t.exit).toBeCloseTo(open, 6);
   });
 
   it('never liquidates an FX trade on a simulated weekend price', () => {
@@ -1136,6 +1201,34 @@ describe('armed breakout strategies', () => {
     engine.checkStrategies(s);
     expect(engine.getTrades().filter((x) => x.strategyId === 'st-bo')).toHaveLength(0);
     cleanup(s);
+  });
+});
+
+describe('a setup with its own exit', () => {
+  it('is due once a bar that closed after the entry closes above the bar before\'s high', () => {
+    seedStorage({ pairs: ['US100', 'XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
+    const s = engine.getState('US100');
+    Object.assign(s, { tv: true, lastLiveMid: s.mid });
+    const p = s.mid;
+    const step = 86400;
+    const now = Math.floor(Date.now() / 1000 / step) * step;
+    // 30 flat days; `lift` bars back from the forming one, a day closes above the day before's high.
+    const days = (lift) => Array.from({ length: 31 }, (_, i) => {
+      const c = i === 30 - lift ? p * 1.01 : p;
+      return { time: now - (30 - i) * step, open: p, high: Math.max(p * 1.002, c), low: p * 0.998, close: c };
+    });
+    const trade = (openedBarsAgo) => ({
+      id: 'T-DIP', symbol: 'US100', side: 'BUY', lots: 1, entry: p, sl: p * 0.9, tp: 0, status: 'open', source: 'Strategy',
+      openedAt: (now - openedBarsAgo * step) * 1000, context: { setup: 'dip', tf: '1D' },
+    });
+    engine.applyTvHistory('US100', '1D', days(1));
+    expect(engine.ruleExitDue(trade(3))).toBe(true); // the last closed day lifted, after the entry
+    expect(engine.ruleExitDue(trade(0))).toBe(false); // opened at that day's close: it is the entry bar
+    expect(engine.ruleExitDue({ ...trade(3), context: { setup: 'donchian55', tf: '1D' } })).toBe(false);
+    // A lift two days back that the app was not running for still takes the trade out.
+    engine.applyTvHistory('US100', '1D', days(2));
+    expect(engine.ruleExitDue(trade(5))).toBe(true);
+    s.liveTfs.delete('1D');
   });
 });
 

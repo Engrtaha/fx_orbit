@@ -1,6 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import {
-  LayoutDashboard, Zap, LineChart, Newspaper, Clock, History, Wallet, Brain, Send, Settings, Rewind, Layers3,
+  LayoutDashboard, Zap, LineChart, Newspaper, Clock, History, Wallet, Brain, Send, Settings, Rewind, Layers3, Users,
 } from 'lucide-react';
 
 const NAV = [
@@ -14,6 +14,7 @@ const NAV = [
   { icon: Rewind, label: 'Bar Replay', to: '/replay' },
   { icon: Wallet, label: 'Portfolio', to: '/portfolio' },
   { icon: Brain, label: 'Strategies', to: '/strategies' },
+  { icon: Users, label: 'Agent Team', to: '/team' },
   { icon: Send, label: 'Telegram Bot', to: '/telegram' },
 ];
 

@@ -100,6 +100,38 @@ describe('news bias per instrument', () => {
   });
 });
 
+describe('news context for a signal', () => {
+  const headline = (title, minutesAgo) => ({ id: `RSS:${title}`, kind: 'headline', feed: 'news', impact: 'high', time: at(-minutesAgo), title, summary: '', source: 'Wire' });
+
+  it('is empty-handed before any feed', () => {
+    expect(watch.newsContext('EUR/USD', 3600)).toBeNull();
+    expect(watch.newsContextText(null)).toBe('');
+  });
+
+  it('lists the releases due inside the window and the headlines read for the instrument', () => {
+    watch.ingestNews([
+      event({ time: at(40) }), event({ title: 'FOMC', time: at(300) }), event({ title: 'BoJ', currency: 'JPY', time: at(30) }),
+      headline('Dollar slumps as Fed signals rate cuts', 30),
+    ]);
+    const ctx = watch.newsContext('EUR/USD', 3600);
+    expect(ctx.upcoming).toEqual([{ currency: 'USD', title: 'CPI m/m', inMinutes: 40 }]);
+    expect(ctx.recent).toEqual([{ title: 'Dollar slumps as Fed signals rate cuts', source: 'Wire', impact: 'high', readsForInstrument: 'bullish', minutesAgo: 30 }]);
+    expect(ctx.bias).toBeGreaterThan(0);
+    expect(watch.newsContext('USD/JPY', 3600).recent[0].readsForInstrument).toBe('bearish');
+    expect(watch.newsContextText(ctx)).toBe(`News: USD CPI m/m due in 40 min · last six hours: 1 headline read bullish, 0 bearish (bias +${ctx.bias}).`);
+    expect(engine.newsContextFor('EUR/USD', 3600)).toEqual(ctx);
+  });
+
+  it('reads a release again once its figure prints', () => {
+    const cpi = event({ time: at(-5), estimate: '0.2%', previous: '0.2%' });
+    watch.ingestCalendar([cpi]);
+    expect(watch.newsBias('EUR/USD')).toBe(0); // no figure, no direction
+    watch.ingestCalendar([{ ...cpi, actual: '0.5%' }]); // hot CPI: bullish USD
+    expect(watch.newsBias('EUR/USD')).toBeLessThan(0);
+    expect(watch.newsContext('EUR/USD', 3600).recent[0]).toMatchObject({ title: 'CPI m/m', readsForInstrument: 'bearish' });
+  });
+});
+
 describe('refusal reasons', () => {
   it('name the news pause instead of a generic failure', () => {
     watch.ingestCalendar([event({})]);
@@ -126,5 +158,41 @@ describe('news pause and the News desk', () => {
   it('ignores headlines about nothing identifiable in the bias', () => {
     watch.ingestNews([{ id: 'RSS:vague', kind: 'headline', feed: 'news', impact: 'high', time: at(-20), title: 'Stocks rally as markets cheer', summary: '' }]);
     expect(watch.newsBias('EUR/USD')).toBe(0);
+  });
+});
+
+describe('social posts kept apart from the news', () => {
+  const post = (title, minutesAgo, feed = 'social') => ({
+    id: `${feed}:${title}`, kind: 'headline', feed, impact: 'high', time: at(-minutesAgo), title, summary: '', source: 'X @Barchart',
+  });
+
+  it('is unknown until a social post arrives, and moves the social bias only', () => {
+    watch.ingestNews([post('Quiet day', 5, 'news')]);
+    expect(watch.socialBias('EUR/USD')).toBeNull();
+    watch.ingestNews([post('Dollar slumps as Fed signals rate cuts', 30)]);
+    expect(watch.socialBias('EUR/USD')).toBeGreaterThan(0);
+    expect(watch.socialBias('USD/JPY')).toBeLessThan(0);
+    expect(watch.newsBias('EUR/USD')).toBe(0); // a post is not a headline
+  });
+
+  it('adds the posts to the signal context and the card line, and records the bias with a trade', () => {
+    watch.ingestNews([post('Dollar slumps as Fed signals rate cuts', 30)]);
+    const ctx = watch.newsContext('EUR/USD', 3600);
+    expect(ctx.recent).toEqual([]);
+    expect(ctx.social.recent).toEqual([{ title: 'Dollar slumps as Fed signals rate cuts', source: 'X @Barchart', readsForInstrument: 'bullish', minutesAgo: 30 }]);
+    expect(watch.newsContextText(ctx)).toBe(`News: X and Reddit posts: 1 read bullish, 0 bearish (bias +${ctx.social.bias}, recorded only).`);
+
+    const s = engine.getState('EUR/USD');
+    Object.assign(s, { tv: true, lastLiveMid: s.mid });
+    const t = engine.openTrade({ symbol: 'EUR/USD', side: 'BUY', slPips: 10, tpPips: 20 });
+    expect(t.context.socialBias).toBeGreaterThan(0);
+    expect(t.context.newsBias).toBe(0);
+    engine.closeTrade(t, t.entry, 'cleanup');
+  });
+
+  it('leaves the context without a social part when no post reads either way', () => {
+    watch.ingestNews([post('Me managing my $193 portfolio', 10)]);
+    expect(watch.newsContext('EUR/USD', 3600).social).toBeUndefined();
+    expect(watch.socialBias('EUR/USD')).toBe(0);
   });
 });

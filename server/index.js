@@ -21,14 +21,22 @@ import {
   TF_TO_TV, BUILT_TF, foldBars, toTvSymbol, normCandle, normHistory, normQuote, HISTORY_COUNT, MAX_CANDLES, BACKTEST_MAX_CANDLES, createResubscriber,
 } from './feed.js';
 import { CACHE_DIR, DEEP_BUILT, deepCandles, deepInstrument } from './history.js';
+import { HISTORY_DB_FILE, openCandleStore } from './candleStore.js';
+import { HISTORY_SYMBOLS, STORE_TFS, SYNC_MS, createHistory } from './historySync.js';
 import { recentTicks } from './ticks.js';
 import { COL_MS, LONG_SEC, bookProduct, coinbaseFeed, orderBook, stopOrderBooks } from './orderBook.js';
 import { createCtrader, ctraderConfig, tokenStore } from './ctrader.js';
 import { alertsConfig, createBridgeAlerts, orderWatch, telegramSender } from './alerts.js';
-import { decodeEntities, orderFeed, utcUnix } from './newsParse.js';
+import { decodeEntities, mergeActuals, myfxEvents, orderFeed, utcUnix } from './newsParse.js';
 import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
+import { createSocial, socialConfig } from './social.js';
+import { loadFactory, summary as factorySummary } from './factory.js';
+import { createRulesTrial, trialConfig } from './rulesTrial.js';
 import { transcribe, whisperStatus } from './transcribe.js';
 import { brokerStatus, placeOrder } from './broker.js';
+import { askClaudeCode } from './claudeCode.js';
+import { createDesk, createFacts, createNest, createRadar, createTeam, nestConfig, priceFacts } from './team.js';
+import { findLeaks, leaksText } from '../src/utils/leaks.js';
 import { cotReport, cryptoDerivs, oandaBooks, policyRates, realRateTable } from './marketData.js';
 import {
   backend, initDb, closeDb, dbStatus,
@@ -46,7 +54,7 @@ const HOST = process.env.TV_HOST || '::';
 const ALLOW_LAN = process.env.TV_ALLOW_LAN === '1';
 const UPSTREAM_TIMEOUT_MS = 15_000;
 
-// ── News proxy (ForexFactory calendar · Alpha Vantage / Finnhub headlines) ───
+// ── News proxy (ForexFactory calendar with Myfxbook's actuals · RSS, Alpha Vantage or Finnhub headlines) ───
 // Proxied server-side so the browser never hits a third-party CORS wall and the
 // key only ever travels to localhost. Every provider is normalized into ONE
 // item shape so the frontend has a single serialization standard:
@@ -78,7 +86,7 @@ const avUnix = (v) => {
   return Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000);
 };
 
-const CCYS = ['USD', 'EUR', 'GBP', 'JPY', 'CHF', 'CAD', 'AUD', 'NZD', 'CNH', 'SEK', 'NOK', 'XAU', 'XAG'];
+const CCYS = ['USD', 'EUR', 'GBP', 'JPY', 'CHF', 'CAD', 'AUD', 'NZD', 'CNH', 'SEK', 'NOK', 'XAU', 'XAG', 'BTC', 'ETH', 'SOL', 'XRP'];
 const AV_SENTIMENT_MAP = {
   bullish: 'bullish', 'somewhat-bullish': 'bullish',
   bearish: 'bearish', 'somewhat-bearish': 'bearish',
@@ -106,6 +114,10 @@ const CCY_NAMES = [
   ['USD', /\b(?:u\.?s\.? dollar|us dollar|dollar|greenback|federal reserve|fomc|fed|powell|treasur(?:y|ies))\b/gi],
   ['XAU', /\b(?:gold|bullion)\b/gi],
   ['XAG', /\bsilver\b/gi],
+  ['BTC', /\bbitcoin\b/gi],
+  ['ETH', /\b(?:ethereum|ether)\b/gi],
+  ['SOL', /\bsolana\b/gi],
+  ['XRP', /\bripple\b/gi],
 ];
 const CCY_ALT = CCYS.join('|');
 const CCY_PAIR_RE = new RegExp(`\\b(${CCY_ALT})\\/?(${CCY_ALT})\\b`, 'g'); // EUR/USD, EURUSD
@@ -308,19 +320,68 @@ async function ffItems() {
     .filter((i) => i.time && i.title);
 }
 
+// The week from ForexFactory with today's printed figures from Myfxbook
+// (newsParse.mergeActuals). Without the second feed the calendar is as before.
+const MYFX_URL = process.env.MYFX_BASE || 'https://www.myfxbook.com/rss/forex-economic-calendar-events';
+// Myfxbook lists one day, so a figure is remembered for as long as its event
+// is in the week's file, and read back from the archive after a restart.
+let printedActuals = null;
+async function calendarItems() {
+  const [events, printed] = await Promise.all([
+    ffItems(),
+    fetch(MYFX_URL, { headers: { 'User-Agent': RSS_UA }, signal: AbortSignal.timeout(RSS_TIMEOUT_MS) })
+      .then((res) => (res.ok ? res.text() : '')).then(myfxEvents).catch(() => []),
+  ]);
+  if (!printedActuals) {
+    const saved = await recentNews({ limit: 500, feed: 'calendar' }).catch(() => []);
+    printedActuals = new Map(saved.filter((i) => i.actual).map((i) => [i.id, i.actual]));
+  }
+  const merged = mergeActuals(events, printed)
+    .map((ev) => (ev.actual == null && printedActuals.has(ev.id) ? { ...ev, actual: printedActuals.get(ev.id) } : ev));
+  printedActuals = new Map(merged.filter((ev) => ev.actual != null).map((ev) => [ev.id, ev.actual]));
+  return merged;
+}
+
 // ── RSS headlines (keyless) ─────────────────────────────────────────────────
 // FX/macro wires publish RSS with real publish times, so the desk can lead
 // with genuinely current headlines instead of a quota-limited API that lags.
+// Every feed here answered with dated items when it was added (2026-12-23).
+// `ccy`: what a central bank's own release is about when its title names no
+// currency ("Monetary policy decision"). investingLive is ForexLive's new name.
 const RSS_FEEDS = [
   { name: 'FXStreet', url: 'https://www.fxstreet.com/rss/news' },
-  { name: 'ForexLive', url: 'https://www.forexlive.com/feed/news' },
+  { name: 'FXStreet Analysis', url: 'https://www.fxstreet.com/rss/analysis' },
+  { name: 'investingLive', url: 'https://investinglive.com/feed/news' },
+  { name: 'investingLive', url: 'https://investinglive.com/feed/centralbank' },
+  { name: 'ActionForex', url: 'https://www.actionforex.com/feed/' },
   { name: 'Investing.com', url: 'https://www.investing.com/rss/news_1.rss' },
+  { name: 'Investing.com', url: 'https://www.investing.com/rss/news_95.rss' },
+  { name: 'Investing.com', url: 'https://www.investing.com/rss/news_11.rss' },
+  { name: 'Investing.com', url: 'https://www.investing.com/rss/news_301.rss' },
   { name: 'CNBC Markets', url: 'https://www.cnbc.com/id/10000664/device/rss/rss.html' },
+  { name: 'CNBC Economy', url: 'https://www.cnbc.com/id/20910258/device/rss/rss.html' },
+  { name: 'WSJ Markets', url: 'https://feeds.content.dowjones.io/public/rss/RSSMarketsMain' },
+  { name: 'FT Markets', url: 'https://www.ft.com/markets?format=rss' },
+  { name: 'Federal Reserve', url: 'https://www.federalreserve.gov/feeds/press_all.xml', ccy: 'USD' },
+  { name: 'ECB', url: 'https://www.ecb.europa.eu/rss/press.html', ccy: 'EUR' },
+  { name: 'Bank of England', url: 'https://www.bankofengland.co.uk/rss/news', ccy: 'GBP' },
+  { name: 'Bank of Japan', url: 'https://www.boj.or.jp/en/rss/whatsnew.xml', ccy: 'JPY' },
+  { name: 'SNB', url: 'https://www.snb.ch/public/en/rss/pressrel', ccy: 'CHF' },
+  { name: 'Bank of Canada', url: 'https://www.bankofcanada.ca/content_type/press-releases/feed/', ccy: 'CAD' },
+  { name: 'RBA', url: 'https://www.rba.gov.au/rss/rss-cb-media-releases.xml', ccy: 'AUD' },
+  { name: 'RBNZ', url: 'https://www.rbnz.govt.nz/feeds/news', ccy: 'NZD' },
+  { name: 'Cointelegraph', url: 'https://cointelegraph.com/rss' },
+  { name: 'The Block', url: 'https://www.theblock.co/rss.xml' },
+  { name: 'Decrypt', url: 'https://decrypt.co/feed' },
 ];
 const RSS_FRESH_MS = 3 * 60 * 1000;
+// One slow site must not hold every headline back for the full upstream wait.
+const RSS_TIMEOUT_MS = 8000;
+// A central bank's feed reaches back months; the desk reads the last three days.
+const RSS_MAX_AGE_S = 3 * 86400;
 const RSS_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 
-const RSS_HIGH = /\b(FED|FOMC|ECB|BOJ|BOE|SNB|RBA|RBNZ|CENTRAL BANK|INTEREST RATES?|RATE CUT|RATE HIKE|RATE DECISION|CPI|PPI|INFLATION|PAYROLLS?|NFP|UNEMPLOYMENT|JOBLESS|GDP|RECESSION|YIELDS?|TREASUR\w*|TARIFFS?|SANCTIONS?|INTERVENTION|DEFAULTS?|CRISIS)\b/i;
+const RSS_HIGH = /\b(FED|FOMC|ECB|BOJ|BOE|SNB|RBA|RBNZ|CENTRAL BANK|INTEREST RATES?|RATE CUT|RATE HIKE|RATE DECISION|POLICY RATE|BANK RATE|MONETARY POLICY|CPI|PPI|INFLATION|PAYROLLS?|NFP|UNEMPLOYMENT|JOBLESS|GDP|RECESSION|YIELDS?|TREASUR\w*|TARIFFS?|SANCTIONS?|INTERVENTION|DEFAULTS?|CRISIS)\b/i;
 const RSS_MED = /\b(PMI|RETAIL|PRODUCTION|MANUFACTURING|TRADE|SENTIMENT|CONFIDENCE|BONDS?|STOCKS?|EQUITIES|EARNINGS|OILS?|GOLD|SILVER|DOLLAR|EURO|YEN|POUND|FRANC|BUDGET|HOUSING|CONSUMER|JOBS|EMPLOYMENT|INVENTORIES|CRYPTO|BITCOIN|NASDAQ|DOW)\b/i;
 
 const rssText = (v) => decodeEntities(
@@ -346,12 +407,12 @@ function rssUnix(v) {
   return Number.isFinite(n) ? Math.floor(n / 1000) : null;
 }
 
-function rssItem(block, source) {
+function rssItem(block, source, ccy) {
   const title = rssTag(block, 'title');
   if (!title) return null;
   const link = rssTag(block, 'link') || rssTag(block, 'guid') || null;
   const summary = rssTag(block, 'description').slice(0, 400);
-  const time = rssUnix(rssTag(block, 'pubDate') || rssTag(block, 'published') || rssTag(block, 'updated'));
+  const time = rssUnix(rssTag(block, 'pubDate') || rssTag(block, 'dc:date') || rssTag(block, 'published') || rssTag(block, 'updated'));
   if (!time) return null;
   const text = `${title} ${summary}`;
   const impact = RSS_HIGH.test(text) ? 'high' : RSS_MED.test(text) ? 'medium' : 'low';
@@ -369,29 +430,32 @@ function rssItem(block, source) {
     sentiment: 'neutral',
     sentimentScore: null,
     confidence: { high: 68, medium: 56, low: 46 }[impact],
-    currencies: avCurrencies({ title, summary }),
+    currencies: ((found) => (found.length || !ccy ? found : [ccy]))(avCurrencies({ title, summary })),
   };
 }
 
 async function rssItems() {
   const warnings = [];
   const out = [];
-  await Promise.all(RSS_FEEDS.map(async ({ name, url }) => {
+  const oldest = Date.now() / 1000 - RSS_MAX_AGE_S;
+  await Promise.all(RSS_FEEDS.map(async ({ name, url, ccy }) => {
     try {
       const res = await fetch(url, {
         headers: { 'User-Agent': RSS_UA, Accept: 'application/rss+xml, application/xml, text/xml' },
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        signal: AbortSignal.timeout(RSS_TIMEOUT_MS),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const xml = await res.text();
       let n = 0;
       for (const chunk of xml.split(/<item[\s>]/i).slice(1)) {
-        const item = rssItem(chunk.split(/<\/item>/i)[0], name);
-        if (item) { out.push(item); n += 1; }
+        const item = rssItem(chunk.split(/<\/item>/i)[0], name, ccy);
+        if (!item) continue;
+        n += 1;
+        if (item.time >= oldest) out.push(item);
       }
-      if (!n) warnings.push(`${name}: no items parsed`);
+      if (!n) warnings.push(`${name}: no items parsed (${new URL(url).pathname})`);
     } catch (err) {
-      warnings.push(`${name}: ${String(err?.message ?? err)}`);
+      warnings.push(`${name}: ${String(err?.message ?? err)} (${new URL(url).pathname})`);
     }
   }));
   if (!out.length) throw new Error(warnings.join(' · ') || 'No RSS items returned');
@@ -446,7 +510,7 @@ async function newsFeed({ sources, token, newsProvider, topics, category, from, 
 
   if (want.includes('calendar')) {
     try {
-      const r = await cachedFeed('ff', NEWS_FRESH_MS, ffItems);
+      const r = await cachedFeed('ff', NEWS_FRESH_MS, calendarItems);
       items.push(...r.items);
       meta.calendarAt = r.at;
     } catch (err) {
@@ -488,6 +552,11 @@ async function newsFeed({ sources, token, newsProvider, topics, category, from, 
     }
   }
 
+  if (want.includes('social') && social.enabled) {
+    items.push(...social.items());
+    meta.social = social.status();
+  }
+
   const seen = new Set();
   const deduped = [];
   for (const i of items) {
@@ -499,6 +568,26 @@ async function newsFeed({ sources, token, newsProvider, topics, category, from, 
   // so the desk reads what happened before what is coming.
   const nowSec = Math.floor(Date.now() / 1000);
   return { items: await scoreHeadlines(orderFeed(deduped, nowSec)), warnings, meta };
+}
+
+// The saved price history (candleStore.js), opened on first use. null when the
+// file cannot be opened: the bridge then fetches every time, as it used to.
+let candleStore = null;
+let historyApi = null;
+function history() {
+  if (historyApi) return historyApi;
+  try {
+    candleStore = openCandleStore();
+    historyApi = createHistory({
+      store: candleStore,
+      deepInstrument,
+      deepCandles,
+      tvBars: async (symbol, tf, count) => normHistory(await getCandles({ symbol: toTvSymbol(symbol), timeframe: TF_TO_TV[tf], count }), BACKTEST_MAX_CANDLES),
+    });
+  } catch (err) {
+    console.warn(`[history] saved history unavailable — ${err.message}`);
+  }
+  return historyApi;
 }
 
 const json = (res, code, body) => {
@@ -586,6 +675,54 @@ function machineId() {
 
 // A forex order book, when a cTrader demo account is set up in .env (read only).
 const ENV_FILE = new URL('../.env', import.meta.url);
+
+// X and Reddit posts (social.js), tagged with the desk's own impact and
+// currency read and archived as they arrive.
+const social = createSocial({
+  config: socialConfig(process.env, ENV_FILE),
+  classify: (text) => ({
+    impact: RSS_HIGH.test(text) ? 'high' : RSS_MED.test(text) ? 'medium' : 'low',
+    currencies: avCurrencies({ title: text, summary: '' }),
+  }),
+  save: saveNewsItems,
+});
+// The forward test of rules from Reddit and YouTube (rulesTrial.js).
+const rulesTrial = createRulesTrial({ script: trialConfig(process.env, ENV_FILE) });
+// TradingView's bars for one instrument, newest last (a built timeframe is folded from a finer one).
+async function tvBars(symbol, tf, count, cap = MAX_CANDLES) {
+  const built = hasOwn(BUILT_TF, tf) ? BUILT_TF[tf] : null;
+  const raw = await getCandles({
+    symbol: toTvSymbol(symbol), timeframe: TF_TO_TV[built?.from ?? tf], count: built ? Math.min(BACKTEST_MAX_CANDLES, count * 2 + 1) : count,
+  });
+  return built ? foldBars(normHistory(raw, BACKTEST_MAX_CANDLES), built.sec).slice(-count) : normHistory(raw, cap);
+}
+
+// The agent team (server/team.js): it decides here and writes its memory to the
+// Context Nest vault named in .env; the page that holds the engine opens the trade.
+const nestCfg = nestConfig(process.env, ENV_FILE);
+const teamMemory = nestCfg ? createNest(nestCfg) : null;
+const teamDesk = createDesk({
+  team: createTeam({
+    ask: askClaudeCode,
+    memory: teamMemory,
+    facts: createFacts({
+      bars: tvBars,
+      news: recentNews,
+      trades: loadTrades,
+      context: async () => {
+        const [cot, real] = await Promise.all([cotReport().catch(() => null), realRateTable().catch(() => null)]);
+        return { positioning: cot?.currencies, rates: real?.rates };
+      },
+      leaks: (trades) => leaksText(findLeaks(trades)),
+    }),
+  }),
+  file: path.join(LOCAL_DIR, 'team.json'),
+  radar: createRadar({ bars: tvBars }),
+  quote: async (symbol, tf) => priceFacts(symbol, tf, await tvBars(symbol, tf, 220)),
+  memory: teamMemory,
+  trades: loadTrades,
+  log: (m) => console.log(m),
+});
 const ctraderCfg = ctraderConfig(process.env, ENV_FILE);
 const ctrader = ctraderCfg
   ? createCtrader(ctraderCfg, { store: tokenStore(path.join(LOCAL_DIR, 'ctrader-token.json'), ctraderCfg), log: (m) => console.log(m) }) : null;
@@ -663,6 +800,10 @@ async function handle(req, res) {
     return res.end();
   }
 
+  if (url.pathname === '/api/rules-trial') return json(res, 200, rulesTrial.state());
+  // The strategy factory's pipeline (server/factory.js writes the file; a scheduled job runs it).
+  if (url.pathname === '/api/factory') return json(res, 200, { ok: true, ...factorySummary(loadFactory()) });
+
   if (url.pathname === '/api/status') {
     return json(res, 200, {
       ok: true,
@@ -672,6 +813,7 @@ async function handle(req, res) {
       db: dbStatus(),
       dbBackend: backend,
       sentiment: sentimentStatus(),
+      social: social.status(),
       whisper: whisperStatus(),
       // The bridge sends line alerts itself (server/alerts.js): the page then does not.
       drawingAlerts: !!bridgeAlerts,
@@ -695,6 +837,17 @@ async function handle(req, res) {
     // download fails — the reply says which in `source` and why in `warning`.
     let warning = null;
     if (cap === BACKTEST_MAX_CANDLES && url.searchParams.get('deep') === '1') {
+      // The saved series first (historySync.js): the same bars every time, and
+      // only the new ones are downloaded. A short Dukascopy series, or a store
+      // that cannot be opened, falls through to the fetch below.
+      try {
+        const kept = await history()?.stored(symbol, tf);
+        if (kept?.candles.length && (kept.source !== 'dukascopy' || kept.candles.length > count)) {
+          return json(res, 200, { ok: true, symbol, tf, source: kept.source, saved: true, warning: kept.warning, candles: kept.candles });
+        }
+      } catch (err) {
+        console.warn(`[history] ${symbol} ${tf}: ${String(err?.message ?? err).slice(0, 160)}`);
+      }
       try {
         const fold = hasOwn(DEEP_BUILT, tf) ? DEEP_BUILT[tf] : null;
         const instrument = await deepInstrument(symbol, fold?.from ?? tf);
@@ -709,16 +862,27 @@ async function handle(req, res) {
       }
     }
     try {
-      const tvSymbol = toTvSymbol(symbol);
-      const built = hasOwn(BUILT_TF, tf) ? BUILT_TF[tf] : null;
-      const raw = await getCandles({
-        symbol: tvSymbol, timeframe: TF_TO_TV[built?.from ?? tf], count: built ? Math.min(BACKTEST_MAX_CANDLES, count * 2 + 1) : count,
-      });
-      const candles = built ? foldBars(normHistory(raw, BACKTEST_MAX_CANDLES), built.sec).slice(-count) : normHistory(raw, cap);
-      return json(res, 200, { ok: true, symbol, tvSymbol, tf, source: 'tradingview', warning, candles });
+      return json(res, 200, { ok: true, symbol, tvSymbol: toTvSymbol(symbol), tf, source: 'tradingview', warning, candles: await tvBars(symbol, tf, count, cap) });
     } catch (err) {
       return json(res, 502, { ok: false, error: String(err?.message ?? err) });
     }
+  }
+
+  // What is saved (GET) and a download of the standard set or of the symbols
+  // and timeframes named (POST, this machine only: it is minutes of downloads).
+  if (url.pathname === '/api/history') {
+    const h = history();
+    if (!h) return json(res, 503, { ok: false, error: 'The history file could not be opened.' });
+    if (req.method === 'POST') {
+      const refusal = brokerRefusal(req);
+      if (refusal) return json(res, 403, { ok: false, error: 'History downloads are local-only.' });
+      const b = (await readJson(req)) ?? {};
+      const symbols = Array.isArray(b.symbols) ? b.symbols.filter((x) => typeof x === 'string' && x.length <= 24).slice(0, 60) : HISTORY_SYMBOLS;
+      const tfs = Array.isArray(b.tfs) ? b.tfs.filter((x) => STORE_TFS.includes(x)) : STORE_TFS;
+      void h.backfill(symbols, tfs).then((r) => console.log(`[history] download finished: ${r.done} series, ${r.failed.length} failed`));
+      return json(res, 202, { ok: true, progress: h.progress() });
+    }
+    return json(res, 200, { ok: true, file: HISTORY_DB_FILE, progress: h.progress(), series: candleStore.coverage() });
   }
 
   if (url.pathname === '/api/news') {
@@ -1069,6 +1233,53 @@ async function handle(req, res) {
     });
   }
 
+  // One question to Claude on this person's own plan (server/claudeCode.js):
+  // this machine only, even with TV_ALLOW_LAN, like the broker routes.
+  if (url.pathname === '/api/claude' && req.method === 'POST') {
+    const refusal = brokerRefusal(req);
+    if (refusal) return json(res, 403, { ok: false, error: refusal.replace(/broker (routes|orders)/, 'Claude $1') });
+    const b = await readJson(req);
+    const gone = new AbortController(); // the page gave up: stop spending the plan on it
+    res.on('close', () => { if (!res.writableEnded) gone.abort(); });
+    try {
+      return json(res, 200, { ok: true, text: await askClaudeCode(b ?? {}, { signal: gone.signal }) });
+    } catch (err) {
+      return json(res, 502, { ok: false, error: String(err?.message ?? err).slice(0, 300) });
+    }
+  }
+
+  // The agent team (server/team.js). Reading is as open as the journal; anything
+  // that spends the Claude plan or changes the schedule is this machine only.
+  if (url.pathname === '/api/team' && req.method === 'GET') return json(res, 200, { ok: true, ...teamDesk.state() });
+  // The radar reads bars and asks no model: ?symbols=XAU/USD,EUR/USD, or the schedule's own.
+  if (url.pathname === '/api/team/radar' && req.method === 'GET') {
+    try { return json(res, 200, { ok: true, min: teamDesk.state().radarMin, ...(await teamDesk.look((url.searchParams.get('symbols') ?? '').split(',').filter(Boolean))) }); }
+    catch (err) { return json(res, 400, { ok: false, error: String(err?.message ?? err).slice(0, 300) }); }
+  }
+  if (url.pathname.startsWith('/api/team/') && req.method === 'POST') {
+    const refusal = brokerRefusal(req);
+    if (refusal) return json(res, 403, { ok: false, error: refusal.replace(/broker (routes|orders)/, 'team $1') });
+    const b = (await readJson(req)) ?? {};
+    if (url.pathname === '/api/team/run') {
+      // A decision takes minutes: started here, read back from GET /api/team.
+      if (teamDesk.state().running) return json(res, 409, { ok: false, error: `The team is still working on ${teamDesk.state().running.symbol}.` });
+      teamDesk.start(b.symbol, b.tf).catch(() => { /* kept in lastError */ });
+      return json(res, 202, { ok: true, ...teamDesk.state() });
+    }
+    if (url.pathname === '/api/team/auto') return json(res, 200, { ok: true, auto: teamDesk.setAuto(b) });
+    if (url.pathname === '/api/team/submit') {
+      // A plan from Claude Code (MCP propose_trade): gated here, taken as a paper trade by the page.
+      try { return json(res, 200, { ok: true, decision: await teamDesk.submit(b), trading: teamDesk.state().auto.trade }); }
+      catch (err) { return json(res, 400, { ok: false, error: String(err?.message ?? err).slice(0, 300) }); }
+    }
+    if (url.pathname === '/api/team/armed') return json(res, 200, { ok: true, armed: teamDesk.setArmed(b.books)?.length ?? 0 });
+    if (url.pathname === '/api/team/take') {
+      const why = teamDesk.take(String(b.id ?? ''), b);
+      return json(res, why ? 409 : 200, { ok: !why, error: why ?? undefined });
+    }
+    return json(res, 404, { ok: false, error: 'not found' });
+  }
+
   // OANDA practice account (server/broker.js): off unless configured; every
   // order comes from a click in the trade view. Errors come back as 502.
   if (url.pathname.startsWith('/api/broker/')) {
@@ -1355,11 +1566,27 @@ function shutdown(signal) {
     try { socket.close(1001, 'bridge shutting down'); } catch { /* already gone */ }
   }
   void bridgeAlerts?.stop();
+  social.stop();
+  rulesTrial.stop();
+  teamDesk.stop();
   stopOrderBooks();
   ctrader?.stop();
   server.close(() => { void closeDb().finally(() => process.exit(0)); });
   setTimeout(() => process.exit(0), 3000).unref();
 }
+
+// The saved history's hourly pass: every series already kept, brought up to date.
+setTimeout(() => {
+  const pass = () => void history()?.refresh()
+    .then((r) => { if (r.failed) console.warn(`[history] ${r.failed} of ${r.series} saved series could not be refreshed`); })
+    .catch(() => {});
+  pass();
+  setInterval(pass, SYNC_MS).unref();
+}, 60_000).unref();
+
+social.start();
+rulesTrial.start();
+teamDesk.run();
 
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));

@@ -445,7 +445,7 @@ export default function NewsPage() {
                           {rated
                             ? <span className={`impact-chip ${rated}`}>{rated.slice(0, 3).toUpperCase()}</span>
                             : <span className="chip nr-kind">NEW</span>}
-                          <span className="chip nr-kind">{item.feed === 'calendar' ? 'CAL' : 'NEWS'}</span>
+                          <span className="chip nr-kind">{item.feed === 'calendar' ? 'CAL' : item.feed === 'social' ? 'SOCIAL' : 'NEWS'}</span>
                         </span>
                         <span className="nr-body">
                           <b>{itemTitle(item)}</b>

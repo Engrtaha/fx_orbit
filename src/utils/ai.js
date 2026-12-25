@@ -85,6 +85,14 @@ export function aiReady(s = {}) {
 }
 
 export function aiAuthHeaders(s = {}) {
+  if (aiProviderOf(s) === 'anthropic') {
+    return s.aiApiKey ? {
+      'x-api-key': s.aiApiKey,
+      'anthropic-version': '2023-06-01',
+      // Without it the API refuses calls made from a web page.
+      'anthropic-dangerous-direct-browser-access': 'true',
+    } : {};
+  }
   return AI_PROVIDERS[aiProviderOf(s)].keyRequired && s.aiApiKey
     ? { Authorization: `Bearer ${s.aiApiKey}` }
     : {};
@@ -256,7 +264,64 @@ export function attachmentContent(prompt, files, { vision = true } = {}) {
 // (qwen2.5vl: 39 GiB) is more memory than a laptop has.
 export const OLLAMA_CTX = 8192;
 
+// Claude's own Messages API. The current models refuse `temperature` and always
+// think, and thinking counts against max_tokens: a caller's small reply cap
+// (16 for the connection test) would end the call before any answer, so it is
+// not passed on and low effort keeps the reply quick instead.
+const CLAUDE_MAX_TOKENS = 16_000;
+
+const claudeContent = (content) => (typeof content === 'string' ? content : content.map((part) => {
+  if (part.type !== 'image_url') return part;
+  const url = part.image_url.url;
+  const data = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+  return {
+    type: 'image',
+    source: data ? { type: 'base64', media_type: data[1], data: data[2] } : { type: 'url', url },
+  };
+}));
+
+const systemText = (messages) => messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+
+export const isClaude = (s) => ['anthropic', 'claudecode'].includes(aiProviderOf(s));
+
+// Through the bridge, which asks the `claude` command signed in on this machine.
+// Every caller sends one user message; only the last would be answered.
+async function claudeCodeChat(settings, messages, timeoutMs) {
+  const body = await fetchJson(aiEndpoint(settings, '/api/claude'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: aiModelOf(settings),
+      system: systemText(messages),
+      content: claudeContent(messages.findLast((m) => m.role === 'user')?.content ?? ''),
+    }),
+    timeoutMs: timeoutMs ?? aiTimeoutMs(settings),
+  });
+  return body.text ?? '';
+}
+
+async function claudeChat(settings, messages, timeoutMs) {
+  const system = systemText(messages);
+  const body = await fetchJson(aiEndpoint(settings, '/messages'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...aiAuthHeaders(settings) },
+    body: JSON.stringify({
+      model: aiModelOf(settings),
+      max_tokens: CLAUDE_MAX_TOKENS,
+      output_config: { effort: 'low' },
+      ...(system ? { system } : {}),
+      messages: messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: claudeContent(m.content) })),
+    }),
+    timeoutMs: timeoutMs ?? aiTimeoutMs(settings),
+  });
+  if (body.stop_reason === 'refusal') throw new Error('Claude declined to answer this request.');
+  if (body.stop_reason === 'max_tokens') throw new Error('Claude ran out of output space before finishing.');
+  return (body.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+}
+
 export async function aiChat(settings, messages, { temperature = 0.2, json = false, maxTokens, timeoutMs } = {}) {
+  if (aiProviderOf(settings) === 'claudecode') return claudeCodeChat(settings, messages, timeoutMs);
+  if (aiProviderOf(settings) === 'anthropic') return claudeChat(settings, messages, timeoutMs);
   const qwen = isQwen3Vl8b(settings);
   const native = aiProviderOf(settings) === 'ollama';
   const payload = qwen

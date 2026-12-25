@@ -4,7 +4,7 @@
 
 import { bookSetup, isReversalBook, strategyRewardRisk } from '../utils/riskReward';
 import {
-  EMA_SLOW, REVERSAL_LOOKBACK, STRATEGY_DEFAULT_RR, atrAt, chandelierSeries, entrySeries, inSessions, reversalAt, sessionKey, trendEntry,
+  EMA_SLOW, REVERSAL_LOOKBACK, STRATEGY_DEFAULT_RR, atrAt, chandelierSeries, entrySeries, inSessions, reversalAt, sessionKey, setupExit, trendEntry,
 } from './rules';
 
 // Pass thresholds. Common practice, not a standard: at least ~30 trades before
@@ -94,6 +94,7 @@ export const backtestCovers = (book) => !!book?.backtest?.passed
   && (!book.backtest.setup || book.backtest.setup === bookSetup(book))
   && !!book.backtest.adxFilter === !!book.adxFilter
   && !!book.backtest.chandelier === !!book.chandelier
+  && !!book.backtest.holdWeekend === !!book.holdWeekend
   && (book.backtest.sessions ?? '') === sessionKey(book);
 
 // ── Strategy backtest ────────────────────────────────────────────────────────
@@ -118,7 +119,7 @@ export const backtestCovers = (book) => !!book?.backtest?.passed
 // are covered; the result says how many trades that was.
 export function backtestStrategy(book, candles, {
   spread = 0, minRisk = 0, rr: rrIn = null, maxBars = Infinity, closesWeekend = false, criteria = {}, swap = null, news = null,
-  slippage = 0, riskScale = 1,
+  slippage = 0, riskScale = 1, maxCostShare = Infinity,
 } = {}) {
   const closed = (candles ?? []).slice(0, -1); // the last bar is still forming
   // The bar spacing, and what counts as the market shutting (a weekend): live
@@ -134,6 +135,9 @@ export function backtestStrategy(book, candles, {
   const weekendGap = (a, b) => b - a > shutGap
     && (new Date(b * 1000).getUTCDay() < new Date(a * 1000).getUTCDay() || b - a >= 2 * 86400);
   const reversal = isReversalBook(book);
+  // A book that holds through the weekend is not closed on Friday: Monday's
+  // open is its next price, and a stop it gapped past fills at that open.
+  const fridayClose = closesWeekend && !book?.holdWeekend;
   const rr = rrIn ?? strategyRewardRisk(book) ?? STRATEGY_DEFAULT_RR;
   const dirs = book?.directions ?? [];
   const wantLong = !dirs.length || dirs.includes('bull');
@@ -153,6 +157,8 @@ export function backtestStrategy(book, candles, {
     return lo < pause.length && pause[lo] <= t + w;
   };
   const trail = book?.chandelier ? chandelierSeries(closed) : null;
+  // A setup with its own exit (rules.SETUP_EXITS) leaves at that bar's close and has no target.
+  const ruleExit = reversal ? null : setupExit(book);
   const trades = [];
   let busyUntil = -1;
   for (let i = EMA_SLOW; i < closed.length - 1; i++) {
@@ -183,17 +189,20 @@ export function backtestStrategy(book, candles, {
       kind = e.kind;
     }
     if (!side || (side === 'BUY' && !wantLong) || (side === 'SELL' && !wantShort)) continue;
+    // The signal desk's cost limit (rules.READ.maxCostShare): not taken live, so not counted.
+    if ((Math.max(spread, Number(closed[i].spread) || 0) + 2 * slippage) / risk > maxCostShare) continue;
     // Entry is at this bar's close, the next bar's open time.
     if (!inSessions(book, closed[i + 1].time)) continue;
     if (nearRelease(closed[i + 1].time)) { newsSkipped += 1; continue; }
     const dir = side === 'BUY' ? 1 : -1;
     let sl = entry - dir * risk;
     // A trailing book has no fixed target: the Chandelier stop takes it out.
-    const tp = trail ? dir * Infinity : entry + dir * risk * rr;
+    const tp = trail || ruleExit ? dir * Infinity : entry + dir * risk * rr;
     const last = Number.isFinite(maxBars) ? i + maxBars : closed.length - 1;
     let R = null;
     let exit = last;
     let weekend = false;
+    let ruled = false;
     for (let j = i + 1; j <= Math.min(last, closed.length - 1); j++) {
       const c = closed[j];
       // The stop is assumed first when one bar reaches both, as live.
@@ -204,7 +213,8 @@ export function backtestStrategy(book, candles, {
         break;
       }
       if (dir > 0 ? c.high >= tp : c.low <= tp) { R = rr; exit = j; break; }
-      if (closesWeekend && j + 1 < closed.length && weekendGap(c.time, closed[j + 1].time)) {
+      if (ruleExit?.(closed, j)) { R = ((c.close - entry) * dir) / risk; exit = j; ruled = true; break; }
+      if (fridayClose && j + 1 < closed.length && weekendGap(c.time, closed[j + 1].time)) {
         R = ((c.close - entry) * dir) / risk;
         exit = j;
         weekend = true;
@@ -219,7 +229,7 @@ export function backtestStrategy(book, candles, {
       R = ((closed[last].close - entry) * dir) / risk;
     }
     const stopped = exit < last;
-    const outcome = weekend ? 'weekend' : !trail && R >= rr ? 'tp' : trail && stopped && R >= 0 ? 'trail' : R < 0 && stopped ? 'sl' : 'time';
+    const outcome = weekend ? 'weekend' : ruled ? 'rule' : !trail && !ruleExit && R >= rr ? 'tp' : trail && stopped && R >= 0 ? 'trail' : R < 0 && stopped ? 'sl' : 'time';
     // Slippage (price units) on the entry and on any exit at market: a stop,
     // a trailing stop, the weekend close or the time stop. A target is a limit.
     const slipped = slippage * (outcome === 'tp' ? 1 : 2);
@@ -248,6 +258,7 @@ export function backtestStrategy(book, candles, {
     setup: bookSetup(book),
     adxFilter: !reversal && !!book?.adxFilter,
     chandelier: !!book?.chandelier,
+    holdWeekend: !!book?.holdWeekend,
     sessions: sessionKey(book),
     swapModelled: trades.some((t) => t.swapR != null),
     newsPause: newsFrom == null ? null : { from: newsFrom, skipped: newsSkipped, covered: trades.filter((t) => t.time >= newsFrom).length },

@@ -41,4 +41,6 @@ backups/
 .serena/
 # This machine's news cache (server/db/sqlite.js NEWS_DB_FILE): never shared
 data/news.db
+# This machine's saved price history (server/candleStore.js): downloaded again on any machine
+data/history.db
 data/news.db-journal

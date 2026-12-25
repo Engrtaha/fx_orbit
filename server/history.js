@@ -103,16 +103,17 @@ export function withSpread(bid, ask) {
   });
 }
 
-// Two tabs backtesting the same pair share one download.
+// Two tabs backtesting the same pair share one download. `from` (ms): only the
+// bars since then, for a saved series that has the rest (historySync.js).
 const inflight = new Map();
-export function deepCandles(symbol, tf, instrument, { now = Date.now() } = {}) {
-  const key = `${instrument}:${tf}`;
+export function deepCandles(symbol, tf, instrument, { now = Date.now(), from = null } = {}) {
+  const key = `${instrument}:${tf}:${from ?? ''}`;
   if (inflight.has(key)) return inflight.get(key);
   const job = (async () => {
     const { getHistoricalRates } = await load();
     const fetchSide = (priceType) => getHistoricalRates({
       instrument,
-      dates: { from: new Date(now - DEEP_YEARS[tf] * 365.25 * 86400e3), to: new Date(now) },
+      dates: { from: new Date(from ?? now - DEEP_YEARS[tf] * 365.25 * 86400e3), to: new Date(now) },
       timeframe: DEEP_TF[tf],
       priceType,
       format: 'json',

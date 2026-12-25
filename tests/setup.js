@@ -15,6 +15,7 @@ globalThis.localStorage = {
 export function seedStorage(settings) {
   store.clear();
   // Exact fills unless a test asks for slippage (Settings default 0.5 spreads).
-  localStorage.setItem('fxorbit-settings', JSON.stringify({ slippageSpreads: 0, ...settings }));
+  // researchedAdded: a test's library holds only what the test puts there.
+  localStorage.setItem('fxorbit-settings', JSON.stringify({ slippageSpreads: 0, researchedAdded: 99, ...settings }));
   localStorage.setItem('fxorbit-strategies', JSON.stringify([]));
 }

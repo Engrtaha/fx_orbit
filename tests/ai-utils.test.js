@@ -244,6 +244,36 @@ describe('Ollama wiring', () => {
     expect(calls[0].body).toEqual({ model: 'm', temperature: 0.2, messages: [{ role: 'user', content: 'Reply OK' }], max_tokens: 8 });
   });
 
+  it('calls Claude on its Messages API: system apart, images converted, no temperature or small cap', async () => {
+    const calls = [];
+    let reply = { stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: 'OK' }] };
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      calls.push({ url: String(url), headers: opts.headers, body: JSON.parse(opts.body) });
+      return { ok: true, json: async () => reply };
+    }));
+    const settings = { aiProvider: 'anthropic', aiBaseUrl: '', aiApiKey: 'sk-ant-1', aiModel: '' };
+    const messages = [
+      { role: 'system', content: 'Be brief' },
+      { role: 'user', content: [{ type: 'text', text: 'Read' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
+    ];
+    expect(await aiChat(settings, messages, { maxTokens: 16, json: true })).toBe('OK');
+    expect(calls[0].url).toBe('https://api.anthropic.com/v1/messages');
+    expect(calls[0].headers).toMatchObject({ 'x-api-key': 'sk-ant-1', 'anthropic-dangerous-direct-browser-access': 'true' });
+    expect(calls[0].headers).not.toHaveProperty('Authorization');
+    expect(calls[0].body).toEqual({
+      model: 'claude-opus-5-6',
+      max_tokens: 16_000,
+      output_config: { effort: 'low' },
+      system: 'Be brief',
+      messages: [{ role: 'user', content: [
+        { type: 'text', text: 'Read' },
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } },
+      ] }],
+    });
+    reply = { stop_reason: 'refusal', content: [] };
+    await expect(aiChat(settings, messages)).rejects.toThrow('declined');
+  });
+
   it('adds /v1 to the documented Ollama address and falls back to its own model', async () => {
     const { chatEndpoint, aiModelOf, aiJsonMode } = await import('../src/utils/ai.js');
     const o = { aiProvider: 'ollama', aiBaseUrl: 'http://localhost:11434', aiModel: '' };

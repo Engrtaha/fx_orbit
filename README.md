@@ -36,6 +36,26 @@ falls back to TradingView and the strategy card says so. The app never tries to
 get past Dukascopy's firewall. Check Dukascopy's terms of use before relying on
 the data.
 
+### Saved history
+
+The bridge keeps the bars it fetches for backtests in `data/history.db` (15m,
+1H, 4H and 1D; this machine's own file, not committed). A backtest, a track
+record and the Market research scan then read the same bars every time, and
+only the bars since the last one saved are downloaded. Saved series are brought
+up to date hourly while the bridge runs, so daily history grows past
+TradingView's 5,000 bars.
+
+```bash
+npm run history              # download or update 16 instruments, then list them
+npm run history -- status    # list what is saved
+npm run history -- XAU/USD   # only these instruments
+```
+
+The first full download takes 10 to 20 minutes and about 150 MB. Indices and
+BTC/ETH also get Dukascopy's own intraday series, kept apart from the chart's
+(another venue's prices). A hole of more than four days in a series is counted
+under `gaps`. Delete the file to start over; nothing else depends on it.
+
 ## Headline sentiment model (optional)
 
 The bridge can read RSS headlines with FinBERT running on your machine. It is off
@@ -48,6 +68,104 @@ FXORBIT_SENTIMENT=1 npm run dev
 
 `/api/status` reports whether the model is ready. Its read only breaks ties:
 it counts where the keyword read found no direction.
+
+## X and Reddit posts on the desk (optional)
+
+The bridge can collect posts from five market accounts on X and four trading
+subreddits (the lists are in `server/social.js`) every 10 and 20 minutes,
+whether or not a page is open. They appear on the News page with a `SOCIAL`
+chip and are saved in `data/news.db` with the headlines (the newest 50,000
+items are kept).
+
+Nothing trades on them. Each new trade records a **social bias** next to its
+news bias, and History → What works → *Social alignment* shows whether trades
+with the chatter did better. A signal's review sees the posts as `news.social`
+and is told they are no reason to take or skip a trade. Measured before this
+was built: r/Gold activity against the next XAU/USD daily bar, 232 bars, no
+effect (every |t| under 1.2). On the first live pull 9 of 161 posts read a
+direction for a currency, 8 of them from X.
+
+The scrapers are not dependencies of this app. Install them anywhere and name
+them in `.env`; a missing line leaves that source off:
+
+```bash
+npm i xactions@5.0.0                       # X, no login
+pip install reddrix && reddrix install     # Reddit, no login (downloads a browser)
+```
+
+```
+FXORBIT_SOCIAL_XACTIONS=D:/social-lab/node_modules/xactions
+FXORBIT_SOCIAL_PYTHON=D:/social-lab/.venv/Scripts/python.exe
+```
+
+Each runs as its own short process without the bridge's keys. `/api/status`
+shows the last pull of each under `social`. Without a login X serves a current
+timeline for few accounts, and no search. Both sites' terms restrict scraping:
+check them before relying on this.
+
+## Claude as the app's AI (optional)
+
+Settings → AI Model Integration → **Claude Code (my plan)** needs no API key. The
+bridge runs the `claude` command signed in on this machine, with no tools, and each
+question counts against that person's Claude plan limits. Everyone who clones the
+repo uses their own login; the route answers this machine only. **Claude (API key)**
+calls Anthropic directly instead and is billed per use.
+
+## Agent team (optional)
+
+The **Agent Team** page runs a desk of eight members, in the order of the
+TradingAgents paper (arXiv 2412.20138): four analysts (technical, macro, news,
+sentiment) each read their own slice of the facts, a bull and a bear argue the two
+sides, a trader writes one plan (BUY, SELL or WAIT, with a stop and a target) and a
+risk manager approves or vetoes it. Each member is one question to Claude through
+the `claude` command signed in on this machine (`server/team.js`): eight questions
+and one to three minutes a decision, no API key.
+
+- **What the code decides, not a prompt.** The bars, ATR, EMAs and RSI are worked
+  out before any model sees them. A plan passes only with a stop on the right
+  side, 0.3 to 5 ATR from the price, and a target at least as far away; a veto,
+  or an approval that cannot be read, is a WAIT. A closed market costs no questions.
+- **Trading.** With *Open a paper trade from each approved plan* on, the window
+  that holds the live feed opens the trade through the same engine as every other
+  source (source `Agent Team` in History): your risk per trade, the daily loss
+  limit, one trade per instrument and the news pause all apply. A plan older than
+  10 minutes, or one the price has moved away from, is left alone. So is a plan for
+  an instrument an armed strategy book trades: a team position there would keep
+  the books out, and their forward test comes first. These are paper
+  trades; the team is not connected to a broker.
+- **On its own.** *Ask the team on a schedule* runs the chosen instruments every
+  15 minutes to 24 hours from the bridge, with the browser closed too (a trade
+  still needs the app window open).
+- **Radar.** With *Let the radar choose* on, each turn scores the instruments 0 to 100 on 1H
+  bars alone (4H trend, hourly swings, RSI pullback, momentum, in ATR; after the
+  technical pillar of
+  [Chris0x88/hyperliquid-agent](https://github.com/Chris0x88/hyperliquid-agent))
+  and asks the team only about the best one at 55 or more (`RADAR_MIN` in
+  `server/team.js`), so a quiet market costs no questions. The threshold sets
+  how often the team is asked, not how good the ask is. On saved 1H history (16
+  instruments, one reading a day, before costs) the next 24 hours averaged
+  +0.25 ATR in the radar's direction at 60 or more (1,674 readings, t 2.4), but
+  -0.07 at 55 to 59, +0.12 at 50 to 54 and +0.03 under 40: the bands do not
+  rise with the score, and on the four instruments the team trades 60 or more
+  made +0.06 ATR (t 0.3). At 60 the team was asked on 26% of hours (about 31
+  times a week), at 55 on 49% (about 59). `node scripts/radar-check.mjs`
+  repeats the first measurement.
+- **Memory (Context Nest).** Set `FXORBIT_NEST` to a
+  [Context Nest](https://github.com/promptowl/contextnest) vault (`npm i -g
+  @promptowl/contextnest-cli`, `ctx init`) and every decision is written there as a
+  published note under `nodes/decisions/`. Notes tagged `#lesson` are given to the
+  trader once they are published, so a lesson an agent wrote waits for your
+  `ctx review approve`.
+- **Hermes and other agents.** The MCP server (below) has `desk_status`, `radar`,
+  `team_run` and `team_decisions`; `hermes/README.md` sets up a
+  [Hermes](https://github.com/NousResearch/hermes-agent) agent as the desk's
+  outside operator (persona, a desk check every two hours, a nightly review that
+  writes lessons to the vault for your approval). An outside agent can scan, ask
+  and read; it has no way to open a trade.
+
+Not measured: whether the team's decisions make money. It has no closed trades yet,
+and free model discretion has no tested edge here. Judge it in History by source
+once it has a few dozen trades.
 
 ## Local dictation (optional)
 
@@ -155,6 +273,101 @@ Read only: the bridge connects to cTrader's demo server and has no order message
 all. It shows one broker's book, not the whole forex market. The token lasts about 30
 days and is renewed by itself; the new one is kept in `~/.cache/fxorbit`. With
 several demo accounts, `CTRADER_ACCOUNT` names the one to use.
+
+## Rules taken from Reddit and YouTube
+
+Posts and videos that state a full rule (entry, stop, exit) were coded as
+written and run with the app's costs; the notes are in `src/data/rules.js`
+(the seventh study). One held up and is a setup you can pick on the Strategies
+page: **Daily dip** (long a daily close far under the 10-day high and low in
+its own bar, out at the first close above the day before's high), with two
+ready-made books for US500 and US100, graded unproven. The opening-range and
+fair-value-gap day-trading rules, the ones most often posted, lost after costs
+on every market tested. The scripts that ran the tests are outside this repo.
+
+**Above the average (sma50).** A setup from a "Claude + TradingView" course: long the
+first close above the 50-bar average, out on the first close under it, 3 ATR stop. The
+course's claim holds on Bitcoin's daily bars (3.75x buy and hold since 2015, ahead in
+each third) and fails on gold, US500 and EUR/USD; as a setup with costs no market
+reaches t 2 (rules.js, tenth study). No ready-made book; it is in the forward test.
+
+**Strategy factory.** `npm run factory` (`server/factory.js`) backtests every setup on
+every instrument with saved bars, on 1H, 4H and 1D, both ways, long only and short only,
+once each, with this page's costs, and keeps the pipeline in `~/.cache/fxorbit/factory.json`.
+A fixed court judges each cell: 60 or more trades, t of 2.5 or more, positive in both
+halves and in 4 of 5 periods. The first full run (2026-12-24): 3,042 cells, 7 passed,
+and about 12 pass that t test by luck alone, so the panel says so and a pass makes a
+*candidate*, never an armed book. No cell passes on an instrument whose overnight
+financing is not in the rate table (USD/TRY and the other exotics, HK50): the carry it
+leaves out can be most of the result. A setup that trades one way counts as one try. Each later run recomputes a candidate's forward
+record (its trades since the day it was tested) and its state: forward (too early),
+alive, soft, decaying or dead. The Strategies page shows the pipeline; MCP
+`factory_status` serves it; a Hermes job without a model runs it nightly
+(`hermes/scripts/fxorbit_factory.py`) and only speaks when a state changes.
+
+**Day trader.** The method of the "Day Trader skill" pack
+(github.com/jakeschincariol/day-trader-skill, US stocks) on FX Orbit's own instruments
+and paper account: the skill `hermes/skills/fxorbit-day-trader` takes one trade from
+scan to paper order (closed-bar entry, stop and target before the entry, odds, size,
+gate, flat-by). MCP `time_machine` (`src/utils/timeMachine.js`) replays the rest of a
+plan's session 10,000 times from the instrument's own last 60 days of bars, each bar
+drawn from the same time of day, and returns target first / stop first / neither, the
+average R before and after the spread, the same distances at the same clock on each
+past day, and a verdict that weighs the target's size; seeded, so a run repeats.
+`propose_trade` takes `holdMinutes`: the engine closes the trade at the market when
+the time is up. The pack's opening-range breakout was measured, not armed: +0.09R and
++0.10R a trade on US100 and US500 (t 1.3 and 1.4, two years), negative on five other
+markets, -0.21R together; it runs in the forward test.
+
+**Trial books.** Twelve books with ids `t-*` (`src/data/strategyBook.js`) are factory
+cells that pass the page's backtest but not the factory's court. They are armed to
+collect a forward record and trade a fifth of the risk per trade (`riskScale`), outside
+the split between an instrument's other books. An outside desk (Claude Code, Hermes)
+is held by the bridge to one position at a time and two losses a day (UTC).
+
+**Paper check.** MCP `paper_check` (`server/paperCheck.js`) answers "does the paper
+account trade the rule that was backtested?". The trading window reports its armed books
+to the bridge, with whether the engine trades each (an armed book whose stored backtest no
+longer covers it is skipped silently). For each, the trades its rule makes on the saved
+bars since it was armed are matched one by one to the journal: trades missing from the
+journal, journal trades the replay does not have, and the average difference in R.
+
+**Rules on trial.** A rule that lost its backtest is not dropped and forgotten:
+the Strategies page lists each one with its author's claim, its backtest and
+its record on the real market since 2026-12-23, the day after the backtests
+end. The bridge runs the job named by `FXORBIT_RULES_TRIAL` in `.env` every
+three hours (`server/rulesTrial.js`); it replays each rule on the new days'
+1-minute bars with their real spreads. Nothing in it opens a position. The
+daily dip, the one rule that passed, is traded on paper by its two books.
+
+Seven more ready-made books (2026-12-24, the ninth study in `rules.js`), all graded
+unproven: USD/JPY SuperTrend 4H and smart money 4H, Bitcoin EMA cross 1D and
+inside bar 4H, Solana EMA cross 1D, Keltner 4H and inside bar 1D. Each passes
+the page's backtest with costs (38 to 263 trades, +0.11R to +0.42R a trade), and
+only USD/JPY SuperTrend is above t 2 (263 trades in 8 years, t 2.3). They were
+picked because they had passed before, so a pass proves little; the Bitcoin
+inside bar loses on a longer history with a wider spread. Each card says what
+was measured.
+
+**Market Strategy finder** (Strategies → Market Strategy). Pick an instrument
+and it runs every rule the app has there, long and short apart, on 1H, 4H and
+daily history (78 results), with live costs. Only results that pass the
+backtest gate are offered; *Use* saves one as a book on that rule, timeframe
+and side, and *Auto-trade* on its card runs the full backtest before it can
+trade. Each row carries an evidence label: with 78 results the best reaches
+t 2 to 2.5 by luck, so *strong* needs t 3 or more and a recent 30% that made
+money. The 78 are kept on the saved book as trials for its deflated Sharpe.
+It replaced a generator that drew a style name, EMA length and stop and target
+multiples at random: six of its plans, saved and backtested on two years of
+15-minute bars, lost 0.08R to 0.41R a trade.
+
+**Several armed books on one instrument.** Each armed book holds its own
+position, and the armed books of an instrument split the risk per trade between
+them (six books on gold risk together what one trade does), so each book's
+forward test is made of its own trades. A manual trade, a signal or an agent
+team trade still takes the instrument whole: one of those and the books wait.
+Before 2026-12-24 the books shared one position; replayed together, the fastest
+book took it and the gold 55-day breakout kept 1 of its 14 trades.
 
 ## Practice and review tools
 
@@ -419,14 +632,52 @@ several demo accounts, `CTRADER_ACCOUNT` names the one to use.
 - **Slippage** (Settings): charged on entries and stops in backtests and paper
   fills, as a share of the typical spread (default 0.5).
 
-## Journal for Claude and other AI apps (MCP, read only)
+## Journal and chart desk for Claude and other AI apps (MCP, no trading)
 
 `server/mcp.js` lets Claude Desktop, Claude Code or any MCP client read the
 journal: summary, breakdowns, leaks, Edge Score, trades and the day journal,
-plus the economic calendar the app archived and the market context (COT
-positioning and real rates, fetched from the CFTC and BIS when asked).
-It reads `data/fxorbit.db` and cannot place, change or delete anything. The
+plus the economic calendar the app archived, the market context (COT
+positioning and real rates, fetched from the CFTC and BIS when asked) and the
+saved price history (`price_history`, `history_coverage`).
+It reads `data/fxorbit.db` and `data/history.db` and cannot place, change or delete anything. The
 numbers it returns are your paper journal, so the AI app you connect sees them.
+With the app running, `desk_status` gives the desk at a glance, `radar` scores
+instruments on price alone, `team_decisions` reads the agent team's decisions and
+`team_run` asks it for a new one (eight questions on your Claude plan); none of
+them opens a trade.
+
+**Chart desk.** The same server lets Claude work on FX Orbit's chart the way the
+"Claude + TradingView" setups do on TradingView's, with no TradingView bridge:
+
+| Tool | What it does |
+|---|---|
+| `chart_read` | Per timeframe (default 1D, 4H, 1H): trend from swing highs and lows, the last break of structure or change of character, key support and resistance (swing clusters, range extremes, round numbers; distance in ATR), SMA 20/50/200, RSI 14, MACD, ATR |
+| `chart_draw` | Draws levels (resistance red, support green) and marks (HH, HL, BOS…) on the app's chart; they show within ten seconds |
+| `chart_clear` | Removes what it drew (ids starting `claude-`), never your drawings |
+| `backtest` | Runs one of the app's setups on all saved bars with the app's own backtest and costs; the same numbers as the Strategies page, without the news pause |
+| `position_size` | Units and lots for a stated risk |
+
+Ask in plain words: "Read gold on the daily, 4-hour and hourly, draw the key levels,
+then give me a plan with 0.5% risk." The `fxorbit-chart-desk` skill
+(`hermes/skills/fxorbit-chart-desk`; copy it to `~/.claude/skills/` for Claude Code)
+holds the workflows and the pre-trade checklist. `chart_draw` and `chart_clear`
+write drawings through the running app and nothing else.
+
+**Paper orders from Claude Code (off unless you switch it on).** Register the
+server with `FXORBIT_PAPER_ORDERS=1` and it also offers `propose_trade`:
+
+```bash
+claude mcp add fx-orbit -e FXORBIT_PAPER_ORDERS=1 -- node /path/to/fx_orbit/server/mcp.js
+```
+
+Claude sends a plan (side, stop, target, its reasons); the bridge judges it with the
+agent team's gate (stop and target on the right side, stop 0.3 to 5 ATR away, reward
+at least 1x the risk, at most six plans a day), and the window that holds the engine
+opens it on the **paper** account at the live price, so your risk per trade, the daily
+loss stop, one position an instrument and the news pause apply. Instruments an armed
+strategy book trades are refused. The trade's source is `Claude Code` (History page
+filter; `desk_status` keeps its record). "Paper trade from each approved plan" on the
+Agent Team page is the off switch. No tool reaches a brokerage account.
 
 ```bash
 claude mcp add fx-orbit -- node /path/to/fx_orbit/server/mcp.js
@@ -523,6 +774,8 @@ All optional. Set them before `npm run dev`.
 | `FXORBIT_DB_FILE` | Use another SQLite file (tests use this). |
 | `FXORBIT_HISTORY_CACHE` | Where Dukascopy history is cached (default `~/.cache/fxorbit/dukascopy`). |
 | `FXORBIT_SENTIMENT` / `FXORBIT_SENTIMENT_MODEL` | `1` turns on the FinBERT headline model; the second picks another model id. |
+| `FXORBIT_SOCIAL_XACTIONS` / `FXORBIT_SOCIAL_PYTHON` | Turn on X and Reddit posts on the desk: the installed `xactions` package, and a Python that has `reddrix` (see above; environment or `.env`). |
+| `FXORBIT_NEST` / `FXORBIT_NEST_CLI` | The agent team's memory: a Context Nest vault folder, and the CLI's `dist/index.js` when it is not in npm's global folder on Windows (see *Agent team*; environment or `.env`). |
 | `FXORBIT_WHISPER` / `FXORBIT_WHISPER_MODEL` | `1` turns on local dictation (Whisper); the second picks another model id. |
 | `FXORBIT_POLL` | `1` forces Vite to poll for file changes, `0` forbids it. |
 | `OANDA_PRACTICE_TOKEN` / `OANDA_PRACTICE_ACCOUNT` | Turn on the OANDA practice mirror (see above; environment only). The token alone, in the environment or `.env`, turns on OANDA's order and position books (*Market context*). |
@@ -531,7 +784,7 @@ All optional. Set them before `npm run dev`.
 | `FXORBIT_AUTO_SYNC` | `1`: `npm run dev` runs `npm run db:sync` first (commits and pushes the database without asking; a failure only warns). Off by default. |
 | `FXORBIT_LOCAL_DIR` | Where this machine's own files go: recorded order books, alerts, waiting orders (default `~/.cache/fxorbit`). |
 | `OLLAMA_BIN` / `OLLAMA_HOST` | Where `npm run dev` finds and serves Ollama for local AI. |
-| `FH_BASE` / `AV_BASE` / `FF_BASE` | Override the Finnhub, Alpha Vantage and ForexFactory URLs (for a proxy or a test server). Your news API key is sent to whatever `FH_BASE`/`AV_BASE` names, so only point them at a server you trust. |
+| `FH_BASE` / `AV_BASE` / `FF_BASE` / `MYFX_BASE` | Override the Finnhub, Alpha Vantage, ForexFactory and Myfxbook (released figures) URLs (for a proxy or a test server). Your news API key is sent to whatever `FH_BASE`/`AV_BASE` names, so only point them at a server you trust. |
 
 ## Licence
 

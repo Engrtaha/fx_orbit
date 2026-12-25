@@ -24,9 +24,10 @@ export const DB_FILE = process.env.FXORBIT_DB_FILE
 // .gitignore). Each machine fetches its own headlines; sharing them made the
 // committed file mostly news, re-committed whole on every sync.
 export const NEWS_DB_FILE = process.env.FXORBIT_NEWS_DB_FILE || path.join(path.dirname(DB_FILE), 'news.db');
-// shortcut: keeps the newest 5000 news items so the news cache stays small;
-// raise it if older headlines matter.
-export const MAX_NEWS = 5000;
+// Keeps the newest 50,000 items. It was 5,000 until social posts
+// were archived too (social.js): at ~300 items a day that was under three weeks,
+// too short to test a feed's readings against price.
+export const MAX_NEWS = 50000;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS trade_history (

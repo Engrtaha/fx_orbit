@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { decodeEntities, orderFeed, utcUnix } from '../server/newsParse.js';
+import { decodeEntities, mergeActuals, myfxEvents, orderFeed, utcUnix } from '../server/newsParse.js';
 
 describe('news feed order', () => {
   it('keeps every upcoming event after at most 200 recent items', () => {
@@ -15,6 +15,42 @@ describe('news feed order', () => {
     expect(out[199].id).toBe('p199');
     expect(out[200].id).toBe('f0'); // then soonest first
     expect(out.at(-1).id).toBe('f129'); // Friday's last release is still there
+  });
+});
+
+describe('released figures', () => {
+  const T = Date.UTC(2026, 11, 23, 13, 30) / 1000;
+  const ff = (title, previous, estimate, over = {}) => ({ id: `FF:${title}`, feed: 'calendar', currency: 'USD', time: T, title, previous, estimate, actual: null, ...over });
+  const print = (title, previous, estimate, actual, over = {}) => ({ currency: 'USD', time: T, title, previous, estimate, actual, ...over });
+
+  it('reads Myfxbook items: currency from the country, figures from the table', () => {
+    const cell = (v) => `&#60;td&#62; ${v} &#60;/td&#62;`;
+    const item = (title, slug, cells) => `<item><title>${title}</title><link>https://www.myfxbook.com/forex-economic-calendar/${slug}/x</link>`
+      + `<pubDate>Wed, 23 Dec 2026 13:30 GMT</pubDate><description>${cells.map(cell).join('')}</description></item>`;
+    const out = myfxEvents(`<rss>${item('United States Core PCE Price Index MoM', 'united-states', ['-5 seconds', '', '0.3%', '0.2%', '0.4%'])}`
+      + `${item('Kuwait M2 Money Supply YoY', 'kuwait', ['1h', '', '1.6%', '', ''])}</rss>`);
+    expect(out).toEqual([{ time: T, currency: 'USD', title: 'Core PCE Price Index MoM', previous: '0.3%', estimate: '0.2%', actual: '0.4%' }]);
+  });
+
+  it('puts each actual on its own event when several print in one minute', () => {
+    const events = [ff('Core PCE Price Index m/m', '0.3%', '0.2%'), ff('Personal Spending m/m', '0.3%', '0.3%'), ff('New Home Sales', '701K', '655K')];
+    const out = mergeActuals(events, [
+      print('PCE Price Index MoM', '0.3%', '0.0%', '0.1%'), // shares a previous with two events, belongs to neither
+      print('Personal Spending MoM', '0.3%', '0.3%', '0.5%'),
+      print('Core PCE Price Index MoM', '0.3%', '0.2%', '0.4%'),
+      print('New Home Sales', '0.701M', '0.66M', '0.68M'), // other units, rounded
+    ]);
+    expect(out.map((e) => e.actual)).toEqual(['0.4%', '0.5%', '0.68M']);
+    expect(events[0].actual).toBeNull(); // the input is not changed
+  });
+
+  it('leaves an event alone without a figure in common, another currency or another minute', () => {
+    const events = [ff('GDP m/m', '-0.3%', '0.2%')];
+    expect(mergeActuals(events, [print('GDP MoM', '1.1%', '0.9%', '0.4%')])[0].actual).toBeNull();
+    expect(mergeActuals(events, [print('GDP MoM', '-0.3%', '0.2%', '0.4%', { currency: 'CAD' })])[0].actual).toBeNull();
+    expect(mergeActuals(events, [print('GDP MoM', '-0.3%', '0.2%', '0.4%', { time: T + 1800 })])[0].actual).toBeNull();
+    expect(mergeActuals(events, [print('Retail Sales', '-0.3%', '0.7%', '0.4%')])[0].actual).toBeNull(); // one number by chance, no word shared
+    expect(mergeActuals(events, [print('GDP MoM', '-0.3%', '0.2%', null)])[0].actual).toBeNull(); // not printed yet
   });
 });
 

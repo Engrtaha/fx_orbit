@@ -60,6 +60,17 @@ export const GROUPINGS = {
       return Math.sign(b) === (t.side === 'SELL' ? -1 : 1) ? 'With the news' : 'Against the news';
     },
   },
+  // X and Reddit posts read the same way (newsWatch.socialBias), kept apart
+  // so the History page can say whether chatter ever helped.
+  social: {
+    label: 'Social alignment (X, Reddit)',
+    key: (t) => {
+      const b = t.context?.socialBias;
+      if (b == null) return NOT_RECORDED;
+      if (Math.abs(b) < NEWS_BIAS_MIN) return 'No clear chatter';
+      return Math.sign(b) === (t.side === 'SELL' ? -1 : 1) ? 'With the chatter' : 'Against the chatter';
+    },
+  },
   // The candle pattern the last closed 15m bar completed (utils/candlePatterns.js).
   pattern: {
     label: 'Candle pattern (15m)',

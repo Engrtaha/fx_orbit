@@ -10,6 +10,18 @@ describe('what works breakdown', () => {
     expect(tradeR(closed({ sl: 0, entry: 0 }))).toBeNull();
   });
 
+  it('groups by social alignment apart from the news', () => {
+    const trades = [
+      closed({ context: { newsBias: -0.6, socialBias: 0.6 } }),
+      closed({ side: 'SELL', sl: 101, exit: 101, pnl: -10, context: { socialBias: 0.6 } }),
+      closed({ context: { socialBias: 0 } }),
+      closed({ context: { newsBias: 0.6 } }), // taken before posts were collected
+    ];
+    const rows = Object.fromEntries(breakdown(trades, 'social').map((r) => [r.key, r.count]));
+    expect(rows).toMatchObject({ 'With the chatter': 1, 'Against the chatter': 1, 'No clear chatter': 1 });
+    expect(Object.keys(rows)).toHaveLength(4); // the last is the not-recorded group
+  });
+
   it('groups by news alignment against the trade side', () => {
     const trades = [
       closed({ context: { newsBias: 0.6 } }), // BUY with bullish news
