@@ -625,6 +625,26 @@ export function donchian55Signals(bars) {
 // was a falling market, so it leans with the drift. Since then the bridge refuses
 // an outside plan while one is open or after two losses in a UTC day (team.js).
 
+// ── The fourteenth study (2026-12-25): a weekly SPY call calendar (options) ──
+// YouTube 1GX8bv1EaAA: every Friday sell the at-the-money SPY call about 60 days
+// out, buy the same strike about 90 days out, close at +30% of the debit or the
+// day before the short call expires, no stop. Its claim: 72% wins and +$9,790 on
+// one contract from 2018 to 2026, before commissions and slippage.
+// FX Orbit trades no options and no free source of past option prices exists, so
+// the rule was priced by a model (social-lab scripts/study/calendar.mjs): S&P 500
+// daily closes, implied volatility from the CBOE indices VIX, VIX3M and VIX6M,
+// Black-Scholes with a flat smile. 524 Friday entries, July 2016 to December 2026:
+//   before costs  74% wins, +$8,027, +0.045R a trade (the video's shape, about)
+//   after costs   74% wins, +$3,520, +0.013R, largest fall $6,295, 7 of 11 years lost
+//   t 0.69 counting every trade; about 0.3 for the trades that do not overlap
+//   volatility 10% lower: -$1,881; 10% higher: +$10,900
+//   Friday was the weakest entry day of five; 45/75 and 90/120 days both lost
+// The win rate is the target's doing: seven small wins, then one loss of most of
+// the debit. Nothing here separates the result from zero, and the answer turns
+// on a pricing input the model cannot know to 10%. Not a book (no option prices,
+// no option orders). It is on the forward test as calendar-6090, model-priced,
+// counted when a trade closes: the first entries are in January 2027.
+
 const smaSeries = (v, n) => {
   const out = new Array(v.length).fill(null);
   let sum = 0;

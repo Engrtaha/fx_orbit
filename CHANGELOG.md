@@ -31,6 +31,12 @@ date and commit while it stays pre-1.0.
 
 ### Measured
 
+- A weekly SPY call calendar from a YouTube interview (the fourteenth study in
+  `rules.js`): claimed 72% wins and +$9,790 a contract before costs. Priced by a model
+  on the S&P 500 and the CBOE volatility indices, 524 entries since 2016: 74% wins,
+  +$8,027 before costs, +$3,520 after (+0.013R a trade, t 0.69, largest fall $6,295,
+  7 of 11 years lost); a 10% lower volatility input turns it to a loss. Not a book;
+  added to the rules on trial as `calendar-6090` (14 rules), model-priced.
 - Claude Code's desk: 4 paper trades on 24 and 25 December, 0 won, -4.3R (three crypto
   shorts into a rally, one breakout long).
 

@@ -339,6 +339,9 @@ end. The bridge runs the job named by `FXORBIT_RULES_TRIAL` in `.env` every
 three hours (`server/rulesTrial.js`); it replays each rule on the new days'
 1-minute bars with their real spreads. Nothing in it opens a position. The
 daily dip, the one rule that passed, is traded on paper by its two books.
+One rule there is not a spot rule: a weekly SPY call calendar (`calendar-6090`),
+priced by a model from the S&P 500 and the CBOE volatility indices because FX Orbit
+has no option prices; its trades count once they close.
 
 Seven more ready-made books (2026-12-24, the ninth study in `rules.js`), all graded
 unproven: USD/JPY SuperTrend 4H and smart money 4H, Bitcoin EMA cross 1D and
