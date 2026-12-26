@@ -8,6 +8,7 @@ import { bookSetup } from '../utils/riskReward';
 import { swingPoints } from '../utils/chartRead';
 import { abcdSignals, flagSignals, flagTopSignals, flatTopSignals } from '../utils/pricePatterns';
 import { nyCloseOn } from './costs';
+import { volRatio } from './volCurve';
 
 export const EMA_FAST = 9;
 export const EMA_SLOW = 21;
@@ -752,6 +753,46 @@ export function donchian55Signals(bars) {
 //   days are noise against that.
 // Nothing armed. The setup is on the Strategies page and on the forward test
 // (orb-15m, 22 rules), where it collects a record on real bars without a book.
+//
+// ── The nineteenth study (2026-12-26): published rules for gold and US100 ────
+// Four research agents listed rules with a source and figures (papers, write-ups)
+// for gold and US100, swing and intraday. 26 were run as published through one
+// court (social-lab court.mjs and candidates.mjs): the app's costs, 60+ trades,
+// t 2.5 or more, both halves and four of five periods positive, the latest 30%
+// positive, and a long-only rule also against the same hold from any bar. By
+// luck about 0.2 of 26 pass. Then the survivors on longer histories.
+// - Passed, now setups with armed books (and the factory's two best cells of 5,676):
+//   friday on gold: 278 trades in 19 years, +0.09R (2 ATR stop), t 3.9, profit
+//   factor 1.98, worst drawdown 1.5R, 16 of 20 years, positive in 2007-13,
+//   2014-19 and 2020-26. Thursdays outside the band made nothing (0.85-0.91:
+//   0.00; over 1.00: -0.01 ATR), neighbouring bands less (0.88-0.97: t 2.8),
+//   other weekdays nothing, and the rule lost on the S&P 500 (t -3.2), silver,
+//   the euro and bitcoin. The band is the source's and was set on these years.
+//   weakclose on US100: 346 trades in 10 years, +0.09R, t 3.5, profit factor
+//   1.60, 9 of 10 years; on the Nasdaq 100 cash index since 2007 with the same
+//   costs 696 trades, +0.07R, t 3.2, profit factor 1.36, 17 of 20 years, every
+//   period positive (2023-26 the weakest: t 0.9; 2026 -2.9R). Against buying any
+//   close with the same exit: t 2.7 and 3.1. Nothing on the S&P 500, the Dow,
+//   gold, the euro or the yen; on 4-hour and hourly bars nothing. A quarter of
+//   its entries are the dip book's days; the rest pass alone (265 trades, t 3.0).
+// - Passed on five years, failed on fifteen: gold held through the Asian hours
+//   (17:00 to 03:00 New York) made t 3.4 on the hourly bars of 2022-26, t 0.2
+//   and -0.2 on 2012-16 and 2017-21, and +2.9 basis points (t 0.8) on 1-minute
+//   bars at the real spread of 17:00, which is three times the app's.
+// - Near miss, kept as the setup noise for the forward test: noise-area momentum
+//   on US100. As published (turned round at the other band) t 1.8 over 13 years
+//   of half-hour bars, the long side 2.2, losing in 2014-17; as a book with its
+//   stop at the band +0.01R over 2,004 trades (t 0.7, profit factor 1.04).
+// - Failed: gold's 12- and 24-month momentum (no better than always long, t 0.4
+//   and 0.3 against it), January and the year-end (19 trades each), the London
+//   breakout of the Asian range (t 1.1 over 11 years; +0.11R only in 2023-26,
+//   the years its seller fitted), the last half-hour following the day on gold
+//   and US100 (-0.09R and -0.12R after the spread), the half-hour predictor
+//   (-0.08R), the short through London and New York (-0.24), US100's weekly
+//   reversal (t -0.5), Turnaround Tuesday (no better than any day), expiry week,
+//   the European-open hour, and the first five-minute candle (+0.08R, t 0.8).
+// The Friday trade reads VIX over VIX3M from the bridge (/api/vol, server/vol.js,
+// volCurve.js); without a figure for the day it does not trade.
 
 const smaSeries = (v, n) => {
   const out = new Array(v.length).fill(null);
@@ -943,11 +984,30 @@ export function measuredMoveRead(bars, within = 60) {
   return null;
 }
 
+// Weak-close reversal (internal bar strength: Pagonidis, 2013; Quantpedia's
+// 2013-2026 follow-up found the buying side held; the nineteenth study): buy a
+// close in the bottom fifth of its own bar, out on the first close in the top
+// fifth (SETUP_EXITS). Long only: the selling side decayed. The sources name no
+// stop; WEAK_STOP_ATR is the app's.
+const WEAK_CLOSE = 0.2;
+const STRONG_CLOSE = 0.8;
+const WEAK_STOP_ATR = 2;
+const barStrength = (b) => (b.high > b.low ? (b.close - b.low) / (b.high - b.low) : 0.5);
+export function weakCloseSignals(bars) {
+  const sig = new Array(bars.length).fill(null);
+  for (let i = 1; i < bars.length; i++) {
+    const atr = atrAt(bars, i);
+    if (atr > 0 && barStrength(bars[i]) < WEAK_CLOSE) sig[i] = { side: 'BUY', risk: WEAK_STOP_ATR * atr };
+  }
+  return sig;
+}
+
 // A setup whose rule names its own way out: (bars, j) is true when a trade is
 // closed at bar j's close. Such a book has no target; its stop stays.
 const SETUP_EXITS = {
   dip: (bars, j) => j > 0 && bars[j].close > bars[j - 1].high,
   sma50: (bars, j) => j >= SMA_LEN - 1 && bars[j].close < smaAt(bars, j),
+  weakclose: (bars, j) => barStrength(bars[j]) > STRONG_CLOSE,
 };
 export const setupExit = (book) => SETUP_EXITS[bookSetup(book)] ?? null;
 
@@ -1012,6 +1072,76 @@ export function orbSignals(bars) {
   return sig;
 }
 
+// The gold Friday trade (a 2026 write-up, "The Friday Gold Trade"; the nineteenth
+// study): on daily bars, buy Thursday's close and sell Friday's, only when
+// Thursday's VIX is 0.91 to 1.00 of the three-month VIX (volCurve: the CBOE
+// closes at 16:15 New York, the gold day at 17:00). The write-up has no stop;
+// FRIDAY_STOP_ATR is the app's. Out five minutes before Friday's close (flatAt).
+const FRIDAY_BAND = [0.91, 1.0];
+const FRIDAY_STOP_ATR = 2;
+export function fridaySignals(bars) {
+  const sig = new Array(bars.length).fill(null);
+  for (let i = 1; i < bars.length; i++) {
+    const b = bars[i];
+    if (b.time - bars[i - 1].time < 72000) continue; // daily bars only
+    // A daily bar opens at 22:00 or 23:00 UTC the evening before its session, or at midnight.
+    const day = new Date((b.time + 21600) * 1000);
+    if (day.getUTCDay() !== 4) continue;
+    const ratio = volRatio(day.toISOString().slice(0, 10));
+    const atr = atrAt(bars, i);
+    if (atr > 0 && ratio >= FRIDAY_BAND[0] && ratio <= FRIDAY_BAND[1]) sig[i] = { side: 'BUY', risk: FRIDAY_STOP_ATR * atr, flatAt: b.time + 2 * 86400 - 3900 };
+  }
+  return sig;
+}
+
+// Noise-area momentum (Zarattini, Aziz and Barbon, "Beat the Market", 2024; the
+// nineteenth study), on bars of 30 minutes or less: at each half-hour from 10:00
+// to 15:30 New York, buy a close above the upper band, sell one below the lower.
+// Upper band = the higher of today's 09:30 open and yesterday's 16:00 close, plus
+// the average move since the open at that time of day over the 14 sessions
+// before; the lower band mirrors it. Stop at the other band as it stood at the
+// entry (the paper turns the trade round there at a half-hour close); no target; flat at 16:00.
+const NOISE_DAYS = 14;
+const NOISE_RR = 10; // no target in the paper: out of reach within a session
+export function noiseSignals(bars) {
+  const sig = new Array(bars.length).fill(null);
+  let step = Infinity;
+  for (let i = 1; i < Math.min(bars.length, 50); i++) step = Math.min(step, bars[i].time - bars[i - 1].time);
+  if (!(step <= 1800) || 1800 % step) return sig;
+  const moves = new Map(); // a bar's closing minute → the last 14 sessions' |close / open - 1|
+  let open = null;
+  let prior = null;
+  let lastClose = null;
+  let today = [];
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    const start = nyMinute(b.time);
+    const m = start + step / 60;
+    if (start === 570) { // the 09:30 bar: yesterday's moves join the averages
+      for (const [k, v] of today) {
+        const list = moves.get(k) ?? [];
+        list.push(v);
+        if (list.length > NOISE_DAYS) list.shift();
+        moves.set(k, list);
+      }
+      today = [];
+      open = b.open;
+      prior = lastClose;
+    }
+    if (open == null || m <= 570 || m > 960) continue;
+    today.push([m, Math.abs(b.close / open - 1)]);
+    if (m === 960) { lastClose = b.close; open = null; continue; }
+    const list = moves.get(m);
+    if (!prior || list?.length !== NOISE_DAYS || m < 600 || m % 30) continue;
+    const noise = list.reduce((a, x) => a + x, 0) / NOISE_DAYS;
+    const upper = Math.max(open, prior) * (1 + noise);
+    const lower = Math.min(open, prior) * (1 - noise);
+    const side = b.close > upper ? 'BUY' : b.close < lower ? 'SELL' : null;
+    if (side) sig[i] = { side, risk: side === 'BUY' ? b.close - lower : upper - b.close, rr: NOISE_RR, flatAt: b.time + step + (960 - m) * 60 };
+  }
+  return sig;
+}
+
 const SIGNAL_SETUPS = {
   insidebar: insideBarSignals, read: readSignals, donchian55: donchian55Signals,
   emapull: emaPullSignals, macd: macdSignals, squeeze: squeezeSignals, dip: dipSignals, sma50: smaSignals,
@@ -1019,6 +1149,7 @@ const SIGNAL_SETUPS = {
   // A chart course's three continuation patterns (utils/pricePatterns.js).
   flag: flagSignals, flattop: flatTopSignals, abcd: abcdSignals, flagtop: flagTopSignals,
   orb: orbSignals,
+  friday: fridaySignals, noise: noiseSignals, weakclose: weakCloseSignals,
 };
 
 // Per-bar indicator series a trend or breakout book's entry reads. ADX and

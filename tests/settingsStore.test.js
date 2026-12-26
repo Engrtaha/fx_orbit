@@ -32,6 +32,15 @@ describe('settings read back from localStorage', () => {
     expect(Number.isFinite(s.initialBalance)).toBe(true);
   });
 
+  it('opens on the live feed, switches an older saved set on once, and then keeps the user\'s choice', () => {
+    store({});
+    expect(loadSettings().tvEnabled).toBe(true);
+    store({ tvEnabled: false }); // saved under the old default
+    expect(loadSettings()).toMatchObject({ tvEnabled: true, tvDefaultRev: 1 });
+    saveSettings({ tvEnabled: false }); // switched off in Settings
+    expect(loadSettings().tvEnabled).toBe(false);
+  });
+
   it('keeps pairs a usable string array', () => {
     store({ pairs: 'EUR/USD' });
     expect(loadSettings().pairs).toEqual([...DEFAULT_ENABLED]);

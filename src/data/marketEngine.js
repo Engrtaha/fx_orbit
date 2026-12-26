@@ -9,6 +9,7 @@ import {
 import {
   PLAYBOOK, READ, SESSIONS, STRATEGY_DEFAULT_RR, atrAt, calcRsi, chandelierSeries, entrySeries, inSessions, latestReversal, playbookFor, sessionOpen, setupExit, trendEntry,
 } from './rules';
+import { loadVolCurve } from './volCurve';
 import { backtestCovers, forwardVerdict } from './backtest';
 import { bookSetup, isReversalBook, strategyMaxHoldMs, strategyRewardRisk } from '../utils/riskReward';
 import { nyCloseOn, swapCost } from './costs';
@@ -1748,6 +1749,7 @@ class MarketEngine {
       // (backtestStrategy, run when it is armed on the Strategies page).
       if (!st.armed || !backtestCovers(st)) continue;
       if (st.pair !== s.symbol) continue;
+      if (bookSetup(st) === 'friday') loadVolCurve(); // keeps VIX over VIX3M fresh (a no-op within 15 minutes)
       // One trade per book and symbol at a time, read from the book itself so it
       // also holds for a trade restored after a reload, and lifts once it closes.
       if (this.trades.some((x) => x.status === 'open' && x.strategyId === st.id && x.symbol === s.symbol)) continue;

@@ -9,6 +9,7 @@ import { backtestCovers, backtestStrategy, engine, FORWARD_MIN_TRADES, SESSIONS,
 import { fetchBacktestBars, fetchHighImpactEvents } from '../data/tvClient';
 import { researchScan, scanBook, scanNote, scanOffers } from '../data/signalEngine';
 import { swapCost } from '../data/costs';
+import { loadVolCurve } from '../data/volCurve';
 import { UNIVERSE, loadSettings, subscribeSettings } from '../data/settings';
 import {
   ORIGINS, RESEARCHED, addStrategy, applyActive, armStrategy, bookDirections, findStrategy, forModel, fromModel, loadLibrary, mergeStrategies,
@@ -62,7 +63,7 @@ const SYSTEM_PROMPT = [
   'Analyze the trading strategy the user describes (text plus any attached screenshots, video frames, or document excerpts) and respond with ONLY a JSON object (no markdown) shaped:',
   '{"title":"short strategy name","pair":"best instrument symbol for it, e.g. XAU/USD",',
   '"analysis":["paragraph 1","paragraph 2"],"entryRules":["rule","rule","rule"],',
-  '"riskRules":["rule","rule","rule"],"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc|insidebar|donchian55|emapull|macd|squeeze|dip|sma50|measured|flag|flattop|abcd|flagtop|orb"}',
+  '"riskRules":["rule","rule","rule"],"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc|insidebar|donchian55|emapull|macd|squeeze|dip|sma50|measured|flag|flattop|abcd|flagtop|orb|friday|noise|weakclose"}',
   'Mirror the direction the user describes exactly: a strategy that buys dips is a LONG strategy — never describe it as short.',
   '"rr" is the reward:risk target the user states (1:4.5 → 4.5), null when none is stated. "maxHoldHours" is the planned hold horizon',
   '(archive context, not an automatic time stop), null when none is stated. "setup" is "smc" for ICT / smart-money strategies that wait for a liquidity sweep, a market structure shift and a retrace into a fair value gap or order block; "insidebar" for inside-bar breakouts; "reversal" for other strategies that enter on sweeps, rejections or exhaustion',
@@ -76,7 +77,7 @@ const MERGE_PROMPT = [
   'Merge the two strategies below into ONE book that preserves BOTH parents\' setups. Respond with ONLY a JSON object (no markdown) shaped:',
   '{"title":"short name for the merged book","pair":"single instrument symbol",',
   '"analysis":["paragraph 1","paragraph 2"],"entryRules":["rule"],"riskRules":["rule"],',
-  '"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc|insidebar|donchian55|emapull|macd|squeeze|dip|sma50|measured|flag|flattop|abcd|flagtop|orb"}',
+  '"timeframes":["1m","5m"],"rr":4.5,"maxHoldHours":4,"setup":"reversal|trend|breakout|supertrend|keltner|smc|insidebar|donchian55|emapull|macd|squeeze|dip|sma50|measured|flag|flattop|abcd|flagtop|orb|friday|noise|weakclose"}',
   'Keep EVERY rule that does not conflict, from BOTH parents: the merged book fires when EITHER parent\'s setup is fulfilled.',
   'When one parent trades long (bullish trend, green confirmation candle) and the other trades short (bearish trend, red confirmation candle), the merged book MUST contain BOTH a long setup and a short setup. Never reduce a two-sided book to one direction, and never copy only one parent.',
   'When two rules genuinely conflict, keep the stricter one and explain why in the analysis.',
@@ -156,7 +157,7 @@ function simulatedStrategy(text, snapshot) {
 }
 
 // "Reversal · R:R 1:4.5 · hold 4h" — the numbers the engine trades this book by.
-const SETUP_LABEL = { reversal: 'Reversal', trend: 'Trend', breakout: 'Breakout', supertrend: 'SuperTrend', keltner: 'Keltner', smc: 'Smart money (ICT/SMC)', insidebar: 'Inside-bar breakout', donchian55: '55-bar breakout (Turtle)', emapull: 'EMA pullback', macd: 'MACD cross', squeeze: 'Bollinger squeeze', dip: 'Daily dip', sma50: 'Above the 50-bar average', measured: 'Trendline measured move', flag: 'Flag', flattop: 'Flat-top breakout', abcd: 'ABCD breakout', flagtop: 'Flag to the prior high', orb: 'Opening-range breakout' };
+const SETUP_LABEL = { reversal: 'Reversal', trend: 'Trend', breakout: 'Breakout', supertrend: 'SuperTrend', keltner: 'Keltner', smc: 'Smart money (ICT/SMC)', insidebar: 'Inside-bar breakout', donchian55: '55-bar breakout (Turtle)', emapull: 'EMA pullback', macd: 'MACD cross', squeeze: 'Bollinger squeeze', dip: 'Daily dip', sma50: 'Above the 50-bar average', measured: 'Trendline measured move', flag: 'Flag', flattop: 'Flat-top breakout', abcd: 'ABCD breakout', flagtop: 'Flag to the prior high', orb: 'Opening-range breakout', friday: 'Friday trade (VIX band)', noise: 'Noise-area momentum', weakclose: 'Weak-close reversal' };
 // A setup that leaves on its own rule has no target (rules.SETUP_EXITS).
 const OWN_EXIT = { dip: 'out on the first close above the bar before\'s high', sma50: 'out on the first close under the 50-bar average' };
 const tradeSummary = (s) => [
@@ -422,6 +423,7 @@ export default function StrategiesPage() {
     const [{ candles: bars, source, warning }, events] = await Promise.all([
       fetchBacktestBars(cfg.tvBackendUrl, s.pair, tf, { deep: !!cfg.backtestDeepHistory }),
       fetchHighImpactEvents(cfg.tvBackendUrl),
+      loadVolCurve(), // the Friday trade reads VIX over VIX3M
     ]);
     const def = engine.defs.get(s.pair);
     const pip = engine.pipFor(s.pair);
@@ -1165,6 +1167,9 @@ export default function StrategiesPage() {
                 <option value="flag">Flag — a fast run, one to three small bars against it (half of it at most), then the first close beyond the bar before</option>
                 <option value="flagtop">Flag to the prior high — the flag with up to five bars of pullback; the target is the top of the run, at least as far as the stop</option>
                 <option value="orb">Opening-range breakout — 15-minute bars only: the first close beyond the 09:30 New York bar, stop at its midpoint, flat at 15:45</option>
+                <option value="friday">Friday trade — daily bars only: buy Thursday's close when VIX is 0.91 to 1.00 of the three-month VIX, out at Friday's close</option>
+                <option value="noise">Noise-area momentum — 15-minute bars: a half-hour close beyond the average move since the open, stop at the other band, flat at 16:00 New York</option>
+                <option value="weakclose">Weak-close reversal — buy a close in the bottom fifth of its bar, out on the first close in the top fifth, 2 ATR stop</option>
                 <option value="flattop">Flat-top breakout — three highs at one level with rising lows, then the first close through it (mirrored for a flat bottom)</option>
                 <option value="abcd">ABCD breakout — a rise, a pullback, a second high that fails at the first, a higher low, then the close through both highs</option>
               </select>

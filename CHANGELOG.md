@@ -4,6 +4,30 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-26 — Published rules for gold and US100, judged
+
+### Added
+
+- **Setup `friday`, "Friday trade (VIX band)"** (`rules.js` `fridaySignals`): on daily
+  bars, buy Thursday's close and sell Friday's when Thursday's VIX is 0.91 to 1.00 of
+  VIX3M. Gold: 278 trades in 19 years, +0.09R, t 3.9, profit factor 1.98. Book
+  "Gold Friday trade (VIX band)".
+- **Setup `weakclose`, "Weak-close reversal"** (`weakCloseSignals`): buy a close in the
+  bottom fifth of its bar, out on the first close in the top fifth. US100 daily: 346
+  trades in 10 years, +0.09R, t 3.5, profit factor 1.60; 20 years of the cash index
+  agree (t 3.2). Book "US100 weak-close reversal".
+- **Setup `noise`, "Noise-area momentum"** (`noiseSignals`): a half-hour close beyond
+  the average move since the open, flat at 16:00 New York. Not proven on US100 (profit
+  factor 1.04 over 13 years as a book): a trial book the page refuses to arm for now (26
+  trades in the 15-minute history it loads) and a rule on the forward test.
+- **`/api/vol`** (`server/vol.js`, `src/data/volCurve.js`): VIX over VIX3M by day from the
+  feed, refreshed every 20 minutes and saved for the factory and the MCP tools.
+- Rules on trial: `gold-friday-vix`, `us100-weakclose`, `us100-noise`: 25 rules.
+- **The live feed is on by default** (`settings.js` `tvEnabled`). A browser that saved the
+  old default is switched on once; turning it off in Settings afterwards sticks.
+- The nineteenth study in `rules.js`: 26 published rules for gold and US100 through one
+  court, what passed, what passed on five years and failed on fifteen, and what failed.
+
 ## 2026-12-26 — A trendline projection, measured
 
 ### Added

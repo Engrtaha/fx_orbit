@@ -324,6 +324,16 @@ export const RESEARCHED = [
   trial('t-us100-d55-1h', 'US100 55-bar breakout, sells, 1H', 'US100', '1H', 'donchian55', 2.5,
     'Short only: sell the first hourly close under the low of the 55 bars before it.', '2 ATR',
     '326 trades in 5 years made +0.11R each (t 1.3, profit factor 1.17), 35% won, worst drawdown 15.4R. Its profit factor is under the usual 1.2: it can be armed only where the bar is set to 1.1 (Settings).'),
+  // 2026-12-26, the nineteenth study: 26 published rules for gold and US100 put through one court. Two passed.
+  researched('r-xau-friday', 'supported', 'Gold Friday trade (VIX band)', 'XAU/USD', '1D', 'friday', 2.5,
+    'Long only: buy Thursday\'s daily close when Thursday\'s VIX is 0.91 to 1.00 of the three-month VIX (VIX3M). Out five minutes before Friday\'s close, whatever the price.', '2 ATR',
+    '278 trades in 19 years made +0.09R each after costs and financing (t 3.9, profit factor 1.98), 61% won, worst drawdown 1.5R, up in 16 of 20 years and in each of three periods (2007-13, 2014-19, 2020-26). The same Thursday trade outside the band made nothing, and the rule lost on the S&P 500, silver, the euro and bitcoin: it is a gold effect. The band is the source\'s own and was set on these years, so the forward record is the test that counts.'),
+  researched('r-us100-weak', 'supported', 'US100 weak-close reversal', 'US100', '1D', 'weakclose', 'out at the first daily close in the top fifth of its bar',
+    'Long only: buy a daily close in the bottom fifth of the day\'s range.', '2 ATR',
+    '346 trades in 10 years made +0.09R each after costs and financing (t 3.5, profit factor 1.60), 64% won, worst drawdown 4.0R, up in 9 of 10 years. On the Nasdaq 100 cash index since 2007 with the same costs: 696 trades, +0.07R (t 3.2, profit factor 1.36), up in 17 of 20 years, 2008 included. It is weaker lately (2025 flat, 2026 down 2.9R), it made nothing on the S&P 500 or the Dow, and about a quarter of its entries are days the daily dip book also buys.'),
+  trial('t-us100-noise-15m', 'US100 noise-area momentum, 15m', 'US100', '15m', 'noise', 10,
+    'Long and short: at each half-hour from 10:00 to 15:30 New York, buy a close above the noise area (the open or yesterday\'s close plus the 14-day average move since the open at that time of day); sell a close below it. Flat at 16:00 New York: the 1:10 target is out of reach within a session.', 'at the other side of the noise area',
+    '284 trades in 2 years made +0.04R each (t 1.0, profit factor 1.20), 53% won, worst drawdown 6.9R. Over 13 years of 15-minute bars: 2,004 trades, +0.01R (t 0.7, profit factor 1.04), losing in 2014-17.'),
 ];
 
 // Read the library, importing a pre-library active strategy exactly once.
@@ -352,14 +362,16 @@ function ownLibrary() {
 // or edited copy is the user's and stays as it is.
 // Version 3 added the two daily dip books; version 4 the seven asked for on 2026-12-24.
 // Version 5 the factory's three hourly candidates; version 6 the twelve trial books;
-// version 7 three more on US100 and gold; version 8 five under the usual profit-factor bar.
-export const RESEARCHED_VERSION = 8;
+// version 7 three more on US100 and gold; version 8 five under the usual profit-factor bar;
+// version 9 the nineteenth study's two books and one trial (gold Friday, US100 weak close, US100 noise area).
+export const RESEARCHED_VERSION = 9;
 const SINCE = {
   'r-jpy-st-1h': 5, 'r-xau-macd-1h': 5, 'r-jpy-sma50-1h': 5,
   't-jpy-kelt-1h': 6, 't-xau-st-1h': 6, 't-eur-macd-1h': 6, 't-gbp-squeeze-1h': 6, 't-xrp-trend-4h': 6, 't-doge-inside-4h': 6,
   't-doge-pull-4h': 6, 't-doge-d55-4h': 6, 't-ada-kelt-4h': 6, 't-eth-macd-4h': 6, 't-btc-sma50-4h': 6, 't-sol-d55-4h': 6,
   't-us100-pull-1d': 7, 't-xau-trend-4h': 7, 't-xau-kelt-4h': 7,
   't-xau-kelt-1h': 8, 't-xau-d55-1h': 8, 't-xau-brk-4h': 8, 't-xau-inside-4h': 8, 't-us100-d55-1h': 8,
+  'r-xau-friday': 9, 'r-us100-weak': 9, 't-us100-noise-15m': 9,
   'r-xau-pull-4h': 2, 'r-us500-dip': 3, 'r-us100-dip': 3,
   'r-jpy-st-4h': 4, 'r-btc-trend': 4, 'r-jpy-smc-4h': 4, 'r-sol-trend': 4, 'r-sol-kelt-4h': 4, 'r-btc-inside-4h': 4, 'r-sol-inside': 4,
 };

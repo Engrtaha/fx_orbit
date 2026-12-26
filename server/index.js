@@ -31,6 +31,7 @@ import { decodeEntities, mergeActuals, myfxEvents, orderFeed, utcUnix } from './
 import { scoreHeadlines, sentimentEnabled, sentimentStatus } from './sentiment.js';
 import { createSocial, socialConfig } from './social.js';
 import { loadFactory, summary as factorySummary } from './factory.js';
+import { volCurve } from './vol.js';
 import { createRulesTrial, trialConfig } from './rulesTrial.js';
 import { transcribe, whisperStatus } from './transcribe.js';
 import { brokerStatus, placeOrder } from './broker.js';
@@ -801,6 +802,8 @@ async function handle(req, res) {
   }
 
   if (url.pathname === '/api/rules-trial') return json(res, 200, rulesTrial.state());
+  // VIX over VIX3M by day, for the gold Friday rule (src/data/volCurve.js).
+  if (url.pathname === '/api/vol') return json(res, 200, { ok: true, rows: await volCurve(getCandles) });
   // The strategy factory's pipeline (server/factory.js writes the file; a scheduled job runs it).
   if (url.pathname === '/api/factory') return json(res, 200, { ok: true, ...factorySummary(loadFactory()) });
 

@@ -108,7 +108,11 @@ const defaults = {
   activeStrategy: '',
   activeStrategyData: null,
   activeStrategyId: '',
-  tvEnabled: false,
+  // The live feed is on unless switched off: a new browser used to open on the
+  // simulated feed, which read as a broken terminal.
+  tvEnabled: true,
+  // 1 once a set saved under the old default (off) has been switched on, once.
+  tvDefaultRev: 0,
   tvBackendUrl: 'http://localhost:5178',
   newsApiKey: '',
   newsProvider: 'rss',
@@ -240,6 +244,13 @@ export function loadSettings() {
   if (next.chartLayersRev < 1) {
     next.chartLayers = [...new Set([...next.chartLayers, ...NEW_LAYERS])];
     next.chartLayersRev = 1;
+  }
+  // Every save writes the whole set, so a browser from before the live feed was
+  // the default holds "off" without anyone having chosen it. Switched on once;
+  // turning it off in Settings afterwards sticks.
+  if (next.tvDefaultRev < 1) {
+    next.tvEnabled = true;
+    next.tvDefaultRev = 1;
   }
   // A saved rate table keeps every currency it does not mention at the default.
   next.policyRates = { ...defaults.policyRates, ...(next.policyRates && typeof next.policyRates === 'object' ? next.policyRates : {}) };

@@ -45,7 +45,7 @@ export const validHoldHours = (v) => {
   const n = Number(v);
   return v != null && v !== '' && Number.isFinite(n) && n > 0 && n <= 720 ? n : null;
 };
-export const SETUPS = ['reversal', 'trend', 'breakout', 'supertrend', 'keltner', 'smc', 'insidebar', 'donchian55', 'emapull', 'macd', 'squeeze', 'dip', 'sma50', 'measured', 'flag', 'flattop', 'abcd', 'flagtop', 'orb'];
+export const SETUPS = ['reversal', 'trend', 'breakout', 'supertrend', 'keltner', 'smc', 'insidebar', 'donchian55', 'emapull', 'macd', 'squeeze', 'dip', 'sma50', 'measured', 'flag', 'flattop', 'abcd', 'flagtop', 'orb', 'friday', 'noise', 'weakclose'];
 
 // The book's final target: a plan that scales out ("partial at 1:2, runner to
 // 1:4.5") is aiming for the largest ratio it names. Accepts a strategy record,
@@ -111,6 +111,9 @@ const setupOfText = (text) => (REVERSAL_BOOK.test(text) ? 'reversal'
   : /squeeze/i.test(text) ? 'squeeze'
   : /measured\s+move|little\s+rizzy/i.test(text) ? 'measured'
   : /opening[\s-]range/i.test(text) ? 'orb'
+  : /noise[\s-]area/i.test(text) ? 'noise'
+  : /weak[\s-]close|bar\s+strength|bottom\s+fifth/i.test(text) ? 'weakclose'
+  : /thursday'?s?\s+close|friday\s+(gold\s+)?trade/i.test(text) ? 'friday'
   : /pullback\s+to\s+the\s+(prior\s+)?high|flag\s+to\s+the/i.test(text) ? 'flagtop'
   : /\b(bull|bear)\s+flag\b/i.test(text) ? 'flag'
   : /flat[\s-]?(top|bottom)/i.test(text) ? 'flattop'

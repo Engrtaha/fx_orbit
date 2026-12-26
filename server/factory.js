@@ -19,6 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { CACHE_DIR } from './history.js';
 import { openCandleStore } from './candleStore.js';
 import { SETUPS } from '../src/utils/riskReward.js';
+import { savedVolCurve } from './vol.js';
 
 export const FACTORY_FILE = path.join(process.env.FXORBIT_LOCAL_DIR || path.dirname(CACHE_DIR), 'factory.json');
 export const TFS = ['1H', '4H', '1D'];
@@ -47,6 +48,7 @@ export function loadApp() {
       },
     });
     const [bt, costs, settings, rules] = await Promise.all([import('../src/data/backtest.js'), import('../src/data/costs.js'), import('../src/data/settings.js'), import('../src/data/rules.js')]);
+    (await import('../src/data/volCurve.js')).setVolCurve(savedVolCurve()); // the Friday trade's VIX figures, as the bridge last saved them
     return { backtestStrategy: bt.backtestStrategy, swapCost: costs.swapCost, swapKnown: costs.swapKnown, defs: settings.UNIVERSE, measuredMoveRead: rules.measuredMoveRead };
   })();
   return appModules;

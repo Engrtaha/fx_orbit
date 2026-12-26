@@ -14,6 +14,8 @@ const watchErrors = (page) => {
 // would sync its archived trades and drawings into the test browser.
 test.beforeEach(async ({ context }) => {
   await context.route(/^https?:\/\/(localhost|127\.0\.0\.1):5178\//, (r) => r.abort());
+  // The live feed is on by default: its socket is refused too, as with no bridge running.
+  await context.routeWebSocket(/:5178/, (ws) => ws.close());
 });
 
 for (const path of PAGES) {
