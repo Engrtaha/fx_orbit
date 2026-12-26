@@ -298,6 +298,32 @@ export const RESEARCHED = [
   trial('t-sol-d55-4h', 'Solana 55-bar breakout, 4H', 'SOL/USD', '4H', 'donchian55', 2.5,
     'Long and short: buy the first 4-hour close above the high of the 55 bars before it, sell the first close under their low.', '2 ATR',
     '85 trades in 2.3 years made +0.18R each (t 1.0), 35% won, worst drawdown 10.9R.'),
+  // Asked for on 2026-12-26: more paper trades on US100 and gold. The hourly cells of both fail the page's backtest (profit factor under 1.2).
+  trial('t-us100-pull-1d', 'US100 EMA pullback, daily', 'US100', '1D', 'emapull', 2.5,
+    'Long and short: with the EMA 50 above the EMA 200, buy a daily bar that dips to the EMA 20 and closes back above it; with the EMA 50 under the EMA 200, sell a daily bar that rises to the EMA 20 and closes back under it.', '1.5 ATR',
+    '149 trades on daily bars made +0.12R each (t 2.1), 64% won, worst drawdown 8.1R.'),
+  trial('t-xau-trend-4h', 'Gold EMA cross, buys, 4H', 'XAU/USD', '4H', 'trend', 2.5,
+    'Long only: buy when the EMA 9 crosses above the EMA 21 on a 4-hour close.', '1.4 ATR',
+    '245 trades in 8 years made +0.13R each (t 1.5), 42% won, worst drawdown 18.0R.'),
+  trial('t-xau-kelt-4h', 'Gold Keltner breakout, 4H', 'XAU/USD', '4H', 'keltner', 2.5,
+    'Long only: buy the first 4-hour close above the upper Keltner band (EMA 20 plus 2 ATR).', 'at the middle line, at least half an ATR',
+    '215 trades in 8 years made +0.11R each (t 1.4), 47% won, worst drawdown 13.4R.'),
+  // 2026-12-26, the profit-factor bar lowered to 1.1 in the paper runner: the cells of the two markets that pass every other check.
+  trial('t-xau-kelt-1h', 'Gold Keltner breakout, buys, 1H', 'XAU/USD', '1H', 'keltner', 2.5,
+    'Long only: buy the first hourly close above the upper Keltner band (EMA 20 plus 2 ATR).', 'at the middle line, at least half an ATR',
+    '363 trades in 5 years made +0.11R each (t 1.4, profit factor 1.18), 40% won, worst drawdown 24.4R. Its profit factor is under the usual 1.2: it can be armed only where the bar is set to 1.1 (Settings).'),
+  trial('t-xau-d55-1h', 'Gold 55-bar breakout, buys, 1H', 'XAU/USD', '1H', 'donchian55', 2.5,
+    'Long only: buy the first hourly close above the high of the 55 bars before it.', '2 ATR',
+    '385 trades in 5 years made +0.07R each (t 0.9, profit factor 1.11), 39% won, worst drawdown 41.0R. Its profit factor is under the usual 1.2: it can be armed only where the bar is set to 1.1 (Settings).'),
+  trial('t-xau-brk-4h', 'Gold 20-bar breakout, buys, 4H', 'XAU/USD', '4H', 'breakout', 2.5,
+    'Long only: buy the first 4-hour close above the high of the 20 bars before it.', '2 ATR',
+    '306 trades in 8 years made +0.06R each (t 0.9, profit factor 1.14), 44% won, worst drawdown 25.3R. Its profit factor is under the usual 1.2: it can be armed only where the bar is set to 1.1 (Settings).'),
+  trial('t-xau-inside-4h', 'Gold inside bar, 4H', 'XAU/USD', '4H', 'insidebar', 2.5,
+    'Long and short: after a bar that sits inside the bar before it, buy a 4-hour close above that mother bar when price is above the EMA 50; sell a close under it when price is below.', 'at the mother bar\'s other end, at least half an ATR',
+    '338 trades in 8 years made +0.08R each (t 1.1, profit factor 1.15), 41% won, worst drawdown 16.7R. Its profit factor is under the usual 1.2: it can be armed only where the bar is set to 1.1 (Settings).'),
+  trial('t-us100-d55-1h', 'US100 55-bar breakout, sells, 1H', 'US100', '1H', 'donchian55', 2.5,
+    'Short only: sell the first hourly close under the low of the 55 bars before it.', '2 ATR',
+    '326 trades in 5 years made +0.11R each (t 1.3, profit factor 1.17), 35% won, worst drawdown 15.4R. Its profit factor is under the usual 1.2: it can be armed only where the bar is set to 1.1 (Settings).'),
 ];
 
 // Read the library, importing a pre-library active strategy exactly once.
@@ -325,12 +351,15 @@ function ownLibrary() {
 // rule for a copy never armed or edited (its old backtest is dropped); an armed
 // or edited copy is the user's and stays as it is.
 // Version 3 added the two daily dip books; version 4 the seven asked for on 2026-12-24.
-// Version 5 the factory's three hourly candidates; version 6 the twelve trial books.
-export const RESEARCHED_VERSION = 6;
+// Version 5 the factory's three hourly candidates; version 6 the twelve trial books;
+// version 7 three more on US100 and gold; version 8 five under the usual profit-factor bar.
+export const RESEARCHED_VERSION = 8;
 const SINCE = {
   'r-jpy-st-1h': 5, 'r-xau-macd-1h': 5, 'r-jpy-sma50-1h': 5,
   't-jpy-kelt-1h': 6, 't-xau-st-1h': 6, 't-eur-macd-1h': 6, 't-gbp-squeeze-1h': 6, 't-xrp-trend-4h': 6, 't-doge-inside-4h': 6,
   't-doge-pull-4h': 6, 't-doge-d55-4h': 6, 't-ada-kelt-4h': 6, 't-eth-macd-4h': 6, 't-btc-sma50-4h': 6, 't-sol-d55-4h': 6,
+  't-us100-pull-1d': 7, 't-xau-trend-4h': 7, 't-xau-kelt-4h': 7,
+  't-xau-kelt-1h': 8, 't-xau-d55-1h': 8, 't-xau-brk-4h': 8, 't-xau-inside-4h': 8, 't-us100-d55-1h': 8,
   'r-xau-pull-4h': 2, 'r-us500-dip': 3, 'r-us100-dip': 3,
   'r-jpy-st-4h': 4, 'r-btc-trend': 4, 'r-jpy-smc-4h': 4, 'r-sol-trend': 4, 'r-sol-kelt-4h': 4, 'r-btc-inside-4h': 4, 'r-sol-inside': 4,
 };

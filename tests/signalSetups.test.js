@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  dipSignals, donchian55Signals, emaPullSignals, entrySeries, insideBarSignals, macdSignals, playbookFor, setupExit, squeezeSignals, studyNote, trendEntry,
+  dipSignals, donchian55Signals, emaPullSignals, entrySeries, insideBarSignals, macdSignals, measuredMoveSignals, orbSignals, playbookFor, setupExit, squeezeSignals, studyNote, trendEntry,
 } from '../src/data/rules.js';
 import { RESEARCHED, normalizeStrategy } from '../src/data/strategyBook.js';
 import { SETUPS } from '../src/utils/riskReward.js';
+import { abcdSignals, candleShapes, flagSignals, flagTopSignals, flatTopSignals } from '../src/utils/pricePatterns.js';
 
 // A seeded random walk of `step`-second bars, so every run sees the same bars.
 function walk(n, step, seed = 7) {
@@ -23,10 +24,16 @@ const CASES = [
   ['emapull', emaPullSignals, 3600],
   ['macd', macdSignals, 14400],
   ['squeeze', squeezeSignals, 86400],
+  ['measured', measuredMoveSignals, 3600],
+  ['flag', flagSignals, 3600],
+  ['flattop', flatTopSignals, 3600, 6000], // a rare pattern: a longer walk
+  ['abcd', abcdSignals, 3600],
+  ['orb', orbSignals, 900, 6000], // 15-minute bars: about a trigger a day
+  ['flagtop', flagTopSignals, 3600, 40000], // rare: the top is seldom as far as the stop once the bar has closed
 ];
 
-describe.each(CASES)('%s signals', (setup, fn, step) => {
-  const bars = walk(2000, step);
+describe.each(CASES)('%s signals', (setup, fn, step, n = 2000) => {
+  const bars = walk(n, step);
   const full = fn(bars);
   const hits = full.map((s, i) => [s, i]).filter(([s]) => s);
 
@@ -36,7 +43,10 @@ describe.each(CASES)('%s signals', (setup, fn, step) => {
   });
 
   it('never reads a later bar: a signal on bar i is the same with the bars after it cut off', () => {
-    for (let i = 30; i < bars.length; i += 7) expect(fn(bars.slice(0, i + 1))[i]).toEqual(full[i]);
+    // Every signal bar, and a sample of the rest (every 7th bar on the usual 2,000-bar walk).
+    const every = bars.length > 2100 ? Math.ceil(bars.length / 100) : 7;
+    for (const [, i] of hits) expect(fn(bars.slice(0, i + 1))[i]).toEqual(full[i]);
+    for (let i = 30; i < bars.length; i += every) expect(fn(bars.slice(0, i + 1))[i]).toEqual(full[i]);
   });
 
   it('is what a book of that setup trades', () => {
@@ -44,7 +54,7 @@ describe.each(CASES)('%s signals', (setup, fn, step) => {
     const series = entrySeries(book, bars);
     for (const [s, i] of hits) {
       expect(s.risk).toBeGreaterThan(0);
-      expect(trendEntry(book, bars, i, series)).toEqual({ side: s.side, risk: s.risk, kind: setup });
+      expect(trendEntry(book, bars, i, series)).toEqual({ side: s.side, risk: s.risk, kind: setup, ...(s.rr ? { rr: s.rr } : {}), ...(s.flatAt ? { flatAt: s.flatAt } : {}) });
     }
   });
 });
@@ -109,5 +119,26 @@ describe('the playbook', () => {
     expect(studyNote('BTC/USD', '1D')).toContain('Tested rule for BTC/USD on 1D');
     expect(studyNote('BTC/USD', '1H')).toContain('The one that does is on 1D');
     expect(studyNote('EUR/USD', '1H')).toContain('No rule tested has an edge on EUR/USD');
+  });
+});
+
+describe('candle shapes', () => {
+  const flat = (i, close = 100) => ({ time: i * 3600, open: close, high: close + 0.5, low: close - 0.5, close });
+  it('names a gravestone doji and a topping tail only after a rise', () => {
+    const bars = Array.from({ length: 30 }, (_, i) => flat(i));
+    for (let k = 0; k < 11; k++) bars.push({ time: (30 + k) * 3600, open: 100 + k, high: 101.2 + k, low: 99.9 + k, close: 101 + k });
+    const up = bars.at(-1).close;
+    const doji = { time: 41 * 3600, open: up, high: up + 1.5, low: up - 0.05, close: up + 0.02 };
+    const star = { time: 41 * 3600, open: up + 0.1, high: up + 1.5, low: up, close: up + 0.5 };
+    expect(candleShapes([...bars, doji]).find((x) => x.index === 41 && x.name === 'gravestone')).toMatchObject({ up: false });
+    expect(candleShapes([...bars, star]).find((x) => x.index === 41 && x.name === 'star')).toMatchObject({ up: false });
+    expect(candleShapes([...bars.slice(0, 30), { ...doji, time: 30 * 3600, open: 100, high: 101.5, low: 99.95, close: 100.02 }]).filter((x) => x.index === 30 && x.name !== 'doubletop')).toEqual([]);
+  });
+  it('reads only the bars up to each one', () => {
+    let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    let c = 100; const bars = Array.from({ length: 600 }, (_, i) => { const o = c; c += (rnd() - 0.5) * 2; const h = Math.max(o, c) + rnd(); const l = Math.min(o, c) - rnd(); return { time: i * 3600, open: o, high: h, low: l, close: c }; });
+    const full = candleShapes(bars);
+    expect(full.length).toBeGreaterThan(10);
+    expect(candleShapes(bars.slice(0, 400))).toEqual(full.filter((x) => x.index < 400));
   });
 });

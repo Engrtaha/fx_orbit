@@ -66,7 +66,8 @@ function levels(s, side, slPips, tpPips) {
 export const RULE_NAME = {
   read: 'Desk read', reversal: 'Reversal print', trend: 'EMA 9/21 cross', breakout: '20-bar breakout', supertrend: 'SuperTrend flip',
   keltner: 'Keltner breakout', smc: 'Smart-money setup', insidebar: 'Inside-bar breakout', donchian55: '55-bar breakout',
-  emapull: 'EMA pullback', macd: 'MACD cross', squeeze: 'Bollinger squeeze breakout', dip: 'Daily dip', sma50: 'Close above the 50-bar average',
+  emapull: 'EMA pullback', macd: 'MACD cross', squeeze: 'Bollinger squeeze breakout', dip: 'Daily dip', sma50: 'Close above the 50-bar average', measured: 'Trendline measured move',
+  flag: 'Flag', flattop: 'Flat-top breakout', abcd: 'ABCD breakout', flagtop: 'Flag to the prior high', orb: 'Opening-range breakout',
 };
 
 // The rule a request trades, and where it came from.

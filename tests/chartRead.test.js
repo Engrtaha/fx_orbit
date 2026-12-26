@@ -51,7 +51,7 @@ describe('chart reading', () => {
     const bars = closes.map((c, i) => ({ time: i, open: c - 1, high: c + 1, low: c - 2, close: c }));
     expect(atr(bars)).toBe(3);
     const read = readChart(bars);
-    expect(read.aboveAverages).toEqual(['sma20', 'sma50']);
+    expect(read.aboveAverages).toEqual(['sma20', 'sma50', 'ema9', 'ema20']);
     expect(readChart(bars.slice(0, 10))).toBe(null);
   });
 

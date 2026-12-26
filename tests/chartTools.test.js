@@ -93,3 +93,56 @@ describe('chart tools of the MCP server', () => {
     expect(out.lots).toBeCloseTo(0.0416667, 6);
   });
 });
+
+describe('measured_move tool', () => {
+  // A long fall, then a rise: the first two higher lows of the rise make a buy pattern.
+  const TURN = Array.from({ length: 400 }, (_, i) => {
+    const c = 100 + 3 * Math.sin(i / 6) + (i < 300 ? -0.05 * i : -15 + 0.2 * (i - 300));
+    return { time: 1_700_000_000 + i * 3600, open: c - 0.1, high: c + 0.5, low: c - 0.5, close: c, volume: 1 };
+  });
+  const turned = () => ({
+    coverage: () => [{ symbol: 'XAU/USD', tf: '1H', source: 'tradingview', bars: TURN.length, first: TURN[0].time, last: TURN[399].time }],
+    read: (_s, _tf, _src, { limit = 1e6 } = {}) => TURN.slice(-limit),
+    close() {},
+  });
+
+  it('reads the newest trendline projection, says what became of it, and draws it on request', async () => {
+    const sent = [];
+    const bridge = async (_path, body) => { sent.push(...(body?.drawings ?? [])); return { stored: body?.drawings?.length ?? 0 }; };
+    const handle = createHandler({}, {}, turned, bridge);
+    const out = JSON.parse(await call(handle, 'measured_move', { symbol: 'xau/usd', tf: '1H', draw: true }));
+    const p = out.pattern;
+    expect(p.side).toBe('BUY');
+    expect(p.target).toBeGreaterThan(p.entry);
+    expect(p.stop).toBeLessThan(p.entry);
+    expect(p.target - p.extreme.price).toBeCloseTo(p.distance, 3); // the projection is the measured distance beyond the extreme
+    expect(['open', 'target', 'stopped']).toContain(p.status);
+    expect(out.note).toMatch(/none passed/);
+    expect(sent.map((d) => d.type).sort()).toEqual(['hline', 'hline', 'text', 'text', 'trendline']);
+    expect(sent.every((d) => d.id.startsWith('claude-'))).toBe(true);
+    expect(await call(handle, 'measured_move', { symbol: 'XAU/USD', tf: '4H' })).toMatch(/Too few saved 4H bars/);
+  });
+});
+
+describe('patterns in chart_read', () => {
+  it('reports the EMAs and the patterns of the last ten bars', async () => {
+    // A flat market, a fast three-bar run, two small bars against it, then a close above the bar before: a flag.
+    const flat = Array.from({ length: 380 }, (_, i) => ({ time: 1_700_000_000 + i * 3600, open: 100, high: 100.3, low: 99.7, close: 100 + (i % 2 ? 0.05 : -0.05), volume: 10 }));
+    const t = (k) => 1_700_000_000 + (380 + k) * 3600;
+    const tail = [
+      { time: t(0), open: 100, high: 101.1, low: 99.9, close: 101, volume: 30 }, { time: t(1), open: 101, high: 102.1, low: 100.9, close: 102, volume: 30 }, { time: t(2), open: 102, high: 103.1, low: 101.9, close: 103, volume: 30 },
+      { time: t(3), open: 103, high: 103.05, low: 102.5, close: 102.6, volume: 8 }, { time: t(4), open: 102.6, high: 102.7, low: 102.2, close: 102.3, volume: 8 },
+      { time: t(5), open: 102.3, high: 103.4, low: 102.25, close: 103.3, volume: 25 },
+    ];
+    const BARS2 = [...flat, ...tail];
+    const hist = () => ({ coverage: () => [{ symbol: 'XAU/USD', tf: '1H', source: 'tradingview', bars: BARS2.length, first: BARS2[0].time, last: BARS2.at(-1).time }], read: (_s, _tf, _src, { limit = 1e6 } = {}) => BARS2.slice(-limit), close() {} });
+    const out = JSON.parse(await call(createHandler({}, {}, hist), 'chart_read', { symbol: 'XAU/USD', timeframes: ['1H'], bars: 386 }));
+    const h1 = out.timeframes['1H'];
+    expect(h1.indicators.ema9).toBeGreaterThan(h1.indicators.ema200);
+    expect(h1.indicators.relVolume).toBeGreaterThan(1);
+    expect(h1.patterns.price[0]).toMatchObject({ pattern: 'flag', side: 'BUY', barsAgo: 0 });
+    expect(h1.patterns.price[0].stop).toBeLessThan(102.25);
+    expect(Array.isArray(h1.patterns.candles)).toBe(true);
+    expect(out.note).toMatch(/daily hammer/);
+  });
+});

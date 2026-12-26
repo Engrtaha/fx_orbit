@@ -157,16 +157,24 @@ describe('the desk', () => {
     expect(again.decisions[0].taken).toMatchObject({ tradeId: 'T-9' });
   });
 
-  it('holds an outside desk to one position at a time and two losses a day', async () => {
+  it('holds an outside desk to three positions, one an instrument, and three losses a day', async () => {
     const clock = Date.UTC(2026, 11, 25, 12);
     let journal = [];
     const desk = createDesk({ team: async () => null, file: file(), now: () => clock, quote: async () => ({ last: 100, atr: 2 }), trades: async () => journal });
     const plan = { symbol: 'EUR/USD', action: 'BUY', sl: 98, tp: 104, rationale: 'Hourly uptrend, pullback to support at 99.' };
     const lost = (closedAt, source = 'Claude Code') => ({ source, status: 'closed', pnl: -0.5, closedAt });
-    journal = [{ source: 'Claude Code', status: 'open', symbol: 'ETH/USD' }];
-    await expect(desk.submit(plan)).rejects.toThrow(/ETH\/USD\): one at a time/);
-    journal = [lost(clock - 3600e3), lost(clock - 7200e3)];
-    await expect(desk.submit(plan)).rejects.toThrow(/2 Claude Code trades lost today/);
+    const open = (symbol) => ({ source: 'Claude Code', status: 'open', symbol });
+    journal = [open('EUR/USD')];
+    await expect(desk.submit(plan)).rejects.toThrow(/open on EUR\/USD: one an instrument/);
+    journal = [open('ETH/USD'), open('BTC/USD'), open('XAU/USD')];
+    await expect(desk.submit(plan)).rejects.toThrow(/3 Claude Code positions are open \(ETH\/USD, BTC\/USD, XAU\/USD\): the limit/);
+    journal = [lost(clock - 3600e3), lost(clock - 7200e3), lost(clock - 9000e3)];
+    await expect(desk.submit(plan)).rejects.toThrow(/3 Claude Code trades lost today/);
+    journal = [open('ETH/USD'), open('BTC/USD'), lost(clock - 3600e3), lost(clock - 7200e3)]; // two open, two lost: still room
+    expect((await desk.submit({ ...plan, symbol: 'GBP/USD' })).action).toBe('BUY');
+    // An instrument an armed book trades is refused before it is counted.
+    desk.setArmed([{ pair: 'XAU/USD', title: 'Gold breakout' }]);
+    await expect(desk.submit({ ...plan, symbol: 'XAU/USD' })).rejects.toThrow(/left to the armed strategy book "Gold breakout"/);
     // Yesterday's loss, another source's loss and a book's open trade do not count.
     journal = [lost(clock - 3600e3), lost(clock - 86400e3), lost(clock - 60e3, 'Strategy'), { source: 'Strategy', status: 'open', symbol: 'EUR/USD' }];
     expect((await desk.submit(plan)).action).toBe('BUY');

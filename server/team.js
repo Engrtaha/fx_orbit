@@ -34,8 +34,11 @@ const KEEP = 200;
 // Plans from outside the team (Claude Code through the MCP server) accepted in one UTC day.
 export const OUTSIDE_PER_DAY = 6;
 export const OUTSIDE_SOURCE = 'Claude Code';
-// An outside desk holds one position at a time and stops for the day (UTC) after this many losses.
-export const OUTSIDE_LOSSES_PER_DAY = 2;
+// An outside desk holds this many positions at once, one an instrument, and stops for
+// the day (UTC) after this many losses. One at a time and two losses until 2026-12-26:
+// the owner asked for several trades open across the markets that are trading.
+export const OUTSIDE_OPEN = 3;
+export const OUTSIDE_LOSSES_PER_DAY = 3;
 
 const BRIEF = 'Use only the facts you are given: if they do not cover something, say so instead of filling it in. Plain text, no headings, no disclaimers, at most 120 words.';
 const LEAN = 'End with one line on the instrument itself (LONG means buy it): "LEAN: LONG", "LEAN: SHORT" or "LEAN: NEUTRAL".';
@@ -480,16 +483,21 @@ export function createDesk({ team, file, radar = null, memory = null, quote = nu
     if (!quote) throw new Error('Outside plans are not set up on this bridge.');
     if (!SYMBOL_RE.test(sym)) throw new Error('Unknown instrument.');
     if (why.length < 20) throw new Error('A plan needs its reasons in words (rationale, 20 characters or more).');
+    // The trading window leaves an instrument to its armed book (src/data/team.js heldBy):
+    // say so here, before the plan is accepted and counted, not twenty seconds later.
+    const book = (armed ?? []).find((b) => b.pair === sym);
+    if (book) throw new Error(`${sym} is left to the armed strategy book "${book.title}": the trading window refuses plans there. desk_status lists the reserved instruments.`);
     const day = (t) => new Date(t).toISOString().slice(0, 10);
     const today = decisions.filter((d) => d.by && d.action !== 'WAIT' && day(d.at) === day(now()));
     if (today.length >= OUTSIDE_PER_DAY) throw new Error(`${OUTSIDE_PER_DAY} outside plans were accepted today (UTC): the limit.`);
-    // The desk's own record in the journal: one position at a time, and no new plan
-    // after two losses in a day. Four straight losses on 2026-12-25 came from plans
-    // stacked on one move and a fourth sent past a limit only a skill file stated.
+    // The desk's own record in the journal: a few positions at once, one an instrument,
+    // and no new plan after a day's losses. Four straight losses on 2026-12-25 came from
+    // plans stacked on one move and a fourth sent past a limit only a skill file stated.
     if (trades) {
       const mine = ((await trades({ limit: 200 })) ?? []).filter((t) => t.source === by);
-      const open = mine.find((t) => t.status === 'open');
-      if (open) throw new Error(`A ${by} position is open (${open.symbol}): one at a time.`);
+      const open = mine.filter((t) => t.status === 'open');
+      if (open.some((t) => t.symbol === sym)) throw new Error(`A ${by} position is open on ${sym}: one an instrument.`);
+      if (open.length >= OUTSIDE_OPEN) throw new Error(`${open.length} ${by} positions are open (${open.map((t) => t.symbol).join(', ')}): the limit.`);
       const lost = mine.filter((t) => t.status === 'closed' && Number(t.pnl) < 0 && day(t.closedAt) === day(now())).length;
       if (lost >= OUTSIDE_LOSSES_PER_DAY) throw new Error(`${lost} ${by} trades lost today (UTC): no new plan until 00:00 UTC.`);
     }

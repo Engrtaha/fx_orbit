@@ -435,3 +435,64 @@ describe('parameter sweep', () => {
     expect(first(b)).toBeCloseTo(2 * first(a), 9);
   });
 });
+
+// A signal that names its own target (the measured move) is paid that multiple, and
+// the stop-on-close study option survives a wick through the stop.
+describe('per-signal target and stop on close', () => {
+  const flat = (n, from = 0) => Array.from({ length: n }, (_, i) => ({ time: 1_700_000_000 + (from + i) * 3600, open: 100, high: 100.2, low: 99.8, close: 100 }));
+  const bar = (i, o, h, l, c) => ({ time: 1_700_000_000 + i * 3600, open: o, high: h, low: l, close: c });
+
+  it('pays the multiple the measured-move signal carries', async () => {
+    const { measuredMoveSignals } = await import('../src/data/rules.js');
+    const { backtestStrategy } = await import('../src/data/backtest.js');
+    // 100 -> a drop to 94 -> a bounce to a lower high -> the next leg down.
+    const path = [100, 101, 102, 103, 104, 103, 101, 99, 97, 95, 94, 95, 96, 98, 99, 100, 99, 98, 97, 96, 95, 93, 91, 89, 87, 85, 84, 83, 82, 81];
+    const bars = [...flat(210), ...path.map((p, k) => bar(210 + k, p, p + 0.4, p - 0.4, p)), ...flat(3, 240).map((b) => ({ ...b, open: 81, high: 81.2, low: 80.8, close: 81 }))];
+    const sig = measuredMoveSignals(bars);
+    const i = sig.findIndex(Boolean);
+    expect(sig[i]).toMatchObject({ side: 'SELL' });
+    expect(sig[i].target).toBeLessThan(93.6); // under the pattern's low
+    const { trades } = backtestStrategy({ pair: 'EUR/USD', setup: 'measured' }, bars);
+    expect(trades[0]).toMatchObject({ side: 'SELL', outcome: 'tp' });
+    expect(trades[0].R).toBeCloseTo(sig[i].rr, 1);
+  });
+
+  it('stopOnClose ignores a wick through the stop and fills a real break at the close', async () => {
+    const { backtestStrategy } = await import('../src/data/backtest.js');
+    const breakout = bar(210, 100, 101.2, 99.9, 101); // the first close above the 55-bar high: bought
+    const wick = bar(211, 101, 101.6, 98, 101.5); // through the 2 ATR stop, closes back above it
+    const run = Array.from({ length: 30 }, (_, k) => bar(212 + k, 101.5 + k, 102.9 + k, 101.1 + k, 102.5 + k));
+    const bars = [...flat(210), breakout, wick, ...run];
+    const book = { pair: 'EUR/USD', setup: 'donchian55', rr: 2.5 };
+    const touch = backtestStrategy(book, bars).trades[0];
+    const close = backtestStrategy(book, bars, { stopOnClose: true }).trades[0];
+    expect(touch.outcome).toBe('sl');
+    expect(close.outcome).toBe('tp');
+  });
+});
+
+describe('a day trade is flat by its time', () => {
+  it('opens on the close beyond the 09:30 New York bar and closes at 15:45', () => {
+    // 2026-12-15, a Tuesday: 09:30 New York is 14:30 UTC. Flat bars, the opening bar 100-101, a close
+    // above it at 15:00 UTC, then a drift that reaches neither the stop nor the target.
+    const t0 = Date.UTC(2026, 11, 14, 0) / 1000;
+    const bars = [];
+    for (let k = 0; k < 4 * 48; k++) {
+      const time = t0 + k * 900;
+      const m = (time % 86400) / 60;
+      const day2 = time >= t0 + 86400;
+      let [o, h, l, c] = [100.5, 100.6, 100.4, 100.5];
+      if (day2 && m === 870) [o, h, l, c] = [100.5, 101, 100, 100.6]; // the opening bar
+      if (day2 && m === 885) [o, h, l, c] = [100.6, 101.3, 100.6, 101.2]; // closes above its high: buy at 101.2, stop 100.5
+      if (day2 && m > 885) [o, h, l, c] = [101.2, 101.5, 101.1, 101.4];
+      bars.push({ time, open: o, high: h, low: l, close: c });
+    }
+    const r = backtestStrategy({ id: 'o', pair: 'US100', timeframes: ['15m'], setup: 'orb', rr: 2, directions: ['bull'] }, bars);
+    expect(r.trades).toHaveLength(1);
+    const t = r.trades[0];
+    expect(t).toMatchObject({ side: 'BUY', outcome: 'time', entry: 101.2 });
+    expect(t.risk).toBeCloseTo(0.7, 6);
+    expect(new Date((t.exitTime + 900) * 1000).toISOString().slice(11, 16)).toBe('20:45'); // 15:45 New York
+    expect(t.R).toBeCloseTo(0.2 / 0.7, 2);
+  });
+});

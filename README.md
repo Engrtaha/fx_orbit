@@ -323,7 +323,8 @@ markets, -0.21R together; it runs in the forward test.
 cells that pass the page's backtest but not the factory's court. They are armed to
 collect a forward record and trade a fifth of the risk per trade (`riskScale`), outside
 the split between an instrument's other books. An outside desk (Claude Code, Hermes)
-is held by the bridge to one position at a time and two losses a day (UTC).
+is held by the bridge to three positions at once, one an instrument, and three losses
+a day (UTC).
 
 **Paper check.** MCP `paper_check` (`server/paperCheck.js`) answers "does the paper
 account trade the rule that was backtested?". The trading window reports its armed books
@@ -654,8 +655,9 @@ them opens a trade.
 
 | Tool | What it does |
 |---|---|
-| `chart_read` | Per timeframe (default 1D, 4H, 1H): trend from swing highs and lows, the last break of structure or change of character, key support and resistance (swing clusters, range extremes, round numbers; distance in ATR), SMA 20/50/200, RSI 14, MACD, ATR |
+| `chart_read` | Per timeframe (default 1D, 4H, 1H): the patterns completed on the last ten bars (reversal candles; flag, flat-top and ABCD breakouts), EMA 9/20/200, trend from swing highs and lows, the last break of structure or change of character, key support and resistance (swing clusters, range extremes, round numbers; distance in ATR), SMA 20/50/200, RSI 14, MACD, ATR |
 | `chart_draw` | Draws levels (resistance red, support green) and marks (HH, HL, BOS…) on the app's chart; they show within ten seconds |
+| `measured_move` | The trendline projection: a line over two lower swing highs (or under two higher lows), the pattern's depth projected beyond its extreme as the target; the newest one, its entry, stop, target and what became of it; `draw: true` puts it on the chart. A level, not a rule: it lost on every timeframe tested |
 | `chart_clear` | Removes what it drew (ids starting `claude-`), never your drawings |
 | `backtest` | Runs one of the app's setups on all saved bars with the app's own backtest and costs; the same numbers as the Strategies page, without the news pause |
 | `position_size` | Units and lots for a stated risk |

@@ -119,7 +119,7 @@ export const backtestCovers = (book) => !!book?.backtest?.passed
 // are covered; the result says how many trades that was.
 export function backtestStrategy(book, candles, {
   spread = 0, minRisk = 0, rr: rrIn = null, maxBars = Infinity, closesWeekend = false, criteria = {}, swap = null, news = null,
-  slippage = 0, riskScale = 1, maxCostShare = Infinity,
+  slippage = 0, riskScale = 1, maxCostShare = Infinity, stopOnClose = false,
 } = {}) {
   const closed = (candles ?? []).slice(0, -1); // the last bar is still forming
   // The bar spacing, and what counts as the market shutting (a weekend): live
@@ -173,6 +173,8 @@ export function backtestStrategy(book, candles, {
     let side = null;
     let risk = 0;
     let kind = 'cross';
+    let tradeRr = rr; // a signal that names its own target carries its own multiple
+    let flatAt = null; // a day trade's flat-by time (unix seconds), from the signal
     if (reversal) {
       const r = reversalAt(closed, i);
       if (!r) continue;
@@ -187,6 +189,8 @@ export function backtestStrategy(book, candles, {
       // riskScale: a parameter sweep's stop-distance multiple (1 = the book's rule).
       risk = Math.max(e.risk * riskScale, minRisk);
       kind = e.kind;
+      if (e.rr) tradeRr = (e.rr * e.risk) / risk; // the target stays where the rule put it
+      flatAt = e.flatAt ?? null;
     }
     if (!side || (side === 'BUY' && !wantLong) || (side === 'SELL' && !wantShort)) continue;
     // The signal desk's cost limit (rules.READ.maxCostShare): not taken live, so not counted.
@@ -197,23 +201,33 @@ export function backtestStrategy(book, candles, {
     const dir = side === 'BUY' ? 1 : -1;
     let sl = entry - dir * risk;
     // A trailing book has no fixed target: the Chandelier stop takes it out.
-    const tp = trail || ruleExit ? dir * Infinity : entry + dir * risk * rr;
+    const tp = trail || ruleExit ? dir * Infinity : entry + dir * risk * tradeRr;
     const last = Number.isFinite(maxBars) ? i + maxBars : closed.length - 1;
     let R = null;
     let exit = last;
     let weekend = false;
     let ruled = false;
+    let timed = false;
     for (let j = i + 1; j <= Math.min(last, closed.length - 1); j++) {
       const c = closed[j];
+      // stopOnClose (a study option, not traded live): the stop counts only when a
+      // bar closes beyond it and fills at that close, so a wick through it is
+      // survived and a loss can be larger than 1R. The target, a resting order, is first.
+      if (stopOnClose) {
+        if (dir > 0 ? c.high >= tp : c.low <= tp) { R = tradeRr; exit = j; break; }
+        if (dir > 0 ? c.close <= sl : c.close >= sl) { R = ((c.close - entry) * dir) / risk; exit = j; break; }
+      }
       // The stop is assumed first when one bar reaches both, as live.
-      if (dir > 0 ? c.low <= sl : c.high >= sl) {
+      if (!stopOnClose && (dir > 0 ? c.low <= sl : c.high >= sl)) {
         const fill = dir > 0 ? Math.min(c.open, sl) : Math.max(c.open, sl); // a gap fills past the stop
         R = ((fill - entry) * dir) / risk;
         exit = j;
         break;
       }
-      if (dir > 0 ? c.high >= tp : c.low <= tp) { R = rr; exit = j; break; }
+      if (dir > 0 ? c.high >= tp : c.low <= tp) { R = tradeRr; exit = j; break; }
       if (ruleExit?.(closed, j)) { R = ((c.close - entry) * dir) / risk; exit = j; ruled = true; break; }
+      // Flat-by: out at the close of the last bar that closes by then (or the last one before the market shuts).
+      if (flatAt && (c.time + 2 * step > flatAt || (j + 1 < closed.length && closed[j + 1].time > flatAt))) { R = ((c.close - entry) * dir) / risk; exit = j; timed = true; break; }
       if (fridayClose && j + 1 < closed.length && weekendGap(c.time, closed[j + 1].time)) {
         R = ((c.close - entry) * dir) / risk;
         exit = j;
@@ -229,7 +243,7 @@ export function backtestStrategy(book, candles, {
       R = ((closed[last].close - entry) * dir) / risk;
     }
     const stopped = exit < last;
-    const outcome = weekend ? 'weekend' : ruled ? 'rule' : !trail && !ruleExit && R >= rr ? 'tp' : trail && stopped && R >= 0 ? 'trail' : R < 0 && stopped ? 'sl' : 'time';
+    const outcome = weekend ? 'weekend' : ruled ? 'rule' : timed && R < tradeRr ? 'time' : !trail && !ruleExit && R >= tradeRr ? 'tp' : trail && stopped && R >= 0 ? 'trail' : R < 0 && stopped ? 'sl' : 'time';
     // Slippage (price units) on the entry and on any exit at market: a stop,
     // a trailing stop, the weekend close or the time stop. A target is a limit.
     const slipped = slippage * (outcome === 'tp' ? 1 : 2);

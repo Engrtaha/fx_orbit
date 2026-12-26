@@ -4,6 +4,79 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-26 — A trendline projection, measured
+
+### Added
+
+- **Setup `measured`, "Trendline measured move"** (`rules.js` `measuredMoveSignals`):
+  after two lower swing highs (or two higher lows) the depth of the pattern is projected
+  beyond its extreme as the target. A signal may now carry its own reward multiple
+  (`rr`), which the backtest and the live engine use for the target. On the Strategies
+  page, in the `backtest` tool and in the factory (3,612 cells).
+- **MCP tool `measured_move`**: the newest such pattern on an instrument and timeframe,
+  its entry, stop, target and what became of it; `draw: true` puts the line, the target
+  and the stop on the chart. The chart-desk skill uses it as a level, not as a reason.
+- **`stopOnClose`**, a study option of `backtestStrategy`: the stop counts only on a
+  close beyond it. Nothing trades that way.
+- Rules on trial: `overnight` (buy the 16:00 New York close, sell the 9:30 open) on
+  US100, US500 and gold: 15 rules.
+
+- **Three price patterns as setups** (`src/utils/pricePatterns.js`): `flag`, `flattop`
+  and `abcd`, each mirrored for the short side. On the Strategies page, in the `backtest`
+  tool and in the factory (4,386 cells).
+- **`chart_read` reports patterns**: the reversal candles and price patterns completed on
+  the last ten bars of each timeframe, EMA 9/20/200 and the last bar's volume against the
+  usual. The chart-desk skill has a table of what each pattern means and what it was
+  followed by on FX Orbit's bars.
+
+- **Shapes in their place** (`candleShapes` in `pricePatterns.js`): doji, gravestone and
+  dragonfly after a move, topping tail, a small bar after three long ones, double top and
+  bottom, a round number tapped. `chart_read` lists them with the candle patterns.
+- **Setup `flagtop`** ("Flag to the prior high"): up to five bars of pullback, the target
+  is the top of the run (a per-signal target), taken only when it is as far as the stop.
+- **Forward test**: the five pattern setups run by the app's backtest on 1H bars
+  (`pat-measured`, `pat-flag`, `pat-flattop`, `pat-abcd`, `pat-flagtop`) and the daily
+  hammer (`hammer-1d`): 21 rules.
+
+- **Desk gate names reserved instruments**: a plan on an instrument an armed book trades
+  was accepted by the bridge and refused by the trading window twenty seconds later. The
+  bridge now refuses it at once, before it counts against the day's six, and
+  `desk_status` lists `reservedForBooks`.
+
+- **Setup `orb`** ("Opening-range breakout"): 15-minute bars, the first close beyond the
+  09:30 New York bar, stop at its midpoint, flat at 15:45. A signal can now carry its own
+  flat-by time (`flatAt`), which the backtest and the engine both honour.
+- **Forward test**: `orb-15m` (22 rules).
+
+### Measured (the eighteenth study in `rules.js`)
+
+- Opening range on two years of 15-minute bars with the app's costs: US100 long +0.06R
+  (342 trades, profit factor 1.13) with the most recent 30% losing, so it cannot be
+  armed; gold -0.12R; US500 -0.21R. Nothing armed.
+
+### Measured (the seventeenth study in `rules.js`)
+
+- None of the shapes was followed by a move beyond chance (36 lines read).
+- Waiting for a hammer's confirmation gives the move away; a MACD cross against a flag
+  makes it worse; a touch of the 9-bar EMA changes nothing; the flag to the prior high
+  lost -0.46R on 1H.
+
+### Measured (the sixteenth study in `rules.js`)
+
+- Flag, flat top and ABCD, 774 cells: no candidate; -0.13R to -0.25R a trade on 1H and 4H,
+  about nothing on daily bars. With the 200-bar EMA they lose less than against it.
+- Candles: only the daily hammer is followed by a move its way beyond chance (+0.20 ATR
+  over five days, 59% of 858 cases); on 1H the bullish candles point the wrong way.
+
+### Measured (the fifteenth study in `rules.js`)
+
+- The measured move, 258 cells: no candidate; pooled -0.05R a trade on daily bars, -0.11R
+  on 4H, -0.21R on 1H; target reached in about 3 of 10 trades held to the end.
+- Stop on close against stop on touch, 42 books: +0.166R against +0.157R a trade, worst
+  trade -7.4R against -2.8R. Not adopted.
+- The night against the New York session, two years: the gains of US100, US500 and gold
+  came outside the session; traded after costs and financing it made +0.024R a trade (t 1.2).
+
 ## 2026-12-25 — Trial books and an hourly desk
 
 ### Added
@@ -18,9 +91,24 @@ date and commit while it stays pre-1.0.
   between an instrument's other books, so arming one changes nobody else's size.
 - **Hourly entry review** for Hermes (`fxorbit-entry-hourly`, minute 5 of every hour,
   every day): replaces the three weekday entry reviews, which are paused.
+- **Three more trial books, on US100 and gold** (version 7): US100 EMA pullback daily,
+  gold EMA cross 4H (buys) and gold Keltner breakout 4H (buys). The hourly cells of both
+  markets fail the Strategies page's backtest (profit factor under 1.2), and US100 MACD 4H
+  has only 14 trades on the app's index history where 30 are asked, so none of those can
+  be armed. The desk's entry review now reads US100 and gold first.
+- **Five trial books under the usual profit-factor bar** (version 8): gold Keltner 1H and
+  55-bar breakout 1H (buys), gold 20-bar breakout 4H (buys), gold inside bar 4H, US100
+  55-bar breakout 1H (sells). Profit factor 1.11 to 1.18 on the long history; each passes
+  the page's other checks. They can be armed only where "Minimum profit factor" is set to
+  1.1 (Settings); the paper runner's is. The default stays 1.2.
 
 ### Changed
 
+- **The outside desk may hold three positions at once**, one an instrument, and stops
+  after three losses in a UTC day (`OUTSIDE_OPEN`, `OUTSIDE_LOSSES_PER_DAY` in
+  `server/team.js`). It was one position and two losses for a day; the owner asked for
+  several trades open across the markets that are trading. The chart-desk skill allows
+  two positions in one direction among markets that move together.
 - **The bridge holds an outside desk to one position at a time and two losses a day
   (UTC)** (`server/team.js` `submit`, from the journal). Before, only the skill file said
   so, and a fourth plan went out after two losses.

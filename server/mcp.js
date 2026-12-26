@@ -24,6 +24,8 @@ import { edgeScore, edgeText } from '../src/utils/edgeScore.js';
 import { cotReport, realRateTable } from './marketData.js';
 import { openCandleStore } from './candleStore.js';
 import { positionSize, readChart } from '../src/utils/chartRead.js';
+import { candlePatterns } from '../src/utils/candlePatterns.js';
+import { candleShapes, recentPricePatterns } from '../src/utils/pricePatterns.js';
 import { cleanDrawing } from '../src/utils/drawings.js';
 import { SETUPS } from '../src/utils/riskReward.js';
 import { loadApp, loadFactory, runCell, summary as factorySummary } from './factory.js';
@@ -132,7 +134,7 @@ const TOOLS = [
   },
   {
     name: 'desk_status',
-    description: 'The desk at a glance (start here): open positions, trades closed today (UTC) with their P&L by source, the agent team\'s own record, and, when FX Orbit is running, the team\'s schedule, what it is working on and its last error.',
+    description: 'The desk at a glance (start here): the instruments reserved for armed strategy books (a plan there is refused), open positions, trades closed today (UTC) with their P&L by source, the agent team\'s own record, and, when FX Orbit is running, the team\'s schedule, what it is working on and its last error.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -159,7 +161,7 @@ const TOOLS = [
   },
   {
     name: 'chart_read',
-    description: 'Reads the chart of one instrument on up to four timeframes from the saved bars: trend from swing highs and lows, the last break of structure (BOS) or change of character (CHOCH), the latest swing points, key support and resistance levels (swing clusters, range extremes, round numbers; distance in ATR), and SMA 20/50/200, RSI 14, MACD 12/26/9 and ATR 14. Higher timeframe first: use it for bias, the lower one for entries. Facts, not a signal.',
+    description: 'Reads the chart of one instrument on up to four timeframes from the saved bars: trend from swing highs and lows, the last break of structure (BOS) or change of character (CHOCH), the latest swing points, key support and resistance levels (swing clusters, range extremes, round numbers; distance in ATR), SMA 20/50/200 and EMA 9/20/200, RSI 14, MACD 12/26/9, ATR 14 and the volume of the last bar against the usual, and the patterns completed on the last ten bars: reversal candles (hammer, engulfing...), shapes in their place (doji and topping tail after a move, double top, round-number tap) and the flag, flat-top and ABCD breakouts. Higher timeframe first: use it for bias, the lower one for entries. Facts, not a signal.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -204,6 +206,20 @@ const TOOLS = [
             additionalProperties: false,
           },
         },
+      },
+      required: ['symbol'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'measured_move',
+    description: 'The trendline measured move on one instrument and timeframe, from the saved bars: a line over the last two lower swing highs (or under two higher lows), the distance from the extreme between them to that line, and the same distance projected beyond the extreme as the target. Returns the newest one in the last 60 bars with its entry, stop, target, reward and whether it is still open, reached its target or was stopped. draw: true puts the line, the target and the stop on FX Orbit\'s chart. A level to plan around, not a reason to trade: as a mechanical rule it lost after costs on every timeframe tested (the note in the answer has the numbers).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        symbol: { type: 'string', description: 'e.g. XAU/USD, US100, BTC/USD' },
+        tf: { type: 'string', enum: ['15m', '1H', '4H', '1D'], default: '1H' },
+        draw: { type: 'boolean', description: 'Also draw it on the chart (removed by chart_clear)' },
       },
       required: ['symbol'],
       additionalProperties: false,
@@ -468,6 +484,8 @@ export function createHandler(store, market = { cotReport, realRateTable }, cand
       const cc = all.filter((t) => t.source === 'Claude Code' && t.status === 'closed');
       const team = await bridge('/api/team').catch((err) => ({ error: err.message }));
       return JSON.stringify({
+        // Instruments an armed book trades: the trading window refuses the desk's plans there.
+        reservedForBooks: [...new Set((team.armed ?? []).map((b) => b.pair))],
         open: all.filter((t) => t.status === 'open').map((t) => ({ id: t.id, symbol: t.symbol, side: t.side, source: t.source, entry: t.entry, sl: t.sl, tp: t.tp, openedAt: new Date(t.openedAt).toISOString() })),
         closedToday: { day, trades: today.length, pnl: +today.reduce((s, t) => s + (Number(t.pnl) || 0), 0).toFixed(2), bySource },
         agentTeam: { closed: own.length, won: own.filter((t) => t.pnl > 0).length, netR: +rs.reduce((s, r) => s + r, 0).toFixed(2) },
@@ -495,12 +513,17 @@ export function createHandler(store, market = { cotReport, realRateTable }, cand
           const read = got && readChart(got.bars);
           if (!read) { out[tf] = 'no saved bars (history_coverage lists what is saved)'; continue; }
           const at = (o) => (o?.time ? { ...o, time: iso(o.time) } : o);
+          // Patterns completed on the last ten closed bars. candlePatterns drops the last bar as still forming: saved bars are all closed.
+          const n1 = got.bars.length - 1;
+          const candles = [...candlePatterns([...got.bars, got.bars[n1]]), ...candleShapes(got.bars)].filter((p) => p.index >= n1 - 9)
+            .map((p) => ({ pattern: p.label, pointsTo: p.up ? 'up' : 'down', time: iso(p.time), barsAgo: n1 - p.index })).sort((x, y) => x.barsAgo - y.barsAgo);
           out[tf] = {
+            patterns: { candles, price: recentPricePatterns(got.bars).map(at) },
             ...read, source: got.source, from: iso(read.from), lastBar: iso(read.lastBar), lastBreak: at(read.lastBreak), swings: read.swings.map(at),
             levels: read.levels.map(({ lastTouch, ...l }) => ({ ...l, ...(lastTouch ? { lastTouch: iso(lastTouch) } : {}) })),
           };
         }
-        return JSON.stringify({ symbol: sym, note: 'Closed saved bars; the last bar can be up to an hour old. Levels: kind is relative to the last close.', timeframes: out }, tidy);
+        return JSON.stringify({ symbol: sym, note: 'Closed saved bars; the last bar can be up to an hour old. Levels: kind is relative to the last close. Patterns describe the last ten bars; measured on these markets (2026-12-26) only the daily hammer was followed by a move its way (+0.2 ATR over five days, 59% of 858), and the flag, flat-top and ABCD breakouts lost after costs on 1H and 4H and made nothing on daily bars; doji, topping tails, double tops and round-number taps were followed by nothing: context for a plan, not a reason for one.', timeframes: out }, tidy);
       });
     },
     async chart_draw({ symbol, levels = [], marks = [] } = {}) {
@@ -521,6 +544,42 @@ export function createHandler(store, market = { cotReport, realRateTable }, cand
       if (!drawings.length) throw new Error('nothing had a usable price and time');
       const r = await bridge('/api/drawings', { drawings });
       return `Drew ${lines.filter((d) => d.type === 'hline').length} level(s) and ${notes.length} mark(s) on ${sym} (${r.stored} stored). They show on the chart within about ten seconds. chart_clear removes them.`;
+    },
+    async measured_move({ symbol, tf = '1H', draw = false } = {}) {
+      const sym = String(symbol ?? '').toUpperCase();
+      const { measuredMoveRead } = await app();
+      const got = withHistory((h) => savedBars(h, sym, tf, 400));
+      if (typeof got === 'string') return got;
+      if (!got || got.bars.length < 60) return `Too few saved ${tf} bars for ${sym}. history_coverage lists what is saved.`;
+      const m = measuredMoveRead(got.bars);
+      const note = 'Measured as a mechanical rule on FX Orbit\'s bars (2026-12-26): 258 market-timeframe cells, none passed; pooled -0.05R a trade on daily bars, -0.11R on 4H, -0.21R on 1H; the target was reached in about 3 of 10 trades held to the end. Use the target as a level in a plan that stands on something else.';
+      if (!m) return JSON.stringify({ symbol: sym, tf, pattern: null, lastBar: iso(got.bars[got.bars.length - 1].time), note });
+      let drawn = null;
+      if (draw) {
+        const now = Date.now();
+        const stamp = { symbol: sym, createdAt: now, updatedAt: now };
+        const id = `claude-${now.toString(36)}-mm`;
+        const at = { time: m.time };
+        const drawings = [
+          { ...stamp, id, type: 'trendline', points: m.line, color: '#facc15', width: 2 },
+          { ...stamp, id: `${id}-tp`, type: 'hline', points: [{ ...at, price: m.target }], color: LEVEL_COLOR.support, width: 2 },
+          { ...stamp, id: `${id}-tpt`, type: 'text', points: [{ ...at, price: m.target }], color: LEVEL_COLOR.support, text: `measured move target (${m.side})` },
+          { ...stamp, id: `${id}-sl`, type: 'hline', points: [{ ...at, price: m.stop }], color: LEVEL_COLOR.resistance, width: 1 },
+          { ...stamp, id: `${id}-slt`, type: 'text', points: [{ ...at, price: m.stop }], color: LEVEL_COLOR.resistance, text: 'measured move stop' },
+        ].map((d) => cleanDrawing(d)).filter(Boolean);
+        drawn = (await bridge('/api/drawings', { drawings })).stored;
+      }
+      return JSON.stringify({
+        symbol: sym, tf, source: got.source, lastBar: iso(got.bars[got.bars.length - 1].time), lastClose: m.last,
+        pattern: {
+          side: m.side, status: m.status, signalBar: iso(m.time), barsAgo: m.barsAgo,
+          entry: m.entry, stop: m.stop, target: m.target, rewardToRisk: m.rr, distance: m.distance,
+          line: m.line.map((p) => ({ time: iso(p.time), price: p.price })), extreme: { time: iso(m.extreme.time), price: m.extreme.price },
+          firstPivotAtBollingerBand: m.band,
+        },
+        ...(drawn == null ? {} : { drawn: `${drawn} drawings stored; chart_clear removes them` }),
+        note,
+      }, tidy);
     },
     async chart_clear({ symbol } = {}) {
       const sym = symbol ? String(symbol).toUpperCase() : null;
@@ -615,7 +674,7 @@ export function createHandler(store, market = { cotReport, realRateTable }, cand
           protocolVersion: VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'fx-orbit', version: '1.0.0' },
-          instructions: `${NOTE} Also the saved price history (history_coverage, then price_history) and the app's agent team (team_run asks it for a decision, team_decisions reads them). Chart work: chart_read (structure, levels, indicators on several timeframes), chart_draw and chart_clear (levels and marks on the app's chart), backtest (a rule setup with the app's costs), position_size. It cannot place, change or delete trades on a brokerage account. Where the owner switched it on, propose_trade sends a plan to the PAPER account through the app's own limits.`,
+          instructions: `${NOTE} Also the saved price history (history_coverage, then price_history) and the app's agent team (team_run asks it for a decision, team_decisions reads them). Chart work: chart_read (structure, levels, indicators on several timeframes), measured_move (a trendline projection and its target), chart_draw and chart_clear (levels and marks on the app's chart), backtest (a rule setup with the app's costs), position_size. It cannot place, change or delete trades on a brokerage account. Where the owner switched it on, propose_trade sends a plan to the PAPER account through the app's own limits.`,
         });
       case 'ping':
         return reply({});

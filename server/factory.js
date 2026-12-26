@@ -46,8 +46,8 @@ export function loadApp() {
         }
       },
     });
-    const [bt, costs, settings] = await Promise.all([import('../src/data/backtest.js'), import('../src/data/costs.js'), import('../src/data/settings.js')]);
-    return { backtestStrategy: bt.backtestStrategy, swapCost: costs.swapCost, swapKnown: costs.swapKnown, defs: settings.UNIVERSE };
+    const [bt, costs, settings, rules] = await Promise.all([import('../src/data/backtest.js'), import('../src/data/costs.js'), import('../src/data/settings.js'), import('../src/data/rules.js')]);
+    return { backtestStrategy: bt.backtestStrategy, swapCost: costs.swapCost, swapKnown: costs.swapKnown, defs: settings.UNIVERSE, measuredMoveRead: rules.measuredMoveRead };
   })();
   return appModules;
 }

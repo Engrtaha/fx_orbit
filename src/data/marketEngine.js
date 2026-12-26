@@ -1758,6 +1758,8 @@ class MarketEngine {
       const d = this.getDetail(s);
       let side = null;
       let slPips = Math.max(d.slPips, 3);
+      let signalRr = null; // a setup that names its own target (rules.trendEntry rr)
+      let flatAt = null; // a day trade's flat-by time, unix seconds (rules.trendEntry flatAt)
 
       if (isReversalBook(st)) {
         // A reversal book trades the reversal its rules describe — a swept swing
@@ -1798,17 +1800,19 @@ class MarketEngine {
         if ((e.side === 'BUY' && !wantLong) || (e.side === 'SELL' && !wantShort)) continue;
         side = e.side;
         slPips = Math.max(e.risk / s.pip, 3);
+        if (e.rr) signalRr = (e.rr * e.risk) / (slPips * s.pip); // the target stays where the rule put it
+        flatAt = e.flatAt ?? null;
       }
       if (!side) continue;
       if (!inSessions(st, Date.now() / 1000)) continue; // the book trades only in the sessions it names
 
       // The book's own R:R ("TP at 1:4.5") sizes the target; 2.5 is only the
       // default for a book that names none.
-      const rr = strategyRewardRisk(st) ?? STRATEGY_DEFAULT_RR;
+      const rr = signalRr ?? strategyRewardRisk(st) ?? STRATEGY_DEFAULT_RR;
       this.openTrade({
         symbol: s.symbol, side, source: 'Strategy', strategyId: st.id,
         slPips, tpPips: st.chandelier || setupExit(st) ? null : slPips * rr,
-        maxHoldMs: strategyMaxHoldMs(st),
+        maxHoldMs: flatAt ? Math.max(60_000, flatAt * 1000 - this.now()) : strategyMaxHoldMs(st),
         context: {
           setup: bookSetup(st),
           adxFilter: !!st.adxFilter,

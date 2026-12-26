@@ -5,6 +5,8 @@
 
 import { ADX, ChandelierExit, DonchianChannels, KeltnerChannels, SuperTrend } from 'trading-signals';
 import { bookSetup } from '../utils/riskReward';
+import { swingPoints } from '../utils/chartRead';
+import { abcdSignals, flagSignals, flagTopSignals, flatTopSignals } from '../utils/pricePatterns';
 import { nyCloseOn } from './costs';
 
 export const EMA_FAST = 9;
@@ -624,6 +626,19 @@ export function donchian55Signals(bars) {
 // had rated the shorts break-even to +0.13R and the long -0.29R; its 60-day pool
 // was a falling market, so it leans with the drift. Since then the bridge refuses
 // an outside plan while one is open or after two losses in a UTC day (team.js).
+// 2026-12-26, asked for: trades on US100 and gold. Of ten more cells of the two
+// markets, three pass the page's backtest and became trial books (t-us100-pull-1d,
+// t-xau-trend-4h, t-xau-kelt-4h; t 1.4 to 2.1). Every hourly cell tried failed it
+// (profit factor 1.12 to 1.18), so the faster trades there are the desk's, by the
+// chart-desk and day-trader skills: US100 and gold are read first at each wake-up.
+// Then the profit-factor bar itself: 21 cells of the two markets sit between 1.04
+// and 1.2. Thirteen pass the page's other checks (recent 30% positive, 3 of 5
+// periods); US100's hourly cells mostly do not: they lost on the recent bars. At a
+// bar of 1.1, five that do not repeat an armed book became trial books (t-xau-kelt-1h,
+// t-xau-d55-1h, t-xau-brk-4h, t-xau-inside-4h, t-us100-d55-1h), about 25 trades a
+// month together on the backtest's count. Their t is 0.9 to 1.4: among 3,354 cells
+// that is what chance leaves, and below 1.1 it falls under 1. The bar was lowered in
+// the paper runner's settings only (backtestMinProfitFactor 1.1); the default is 1.2.
 
 // ── The fourteenth study (2026-12-25): a weekly SPY call calendar (options) ──
 // YouTube 1GX8bv1EaAA: every Friday sell the at-the-money SPY call about 60 days
@@ -644,6 +659,99 @@ export function donchian55Signals(bars) {
 // on a pricing input the model cannot know to 10%. Not a book (no option prices,
 // no option orders). It is on the forward test as calendar-6090, model-priced,
 // counted when a trade closes: the first entries are in January 2027.
+
+// ── The fifteenth study (2026-12-26): a trendline projection, a stop on the close, the night ──
+// One YouTube interview (AVVM-FyewLg), three claims, each measured.
+// 1. The trendline measured move (measuredMoveSignals, setup 'measured'): its
+//    examples are nine charts that all reached the target. Through the factory:
+//    258 cells (every market, 1H/4H/1D, long/short/both), no candidate, 58
+//    positive after costs. Pooled, both ways: -0.05R a trade on daily bars (7,368
+//    trades), -0.11R on 4H, -0.21R on 1H. Held to the end the target was reached
+//    in 28 to 31% of trades and the stop in the rest. The interview's strongest
+//    case (first pivot at the outer Bollinger band) lost a little less: daily,
+//    held over the weekend, -0.003R (1,901 trades). Best single cell USD/JPY 1H
+//    long, +0.15R, t 2.1: under the court's 2.5. The setup stays (Strategies page,
+//    backtest tool) and the desk has it as a tool (measured_move): a level, not a rule.
+// 2. "Stop on a candle close, not a wick" (backtestStrategy stopOnClose, a study
+//    option): on the 42 researched books with 30+ trades, pooled +0.166R against
+//    +0.157R with the stop on touch (8,535 and 9,096 trades), better in 23 of 42.
+//    The worst trade went from -2.8R to -7.4R, and a loss no longer has a known
+//    size, which the risk per trade depends on. Not adopted.
+// 3. "The New York session is net negative, the rest of the day positive": two
+//    years of 1-minute bars, the cash session against the hours outside it:
+//    US100 -0.1% and +26.8%, US500 +0.4% and +21.0%, gold -11.1% and +43.5% (t 1.2
+//    to 1.6 for the night). Traded (buy the 16:00 close, sell the 9:30 open) after
+//    spread and financing: +0.024R a trade over 1,494, t 1.2. On the forward test
+//    as `overnight`. No hour of the session stands out beyond chance.
+
+// ── The sixteenth study (2026-12-26): a chart course's patterns ──────────────
+// YouTube ul34Jfh-LOk, a momentum day trader's guide to reading a chart: candle
+// anatomy, the hammer and the shooting star, doji, the bull flag (his main
+// trade), the flat-top breakout, the ABCD, VWAP, EMA 9/20/200, volume on the
+// pullback, several timeframes agreeing, daily levels and gaps. It claims no
+// numbers for any of them. Measured on every market with priced financing:
+// - Candles (the app's own detector, which already asks for a move to reverse),
+//   the move in the pattern's direction, in ATR, less the market's drift: the
+//   daily hammer +0.20 over 5 days (858 cases, t 3.7, 59% up) and +0.24 over 10;
+//   the daily inverted hammer +0.13 over 10 (t 2.2); the daily bearish engulfing
+//   +0.09 over 10 (t 2.2). On 4H nothing. On 1H the bullish ones point the wrong
+//   way (hammer -0.13 over 10 bars, t -3.5). Forty-four lines were read, so only
+//   the daily hammer is beyond what chance leaves.
+// - Flag, flat top, ABCD (utils/pricePatterns.js, setups flag/flattop/abcd,
+//   mirrored for the short side), through the factory: 774 cells, no candidate.
+//   Pooled R a trade at 1:2.5: flag -0.25 (1H), -0.13 (4H), -0.02 (1D); flat top
+//   -0.16, -0.12, -0.02; ABCD -0.20, -0.15, 0.00.
+// - His filters. With the 200-bar EMA the 1H patterns lose less (-0.07 to -0.21
+//   against -0.27 to -0.37). The second flag of a run is worse than the first on
+//   4H (-0.22, -0.10) and daily (-0.05, 0.00), as he says. A low-volume pullback
+//   is not better (4H: -0.16 quiet, -0.04 loud); the volume here is a tick count.
+// The course trades small stocks on news, in the first minutes of the day, long
+// only: none of that is these markets. The patterns are in chart_read as context
+// and on the Strategies page as setups; none is armed. The daily hammer, bought
+// at its close and sold five days later with a 3 ATR stop, is on the forward test
+// (hammer-1d): as a trade after spread and financing on eight markets it made
+// +0.045R over 163 trades (t 1.2), and lost on EUR/USD (-0.31R, 20 trades).
+
+// ── The seventeenth study (2026-12-26): the same course at length ────────────
+// YouTube BUCPPCXOHbs (1h31): body and wick size, the doji family, the topping
+// tail, the hammer and its confirmation, the pullback traded candle over candle
+// to the high of the day, EMA 9/20/200, VWAP, a MACD cross as the exit, whole
+// and half figures, double tops, trendlines, gaps, and a 2:1 reward. No success
+// rate for any pattern. Measured as the sixteenth (pricePatterns.candleShapes;
+// the move over the next five bars in the shape's direction, in ATR, less drift):
+// - Doji after a move, gravestone, dragonfly, topping tail, a small bar after
+//   three long ones, double top and bottom, a round number tapped: 36 lines over
+//   three timeframes, none beyond chance (the largest: the 1H double bottom the
+//   wrong way, -0.09, t -2.7).
+// - A hammer "confirmed" by a close above its high: on daily bars the move came
+//   from the ones not yet confirmed (+0.19 over the next five bars, t 3.0) and
+//   not from the confirmed ones (-0.03). Confirmation is the move already made.
+// - The flag traded to the top of its run (setup flagtop, up to five bars of
+//   pullback): once the entry bar has closed the top is as far as the stop in one
+//   flag of twenty; those lost -0.46R on 1H (323 trades) and -0.12R on 4H (157).
+// - MACD against the trade: flags lost -0.34R (1H) and -0.25R (4H) against -0.24R
+//   and -0.12R with it. A touch of the 9-bar EMA changed nothing.
+// The five pattern setups (measured, flag, flattop, abcd, flagtop) are on the
+// forward test on 1H bars as pat-*: 21 rules.
+
+// ── The eighteenth study (2026-12-26): the opening range as a book ───────────
+// The forward test's opening-range rules were ahead after three days (6 to 12
+// trades each), so the day-trader pack's rule was coded as a setup a book can
+// arm (orb, above): 15-minute bars, the first close beyond the 09:30 New York
+// bar, stop at its midpoint, 2R, flat at 15:45 through a per-trade flat-by time
+// (flatAt: backtestStrategy closes at the last bar's close by then, the engine
+// by maxHoldMs). Two years of 15-minute bars, the app's costs:
+// - US100 long: 342 trades, +0.064R, t 1.0, profit factor 1.13, worst drawdown
+//   16.1R. A quarter made it (+22.9R in 2025 Q2); the most recent 30% lost
+//   -0.09R over 99 trades, so the page's own check refuses to arm it.
+// - US100 short +0.04R (PF 1.08). US500 long -0.21R: the app's spread there is
+//   0.28R of a midpoint stop. US30 -0.08R. Gold -0.12R long, -0.11R short.
+//   EUR/USD -0.04R. Bitcoin -0.29R.
+// - The four Reddit opening-range rules, whose forward results prompted this,
+//   lost -0.10R to -0.13R over 1,500 to 3,000 trades in two years: three good
+//   days are noise against that.
+// Nothing armed. The setup is on the Strategies page and on the forward test
+// (orb-15m, 22 rules), where it collects a record on real bars without a book.
 
 const smaSeries = (v, n) => {
   const out = new Array(v.length).fill(null);
@@ -759,6 +867,82 @@ export function smaSignals(bars) {
   return sig;
 }
 
+// Trendline measured move (a futures trader's interview on YouTube, 2026, where
+// it is called the "Little Rizzy"): after a drop and a bounce, a line over the
+// two lower highs; the lowest low between them sits a distance D under that
+// line; the next leg is expected to reach D under that low. Mirrored for a rise.
+// Coded as: the second swing high is confirmed (MEASURED_SWING bars after it),
+// it is lower than the one before, and the close is still under the line. Stop
+// beyond that second high plus a quarter ATR; target the projection, so each
+// signal carries its own reward (rr), at least 1x the risk as taught. Only the
+// first two lower highs of a run: by the third setup "the move is tired".
+// `band` records whether the first pivot stood at or beyond the outer Bollinger
+// band (20, 2), which the interview calls the strongest case; the rule trades both.
+// Left out: the exit on a close back across the line (the stop above the second
+// high stands in for it), and anything drawn by eye.
+export const MEASURED_SWING = 3;
+export function measuredMoveSignals(bars) {
+  const sig = new Array(bars.length).fill(null);
+  const k = MEASURED_SWING;
+  const c = bars.map((b) => b.close);
+  const mid = smaSeries(c, 20);
+  const sq = smaSeries(c.map((x) => x * x), 20);
+  const band = (i, up) => (mid[i] == null ? null : mid[i] + (up ? 2 : -2) * Math.sqrt(Math.max(sq[i] - mid[i] * mid[i], 0)));
+  const pts = { high: [], low: [] };
+  for (const p of swingPoints(bars, k)) {
+    const list = pts[p.kind];
+    list.push(p);
+    const i = p.i + k; // the bar that confirms the swing: nothing after it is read
+    const atr = atrAt(bars, i);
+    const [a, b] = [list[list.length - 2], p];
+    const up = p.kind === 'low'; // higher lows: a rise, bought; lower highs: a drop, sold
+    const dir = up ? 1 : -1;
+    if (!a || !(atr > 0) || !((b.price - a.price) * dir > 0)) continue;
+    const run = [list[list.length - 3], list[list.length - 4]];
+    if (run[0] && run[1] && (a.price - run[0].price) * dir > 0 && (run[0].price - run[1].price) * dir > 0) continue; // the third setup of a run, or later
+    const line = (x) => a.price + ((b.price - a.price) * (x - a.i)) / (b.i - a.i);
+    let e = a.i;
+    for (let x = a.i; x <= b.i; x++) if (up ? bars[x].high > bars[e].high : bars[x].low < bars[e].low) e = x;
+    const extreme = up ? bars[e].high : bars[e].low;
+    const distance = (extreme - line(e)) * dir;
+    const entry = c[i];
+    if (!(distance >= atr) || !((entry - line(i)) * dir > 0)) continue; // a flat pattern, or price already back across the line
+    const target = extreme + dir * distance;
+    const risk = Math.max((entry - b.price) * dir + 0.25 * atr, 0.5 * atr);
+    const rr = ((target - entry) * dir) / risk;
+    if (!(rr >= 1)) continue;
+    const edge = band(a.i, !up);
+    sig[i] = {
+      side: up ? 'BUY' : 'SELL', risk, rr: +Math.min(rr, 20).toFixed(2), target, distance,
+      line: [{ time: a.time, price: a.price }, { time: b.time, price: b.price }],
+      extreme: { time: bars[e].time, price: extreme },
+      band: edge != null && (a.price - edge) * dir <= 0,
+    };
+  }
+  return sig;
+}
+
+// The newest measured move in the last `within` closed bars and what became of it:
+// 'open' (neither level reached since), 'target' or 'stopped'. For the desk's
+// measured_move tool (server/mcp.js); null when there is none.
+export function measuredMoveRead(bars, within = 60) {
+  const sig = measuredMoveSignals(bars);
+  for (let i = bars.length - 1; i >= Math.max(0, bars.length - within); i--) {
+    const s = sig[i];
+    if (!s) continue;
+    const dir = s.side === 'BUY' ? 1 : -1;
+    const entry = bars[i].close;
+    const stop = entry - dir * s.risk;
+    let status = 'open';
+    for (let j = i + 1; j < bars.length && status === 'open'; j++) {
+      if (dir > 0 ? bars[j].low <= stop : bars[j].high >= stop) status = 'stopped';
+      else if (dir > 0 ? bars[j].high >= s.target : bars[j].low <= s.target) status = 'target';
+    }
+    return { ...s, time: bars[i].time, entry, stop, status, barsAgo: bars.length - 1 - i, last: bars[bars.length - 1].close };
+  }
+  return null;
+}
+
 // A setup whose rule names its own way out: (bars, j) is true when a trade is
 // closed at bar j's close. Such a book has no target; its stop stays.
 const SETUP_EXITS = {
@@ -790,9 +974,51 @@ export function studyNote(symbol, tf) {
   return `No rule tested has an edge on ${symbol} after costs: 22 rules, long and short, 5 to 19 years of history. A signal here is practice.`;
 }
 
+// ── Opening-range breakout on 15-minute bars ────────────────────────────────
+// The day-trader pack's rule (github.com/jakeschincariol/day-trader-skill) as a
+// book can trade it: the range is the 09:30 New York bar; in on the first later
+// bar that closes above its high (below its low for a sale), no later than
+// 15:30; stop at the range's midpoint; one trigger a day each way; flat at 15:45 (flatAt).
+// The pack triggers on 5-minute closes: FX Orbit keeps 15-minute history, so the
+// trigger is a 15-minute close, measured as such (the eighteenth study).
+const NY_HOUR = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', hour: '2-digit' });
+const nyOffsets = new Map(); // UTC day → minutes to add for New York: one Intl call a day
+export function nyMinute(sec) {
+  const day = Math.floor(sec / 86400);
+  let off = nyOffsets.get(day);
+  // Noon UTC is 07:00 or 08:00 there; the clocks change on a Sunday morning, when nothing trades.
+  if (off == null) { off = (Number(NY_HOUR.format(new Date((day * 86400 + 43200) * 1000))) - 12) * 60; nyOffsets.set(day, off); }
+  return ((((sec % 86400) / 60 + off) % 1440) + 1440) % 1440;
+}
+const ORB_OPEN = 570; // 09:30
+const ORB_LAST = 915; // a bar starting 15:15 closes at 15:30, the last that may enter
+const ORB_FLAT = 945; // 15:45, a 15-minute bar's close (the pack says 15:55)
+export function orbSignals(bars) {
+  const sig = new Array(bars.length).fill(null);
+  let range = null; // today's opening bar, and which sides have triggered
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    const m = nyMinute(b.time);
+    if (m >= ORB_OPEN && m < ORB_OPEN + 15) { range = { high: b.high, low: b.low, at: b.time, done: {} }; continue; }
+    if (!range || b.time - range.at > 7 * 3600) { range = null; continue; }
+    if (m > ORB_LAST) continue;
+    const side = b.close > range.high ? 'BUY' : b.close < range.low ? 'SELL' : null;
+    if (!side || range.done[side]) continue;
+    range.done[side] = true; // one trigger a day each way, taken or refused
+    const risk = Math.abs(b.close - (range.high + range.low) / 2);
+    // The pack's refusal: a stop under 0.05% of the price is too tight for the spread.
+    if (risk >= b.close * 0.0005) sig[i] = { side, risk, flatAt: b.time + (ORB_FLAT - m) * 60 };
+  }
+  return sig;
+}
+
 const SIGNAL_SETUPS = {
   insidebar: insideBarSignals, read: readSignals, donchian55: donchian55Signals,
   emapull: emaPullSignals, macd: macdSignals, squeeze: squeezeSignals, dip: dipSignals, sma50: smaSignals,
+  measured: measuredMoveSignals,
+  // A chart course's three continuation patterns (utils/pricePatterns.js).
+  flag: flagSignals, flattop: flatTopSignals, abcd: abcdSignals, flagtop: flagTopSignals,
+  orb: orbSignals,
 };
 
 // Per-bar indicator series a trend or breakout book's entry reads. ADX and
@@ -844,7 +1070,9 @@ export function trendEntry(book, bars, i, series) {
   const c = bars[i].close;
   if (SIGNAL_SETUPS[setup]) {
     const s = series.sig?.[i];
-    return s ? { side: s.side, risk: s.risk, kind: setup } : null;
+    // A setup that names its own target passes its reward multiple along (rr).
+    // And a day trade its flat-by time (flatAt, unix seconds).
+    return s ? { side: s.side, risk: s.risk, kind: setup, ...(s.rr ? { rr: s.rr } : {}), ...(s.flatAt ? { flatAt: s.flatAt } : {}) } : null;
   }
   if (setup === 'smc') {
     const s = series.sig?.[i];

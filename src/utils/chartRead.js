@@ -10,6 +10,14 @@ const last = (a) => a[a.length - 1];
 const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
 
 export const sma = (closes, n) => (closes.length >= n ? mean(closes.slice(-n)) : null);
+// The last value of an exponential average seeded with the first close; null under 1.5n bars, where the seed still weighs over 5%.
+export function ema(closes, n) {
+  if (closes.length < 1.5 * n) return null;
+  const k = 2 / (n + 1);
+  let e = closes[0];
+  for (const c of closes) e += k * (c - e);
+  return e;
+}
 
 function emaLine(v, n) {
   const k = 2 / (n + 1);
@@ -118,12 +126,15 @@ export function readChart(bars, k = 3) {
   if (!Array.isArray(bars) || bars.length < 30) return null;
   const closes = bars.map((b) => b.close);
   const price = last(closes);
-  const avg = Object.fromEntries([20, 50, 200].map((n) => [`sma${n}`, sma(closes, n)]));
+  const avg = { ...Object.fromEntries([20, 50, 200].map((n) => [`sma${n}`, sma(closes, n)])), ...Object.fromEntries([9, 20, 200].map((n) => [`ema${n}`, ema(closes, n)])) };
+  // The last bar's volume against the 20 bars before it (null where the feed has none).
+  const vols = bars.slice(-21, -1).map((b) => Number(b.volume) || 0);
+  const usual = vols.length === 20 ? mean(vols) : 0;
   return {
     bars: bars.length, from: bars[0].time, lastBar: last(bars).time, close: price,
     ...structure(bars, k),
     levels: keyLevels(bars, k),
-    indicators: { ...avg, rsi14: rsi(closes), macd: macd(closes), atr14: atr(bars) },
+    indicators: { ...avg, rsi14: rsi(closes), macd: macd(closes), atr14: atr(bars), relVolume: usual > 0 ? +((Number(last(bars).volume) || 0) / usual).toFixed(2) : null },
     aboveAverages: Object.entries(avg).filter(([, v]) => v != null && price > v).map(([n]) => n),
   };
 }
