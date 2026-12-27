@@ -72,11 +72,26 @@ const survivableWatcher = {
   },
 }
 
+// The engine, the feed client and the strategy books are plain modules holding
+// state (one engine, one socket, the armed books). A hot update re-runs the
+// changed module and everything between it and the pages, so the pages end up
+// on a second, empty engine: no feed (the badge drops to SIM and stays there)
+// and nothing armed, while the old one keeps the socket. Only components can
+// be swapped in place; a change to any other source file reloads the window.
+const reloadOnDataChange = {
+  name: 'fxorbit:reload-on-data-change',
+  handleHotUpdate({ file, server }) {
+    if (!/\/src\/.+\.js$/.test(file)) return undefined
+    server.ws.send({ type: 'full-reload' })
+    return []
+  },
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ command }) => {
   const usePolling = command === 'serve' && shouldPoll()
   return {
-    plugins: [react(), survivableWatcher],
+    plugins: [react(), survivableWatcher, reloadOnDataChange],
     // Bind the IPv4 loopback as well: on the default 'localhost' Vite answers only
     // on ::1 here, so a client that resolves localhost to 127.0.0.1 gets refused
     // mid-page-load and ends up with a half-styled app. strictPort makes a second

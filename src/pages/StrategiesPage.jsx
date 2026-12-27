@@ -182,9 +182,13 @@ const signedR = (x) => `${x >= 0 ? '+' : ''}${(x ?? 0).toFixed(2)}R`;
 // The live paper record against the backtest's promise (marketEngine.forwardVerdict).
 const forwardLine = (f) => {
   const live = `Forward test: ${f.n} live trade${f.n === 1 ? '' : 's'}, ${signedR(f.avgR)}/trade vs backtest ${signedR(f.expectedR ?? 0)}`;
-  if (f.status === 'below') return `${live} — well below it (z ${f.z}), disarmed${f.disarmedAt ? ` ${new Date(f.disarmedAt).toISOString().slice(0, 10)}` : ''}`;
-  if (f.status === 'in-line') return `${live} — in line with it (z ${f.z})`;
-  return `${live} — judged after ${FORWARD_MIN_TRADES}`;
+  const when = f.disarmedAt ? ` ${new Date(f.disarmedAt).toISOString().slice(0, 10)}` : '';
+  if (f.status === 'killed') return `${live} — live drawdown ${f.drawdownR}R is past its kill line (${f.killR}R, twice the worst it was tested through), disarmed${when}`;
+  // On watch: more than half-way to the kill line.
+  const watch = f.watch ? ` · on watch: drawdown ${f.drawdownR}R of a ${f.killR}R kill line` : '';
+  if (f.status === 'below') return `${live} — well below it (z ${f.z}), disarmed${when}`;
+  if (f.status === 'in-line') return `${live} — in line with it (z ${f.z})${watch}`;
+  return `${live} — judged after ${FORWARD_MIN_TRADES}${watch}`;
 };
 
 // " · Dukascopy 2024-12-14 → 2026-12-14": which data, over how long.

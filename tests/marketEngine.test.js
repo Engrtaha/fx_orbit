@@ -541,6 +541,25 @@ describe('bar close countdown', () => {
   });
 });
 
+describe('a dropped live feed invents nothing', () => {
+  it('holds every price and bar while the link is down, and walks only when the feed is switched off', () => {
+    seedStorage({ pairs: ['XAU/USD'], defaultPair: 'XAU/USD', initialBalance: 100000 });
+    engine.applyUniverse([]);
+    engine.applyUniverse(['XAU/USD']);
+    engine.markAllTv(false);
+    const snap = () => JSON.stringify([engine.getState('XAU/USD').mid, engine.getCandles('XAU/USD', '1m').at(-1)]);
+    try {
+      engine.feedWanted = true;
+      const before = snap();
+      for (let i = 0; i < 40; i += 1) engine.tick();
+      expect(snap()).toBe(before);
+      engine.feedWanted = false;
+      for (let i = 0; i < 40; i += 1) engine.tick();
+      expect(snap()).not.toBe(before);
+    } finally { engine.feedWanted = false; }
+  });
+});
+
 describe('simulated bars follow the wall clock', () => {
   const bucket = (ms, stepSec) => Math.floor(ms / 1000 / stepSec) * stepSec;
 

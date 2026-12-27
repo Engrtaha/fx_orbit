@@ -21,7 +21,7 @@ const post = (path, body) => fetchJson(`${bridgeUrl()}${path}`, {
 });
 
 export const teamState = () => fetchJson(`${bridgeUrl()}/api/team`);
-export const askTeam = (symbol, tf) => post('/api/team/run', { symbol, tf });
+export const askTeam = (symbol, tf, depth) => post('/api/team/run', { symbol, tf, depth });
 export const setTeamAuto = (patch) => post('/api/team/auto', patch);
 
 // The plan's levels as distances from the price now, or why it no longer holds.

@@ -287,6 +287,21 @@ describe('forward test verdict', () => {
   });
 });
 
+describe('kill line', () => {
+  it('takes a book out once its live drawdown is twice the worst it was tested through, however few trades', async () => {
+    const { forwardVerdict } = await import('../src/data/marketEngine.js');
+    const bt = { avgR: 0.1, sdR: 1, count: 300, maxDrawdownR: 2, monteCarlo: { p95DrawdownR: 3 } }; // line: 2 x 3 = 6R
+    expect(forwardVerdict(bt, [1, -1, -1, -1])).toMatchObject({ status: 'collecting', drawdownR: 3, killR: 6, watch: false });
+    expect(forwardVerdict(bt, [1, -1, -1, -1, -0.5])).toMatchObject({ status: 'collecting', drawdownR: 3.5, watch: true });
+    expect(forwardVerdict(bt, [1, ...Array(7).fill(-1)])).toMatchObject({ status: 'killed', n: 8, drawdownR: 7 });
+    // The drawdown is measured from the live peak, in the order the trades came.
+    expect(forwardVerdict(bt, [...Array(7).fill(-1), 8]).drawdownR).toBe(7);
+    expect(forwardVerdict(bt, [8, ...Array(5).fill(-1)]).status).toBe('collecting');
+    // A backtest saved without a drawdown has no line.
+    expect(forwardVerdict({ avgR: 0.1, sdR: 1 }, Array(9).fill(-1))).toMatchObject({ status: 'collecting', killR: null, watch: false });
+  });
+});
+
 describe('backtest news pause', () => {
   it('skips entries near a high-impact release on the pair\'s currencies and reports coverage', () => {
     const bars = wave(800);

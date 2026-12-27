@@ -17,9 +17,11 @@
 // this desk over MCP (server/mcp.js); they never open a trade.
 
 import path from 'node:path';
+import { writeNestMap } from './nestMap.js';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { envValues } from './env.js';
+import { benchmarkOf, createQuant, DIRECTION, OBSERVATION_SESSIONS, RATINGS, scoreboard, settle } from './quant.js';
 
 export const SOURCE = 'Agent Team';
 export const TEAM_TFS = ['15m', '1H', '4H', '1D'];
@@ -40,12 +42,16 @@ export const OUTSIDE_SOURCE = 'Claude Code';
 export const OUTSIDE_OPEN = 3;
 export const OUTSIDE_LOSSES_PER_DAY = 3;
 
-const BRIEF = 'Use only the facts you are given: if they do not cover something, say so instead of filling it in. Plain text, no headings, no disclaimers, at most 120 words.';
+// Each block of facts carries an id, and a claim names the blocks it rests on (TradingAgents' evidence ids).
+const FACT_IDS = { price: 'e1', quant: 'e2', macro: 'e3', calendar: 'e4', headlines: 'e5', social: 'e6' };
+const BRIEF = 'Use only the facts you are given: if they do not cover something, say so instead of filling it in. Each block of facts starts with its id, such as [e2]: put the ids a claim rests on in brackets after it. Plain text, no headings, no disclaimers, at most 120 words.';
 const LEAN = 'End with one line on the instrument itself (LONG means buy it): "LEAN: LONG", "LEAN: SHORT" or "LEAN: NEUTRAL".';
 
 export const ANALYSTS = [
   { id: 'technical', name: 'Technical analyst', needs: ['price'],
     system: `You are the technical analyst on a trading desk. Read trend, momentum, volatility and the nearest levels from the bars. ${BRIEF} ${LEAN}` },
+  { id: 'quant', name: 'Quant analyst', needs: ['quant'],
+    system: `You are the quant analyst on a trading desk. Read what the measured returns over several windows, the volatility (the year against the last 20 sessions), the deepest drawdown, the one-day tail loss and, where given, beta and excess return against the benchmark say about trend and risk. A statistic describes the window it comes from: name the window. ${BRIEF} ${LEAN}` },
   { id: 'macro', name: 'Macro analyst', needs: ['macro'],
     system: `You are the macro analyst on a trading desk. Read what large speculators' positioning (CFTC) and real interest rates (BIS) say about each side of the instrument. ${BRIEF} ${LEAN}` },
   { id: 'news', name: 'News analyst', needs: ['calendar', 'headlines'],
@@ -58,7 +64,7 @@ const SIDES = [
   { id: 'bull', name: 'Bull researcher', side: 'buying' },
   { id: 'bear', name: 'Bear researcher', side: 'selling' },
 ];
-const sideSystem = (s) => `You are the ${s.name.toLowerCase()} on a trading desk. From the four analyst reports, build the strongest honest case for ${s.side} now, then name the one fact that would prove you wrong. ${BRIEF}`;
+const sideSystem = (s) => `You are the ${s.name.toLowerCase()} on a trading desk. From the analyst reports, build the strongest honest case for ${s.side} now, then name the one fact that would prove you wrong. ${BRIEF}`;
 
 const TRADER = `You are the trader on a trading desk. Weigh the analyst reports and the bull and bear cases, then decide: BUY, SELL or WAIT. The entry is the market price you are given. Place the stop where the idea is wrong, between ${STOP_ATR[0]} and ${STOP_ATR[1]} ATR from the price, and the target at least as far away as the stop. WAIT when the cases cancel out or the edge is unclear: most hours have no trade. Follow the desk's approved lessons. Do not size the position; that is not yours to set.
 Answer with JSON only: {"action":"BUY"|"SELL"|"WAIT","sl":number,"tp":number,"confidence":0-100,"rationale":"at most 60 words"}`;
@@ -66,7 +72,39 @@ Answer with JSON only: {"action":"BUY"|"SELL"|"WAIT","sl":number,"tp":number,"co
 const RISK = `You are the risk manager on a trading desk. Approve or veto the trader's plan. Veto when a high-impact release for either side of the instrument is due within the next hour, when the plan repeats a loss pattern in the desk's record, when an open position already makes the same bet, or when the stop sits inside ordinary noise. You cannot change the plan.
 Answer with JSON only: {"approve":true|false,"reason":"at most 40 words"}`;
 
-export const ROLES = [...ANALYSTS, ...SIDES, { id: 'trader', name: 'Trader' }, { id: 'risk', name: 'Risk manager' }]
+// ── The full desk: TradingAgents' own pipeline (arXiv 2412.20138; prompts after
+// its v0.7.1 agents) ─────────────────────────────────────────────────────────
+// Analysts, then a debate in which the bear answers the bull (one round, its
+// default), a research manager who judges it on a five-tier scale, the trader,
+// three risk analysts who debate the trader's plan in turn, and a portfolio
+// manager whose rating is the decision. Two things differ from the original:
+// the trader's stop and target still pass the same hard gate as the lean desk,
+// and when the trader finds no trade the risk debate is not held (the rating is
+// Hold), which saves four questions on most hours.
+const SCALE = 'Rating scale (use exactly one): Buy (strong conviction in the bull case: enter or add), Overweight (constructive: lean long), Hold (balanced, or too thin to call), Underweight (cautious: lean short or trim), Sell (strong conviction in the bear case: exit or short).';
+const COMMIT = 'The debate always holds conflicting arguments; deciding which side is stronger is the job, so conflict alone is not a reason to Hold. Commit to the stronger case, sized by how decisively it wins. Choose Hold only when the evidence is still balanced after that weighing, or too thin to support a call; do not manufacture a direction to appear decisive. Weigh the sides on their merits, whichever spoke first or last.';
+const debateSystem = (s) => `You are the ${s.name.toLowerCase()} on a trading desk, debating the ${s.id === 'bull' ? 'bear' : 'bull'} researcher. Build the strongest evidence-based case for ${s.side} the instrument from the analyst reports. Where the other side has spoken, answer its argument point by point and say where its reading of the facts is weak: argue, do not list. Then name the one fact that would prove you wrong. ${BRIEF}`;
+const MANAGER = `You are the research manager on a trading desk and the judge of the bull and bear debate. Evaluate it and hand the trader a plan. ${SCALE} ${COMMIT}
+Answer with JSON only: {"rating":"Buy"|"Overweight"|"Hold"|"Underweight"|"Sell","rationale":"which arguments decided it, at most 60 words","actions":"concrete steps for the trader, at most 40 words"}`;
+const TRADER_FULL = `${TRADER.split('\n')[0]} The research manager's plan gives the direction: a Buy or Overweight plan is a BUY and an Underweight or Sell plan a SELL when the price structure gives a stop and a target; a Hold plan is a WAIT.
+${TRADER.split('\n')[1]}`;
+const RISK_TEAM = [
+  { id: 'aggressive', name: 'Aggressive risk analyst', part: 'champion the high-reward reading: argue for the trader\'s plan where the upside justifies the risk, and say where caution would miss the move' },
+  { id: 'conservative', name: 'Conservative risk analyst', part: 'protect the account: name what could make this plan lose (a release ahead, a stop inside ordinary noise, a loss pattern in the desk\'s record, an open position that already makes the same bet) and argue for standing aside where they apply' },
+  { id: 'neutral', name: 'Neutral risk analyst', part: 'weigh both: say where the aggressive view is too hopeful and the conservative view too cautious, and what a balanced course is' },
+];
+const riskSystem = (r) => `You are the ${r.name.toLowerCase()} on a trading desk, debating the trader's plan with two other risk analysts. Your part is to ${r.part}. Answer the analysts who spoke before you point by point where they have spoken. ${BRIEF}`;
+const MANAGER_PM = `You are the portfolio manager on a trading desk: you read the research manager's plan, the trader's plan and the risk analysts' debate, and give the final decision. ${SCALE} ${COMMIT} Ground every conclusion in evidence the analysts gave. Rate Hold when a high-impact release for either side of the instrument is due within the next hour, when an open position already makes the same bet, or when the stop sits inside ordinary noise. Follow the lessons from past decisions. You cannot change the trader's stop or target: a rating on the plan's side lets it through, any other rating stops it.
+Answer with JSON only: {"rating":"Buy"|"Overweight"|"Hold"|"Underweight"|"Sell","horizon":"how long the view is for, such as 2 days","summary":"the call and how to act on it, at most 40 words","thesis":"the evidence that decided it and what would change it, at most 80 words"}`;
+// TradingAgents' reflection on a settled decision (memory/reflection.py).
+const reflectSystem = (n) => `You are a trading analyst reviewing your own past decision now that the outcome is known. The outcome covers ${n} trading days from the first close after the decision, which may be shorter than the horizon the decision was written for. Write exactly 2-4 sentences of plain prose (no bullets, no headers, no markdown). Cover in order: 1. What the ${n}-day alpha shows about the directional call (cite the figure), and say so plainly if the window is too short to judge the thesis. 2. Which part of the thesis this window supports or undercuts. 3. One concrete lesson to apply to the next similar analysis. Be specific and terse: your output is stored and re-read by later analysts.`;
+
+export const DEPTHS = ['lean', 'full'];
+const ratingOf = (v) => RATINGS.find((r) => r.toLowerCase() === String(v ?? '').trim().toLowerCase()) ?? null;
+// A decision's rating: the portfolio manager's on the full desk, else what the gated action says.
+export const decisionRating = (d) => d.rating ?? (d.action === 'BUY' ? 'Buy' : d.action === 'SELL' ? 'Sell' : 'Hold');
+
+export const ROLES = [...ANALYSTS, ...SIDES, { id: 'research', name: 'Research manager' }, { id: 'trader', name: 'Trader' }, { id: 'risk', name: 'Risk manager' }, ...RISK_TEAM, { id: 'pm', name: 'Portfolio manager' }]
   .map(({ id, name }) => ({ id, name }));
 
 // The first {...} in a model's answer, or null.
@@ -143,6 +181,18 @@ export function priceFacts(symbol, tf, bars, daily = null, nowSec = Date.now() /
   return { last: last.close, atr: a, text: lines.join('\n') };
 }
 
+// The quant analyst's block: TradingAgents' risk figures over the last year of daily bars.
+export function quantFacts(symbol, daily, bench = null, benchDaily = null) {
+  try {
+    const q = createQuant((s) => (s === symbol ? daily : s === bench ? benchDaily : null));
+    const { risk, relative } = q.returnsRisk({ symbol, benchmark: benchDaily ? bench : null });
+    const rel = relative && !relative.error ? { benchmark: relative.benchmark, beta: relative.beta, beta_se: relative.beta_se, correlation: relative.correlation, alpha_pct: relative.alpha_pct, excess: relative.excess } : undefined;
+    return `Measured on daily closes from ${risk.from} to ${risk.to} (percent; volatility annualized; VaR and shortfall are one-day 95% losses):\n${JSON.stringify({ ...risk, label: undefined, notes: risk.notes.length ? risk.notes : undefined, relative: rel })}`;
+  } catch (err) {
+    return `Not available: ${String(err?.message ?? err).slice(0, 160)}`;
+  }
+}
+
 const newsLines = (rows, none) => (rows.length
   ? rows.map((r) => `${stamp(r.time)} [${r.impact ?? 'low'}] ${r.currency ? `${r.currency} ` : ''}${r.title}${r.estimate ? ` (forecast ${r.estimate}, previous ${r.previous ?? '?'})` : ''}`).join('\n')
   : none);
@@ -151,7 +201,11 @@ const newsLines = (rows, none) => (rows.length
 // each the bridge's own (server/index.js); tests pass stand-ins.
 export function createFacts({ bars, news, trades, context, leaks }, now = () => Date.now()) {
   return async function facts(symbol, tf) {
-    const [main, daily] = await Promise.all([bars(symbol, tf, 220), tf === '1D' ? null : bars(symbol, '1D', 220).catch(() => null)]);
+    const bench = benchmarkOf(symbol);
+    const [main, daily, year, benchYear] = await Promise.all([
+      bars(symbol, tf, 220), tf === '1D' ? null : bars(symbol, '1D', 220).catch(() => null),
+      bars(symbol, '1D', 400).catch(() => null), bench ? bars(bench, '1D', 400).catch(() => null) : null,
+    ]);
     const nowSec = now() / 1000;
     const price = priceFacts(symbol, tf, main, daily, nowSec);
     const ccys = symbol.split('/').filter((c) => /^[A-Z]{3}$/.test(c));
@@ -170,6 +224,7 @@ export function createFacts({ bars, news, trades, context, leaks }, now = () => 
     const pick = (o) => (o ? Object.fromEntries(Object.entries(o).filter(([c]) => ccys.includes(c)).map(([c, v]) => [c, { ...v, weeks: undefined }])) : 'unavailable right now');
     return {
       price,
+      quant: quantFacts(symbol, year, bench, benchYear),
       macro: `Large speculators' net positioning (CFTC COT) and real rates (policy rate minus inflation, BIS) for ${ccys.join(' and ') || symbol}; an empty object means the source does not cover it:\n${JSON.stringify({ positioning: pick(ctx.positioning), rates: pick(ctx.rates) })}`,
       calendar: `Scheduled releases, 6 hours back to 48 hours ahead (UTC now ${stamp(nowSec)}):\n${newsLines(events, 'None saved for this instrument.')}`,
       headlines: `Headlines of the last 24 hours:\n${newsLines(fresh.filter((r) => r.feed !== 'social').slice(0, 15), 'None saved for this instrument.')}`,
@@ -285,7 +340,8 @@ async function inTurn(jobs, width) {
 
 // ask({ model, system, content }) → text (claudeCode.askClaudeCode).
 // memory: { recall(), record(decision) } or null.
-export function createTeam({ ask, facts, memory = null, models = MODELS, now = () => Date.now() }) {
+// analysts: which of ANALYSTS are asked (a replay of past dates has no news archive to give the others).
+export function createTeam({ ask, facts, memory = null, models = MODELS, now = () => Date.now(), analysts = ANALYSTS }) {
   // An analyst that fails is reported as missing; the desk still decides.
   const report = async (role, model, system, content) => {
     try { return { id: role.id, name: role.name, text: (await ask({ model, system, content })).trim() }; }
@@ -293,7 +349,9 @@ export function createTeam({ ask, facts, memory = null, models = MODELS, now = (
   };
   const said = (list) => list.map((r) => `## ${r.name}\n${r.text}`).join('\n\n');
 
-  return async function decide({ symbol, tf }, onStep = () => {}) {
+  // depth: 'lean' (analysts, bull and bear apart, trader, risk manager) or 'full' (TradingAgents' pipeline).
+  // past: settled past decisions with their outcomes and lessons, as text.
+  return async function decide({ symbol, tf, depth = 'lean', past = '' }, onStep = () => {}) {
     const started = now();
     onStep('Gathering facts');
     const f = await facts(symbol, tf);
@@ -301,18 +359,45 @@ export function createTeam({ ask, facts, memory = null, models = MODELS, now = (
 
     onStep('Analysts');
     const head = `Instrument: ${symbol} on the ${tf} chart. Price now ${num(f.price.last)}, ATR(14) ${num(f.price.atr)}.`;
-    const reports = await inTurn(ANALYSTS.map((a) => () => report(a, models.analyst, a.system, [head, ...a.needs.map((k) => (k === 'price' ? f.price.text : f[k]))].join('\n\n'))), AT_ONCE);
+    const block = (k) => `[${FACT_IDS[k]}] ${k === 'price' ? f.price.text : f[k]}`;
+    const reports = await inTurn(analysts.map((a) => () => report(a, models.analyst, a.system, [head, ...a.needs.map(block)].join('\n\n'))), AT_ONCE);
     if (reports.every((r) => r.failed)) throw new Error(reports[0].text.replace(/^Unavailable: /, ''));
 
-    onStep('Bull and bear');
-    const cases = await inTurn(SIDES.map((s) => () => report(s, models.decider, sideSystem(s), `${head}\n\n${said(reports)}`)), AT_ONCE);
+    const full = depth === 'full';
+    const learned = `## The desk's record\n${f.record}\n\n## Approved lessons\n${lessons || 'None yet.'}\n\n## Past decisions, what followed and the lesson drawn\n${past || 'None settled yet.'}`;
+    let cases; let research = null; let rating = null; let final = null;
+    if (full) {
+      onStep('Bull and bear debate');
+      const bull = await report(SIDES[0], models.decider, debateSystem(SIDES[0]), `${head}\n\n${said(reports)}`);
+      const bear = await report(SIDES[1], models.decider, debateSystem(SIDES[1]), `${head}\n\n${said(reports)}\n\n## The bull researcher's argument\n${bull.text}`);
+      onStep('Research manager');
+      research = jsonIn(await ask({ model: models.decider, system: MANAGER, content: `${head}\n\n${said([bull, bear])}` }).catch(() => ''));
+      cases = [bull, bear, { id: 'research', name: 'Research manager', text: research ? `${ratingOf(research.rating) ?? 'No readable rating'}. ${research.rationale ?? ''} Actions: ${research.actions ?? ''}` : 'No readable plan.', failed: !research }];
+    } else {
+      onStep('Bull and bear');
+      cases = await inTurn(SIDES.map((s) => () => report(s, models.decider, sideSystem(s), `${head}\n\n${said(reports)}`)), AT_ONCE);
+    }
 
     onStep('Trader');
-    const brief = `${head}\n\n${said(reports)}\n\n${said(cases)}\n\n## The desk's record\n${f.record}\n\n## Approved lessons\n${lessons || 'None yet.'}`;
-    const plan = jsonIn(await ask({ model: models.decider, system: TRADER, content: brief }));
+    const brief = `${head}\n\n${said(reports)}\n\n${said(cases)}\n\n${learned}`;
+    const plan = jsonIn(await ask({ model: models.decider, system: full ? TRADER_FULL : TRADER, content: brief }));
 
     let review = null;
-    if (plan?.action === 'BUY' || plan?.action === 'SELL') {
+    const trades = plan?.action === 'BUY' || plan?.action === 'SELL';
+    if (full && trades) {
+      onStep('Risk analysts');
+      const planText = `## The trader's plan\n${JSON.stringify(plan)}\n\n## Calendar\n[${FACT_IDS.calendar}] ${f.calendar}`;
+      const voices = [];
+      for (const r of RISK_TEAM) voices.push(await report(r, models.analyst, riskSystem(r), `${head}\n\n${planText}\n\n${said(reports)}${voices.length ? `\n\n${said(voices)}` : ''}`));
+      cases.push(...voices);
+      onStep('Portfolio manager');
+      final = jsonIn(await ask({ model: models.decider, system: MANAGER_PM, content: `${head}\n\n## The research manager's plan\n${JSON.stringify(research)}\n\n${planText}\n\n${said(voices)}\n\n${learned}` }).catch(() => ''));
+      rating = ratingOf(final?.rating);
+      review = { approve: !!rating && DIRECTION[rating] === (plan.action === 'BUY' ? 1 : -1), reason: rating ? `the portfolio manager rated it ${rating}. ${String(final.summary ?? '').slice(0, 240)}` : 'the portfolio manager gave no readable rating' };
+      cases.push({ id: 'pm', name: 'Portfolio manager', text: rating ? `${rating}${final.horizon ? ` (${String(final.horizon).slice(0, 60)})` : ''}. ${final.summary ?? ''} Thesis: ${final.thesis ?? ''}` : 'No readable rating.', failed: !rating });
+    } else if (full) {
+      rating = plan ? 'Hold' : null; // the trader found no trade: no risk debate is held
+    } else if (trades) {
       onStep('Risk manager');
       review = jsonIn(await ask({
         model: models.decider, system: RISK,
@@ -320,11 +405,15 @@ export function createTeam({ ask, facts, memory = null, models = MODELS, now = (
       }).catch((err) => JSON.stringify({ approve: false, reason: `the risk manager could not be reached (${String(err?.message ?? err).slice(0, 120)})` })));
     }
 
+    const gated = gate(plan, review, { price: f.price.last, atr: f.price.atr });
     const decision = {
       id: `TD-${started.toString(36).toUpperCase()}`,
-      at: started, ms: now() - started, symbol, tf,
+      at: started, ms: now() - started, symbol, tf, depth: full ? 'full' : 'lean',
       price: f.price.last, atr: f.price.atr,
-      ...gate(plan, review, { price: f.price.last, atr: f.price.atr }),
+      ...gated,
+      // The full desk's rating is the portfolio manager's view, whatever the gate then did with the plan.
+      rating: full ? rating : decisionRating(gated),
+      ...(full ? { horizon: final?.horizon ? String(final.horizon).slice(0, 60) : null, thesis: final?.thesis ? String(final.thesis).slice(0, 800) : null, research } : {}),
       confidence: Math.min(100, Math.max(0, Math.round(Number(plan?.confidence)) || 0)),
       rationale: String(plan?.rationale ?? '').slice(0, 600),
       plan, review, reports, cases,
@@ -348,7 +437,7 @@ export function nestConfig(env = process.env, envFile = null) {
 export function decisionNote(d) {
   const levels = d.action === 'WAIT' ? `Why: ${d.why}` : `Stop ${num(d.sl)}, target ${num(d.tp)}, reward ${d.rr}x the risk.`;
   return [
-    `# ${d.symbol} ${d.tf}: ${d.action}`,
+    `# ${d.symbol} ${d.tf}: ${d.action}${d.rating ? ` (rating ${d.rating})` : ''}`,
     `Decided ${new Date(d.at).toISOString()} at price ${num(d.price)} (ATR ${num(d.atr)}). ${levels} Confidence ${d.confidence}.`,
     d.rationale && `Trader: ${d.rationale}`,
     d.review && `Risk manager: ${d.review.approve === true ? 'approved' : 'vetoed'}. ${d.review.reason ?? ''}`,
@@ -371,6 +460,8 @@ export function createNest(cfg, { run = spawn } = {}) {
     child.stdin.end(input);
   });
   const tracked = (p) => p.then((v) => { error = null; return v; }, (e) => { error = String(e?.message ?? e).slice(0, 300); throw e; });
+  // Home.md, the titled map Obsidian opens on. A convenience: a failed rewrite must not fail the record.
+  const remap = () => ctx(['list', '--json']).then((out) => writeNestMap(cfg.vault, JSON.parse(out.slice(out.indexOf('['))))).catch(() => {});
   return {
     status: () => ({ enabled: true, vault: cfg.vault, saved, error }),
     // Published notes only (the query's default): a lesson an agent wrote waits
@@ -382,7 +473,7 @@ export function createNest(cfg, { run = spawn } = {}) {
       '--title', `${d.symbol} ${d.tf} ${d.action} ${new Date(d.at).toISOString().slice(0, 16).replace('T', ' ')}`,
       '--tags', `decision,${d.symbol.replace(/\W/g, '').toLowerCase()},${d.action.toLowerCase()}`,
       '--body-file', '-', '--publish', '-y', '--agent', 'fxorbit-team',
-    ], decisionNote(d))).then(() => { saved += 1; }),
+    ], decisionNote(d))).then(() => { saved += 1; remap(); }),
   };
 }
 
@@ -395,6 +486,8 @@ const cleanAuto = (a = {}) => ({
   radar: a.radar === true,
   symbols: (Array.isArray(a.symbols) ? a.symbols : []).map((s) => String(s).toUpperCase()).filter((s) => SYMBOL_RE.test(s)).slice(0, 5),
   tf: TEAM_TFS.includes(a.tf) ? a.tf : '1H',
+  // 'full' asks TradingAgents' whole pipeline (about 14 questions a decision that trades, 9 otherwise); 'lean' asks 9 or 8.
+  depth: DEPTHS.includes(a.depth) ? a.depth : 'lean',
   everyMin: Math.min(1440, Math.max(15, Math.round(Number(a.everyMin)) || 60)),
 });
 
@@ -402,7 +495,8 @@ const cleanAuto = (a = {}) => ({
 // latest decisions. ponytail: one JSON file rewritten per change, capped at
 // KEEP decisions; the vault holds the full history. A table if it outgrows that.
 // quote: async (symbol, tf) => { last, atr } from the bridge's own bars, for plans from outside.
-export function createDesk({ team, file, radar = null, memory = null, quote = null, trades = null, now = () => Date.now(), log = () => {} }) {
+// daily: async (symbol) => saved daily bars, oldest first (to settle decisions); ask: a model, for the lesson of a settled one.
+export function createDesk({ team, file, radar = null, memory = null, quote = null, trades = null, daily = null, ask = null, now = () => Date.now(), log = () => {} }) {
   let saved = {};
   try { saved = JSON.parse(readFileSync(file, 'utf8')); } catch { /* first run */ }
   let auto = cleanAuto(saved.auto);
@@ -419,13 +513,52 @@ export function createDesk({ team, file, radar = null, memory = null, quote = nu
     catch (err) { log(`[team] could not save ${file}: ${err.message}`); }
   };
 
-  async function start(symbol, tf) {
+  // TradingAgents' memory: each decision is settled once five sessions have traded after it (its return, its
+  // benchmark's and the difference), a directional one gets a short lesson, and later runs read both.
+  // The original reflects on Hold decisions too; here they are settled and scored but cost no question.
+  let settledAt = 0;
+  async function settleDue() {
+    if (!daily) return 0;
+    const due = decisions.filter((d) => d.outcome?.state !== 'settled' && now() - d.at > OBSERVATION_SESSIONS * 86_400_000 && now() - d.at < 45 * 86_400_000);
+    const got = new Map();
+    const barsFor = async (s) => { if (!got.has(s)) got.set(s, await daily(s).catch(() => null)); return got.get(s); };
+    let n = 0;
+    for (const d of due) {
+      const bench = benchmarkOf(d.symbol);
+      const o = settle(d.at / 1000, await barsFor(d.symbol), bench ? await barsFor(bench) : null, OBSERVATION_SESSIONS, now() / 1000);
+      if (o.state !== 'settled') continue;
+      d.outcome = { ...o, benchmarkSymbol: bench };
+      n += 1;
+      const rating = decisionRating(d);
+      if (ask && DIRECTION[rating]) {
+        const pct = (v) => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%`;
+        d.outcome.lesson = await ask({
+          model: MODELS.analyst, system: reflectSystem(o.sessions),
+          content: `Raw return over ${o.sessions} trading days: ${pct(o.raw)}\nAlpha vs ${bench ?? 'cash (no benchmark for this instrument)'}: ${pct(o.alpha)}\n\nFinal decision: ${rating} on ${d.symbol} (${d.tf} chart)${d.horizon ? `, horizon ${d.horizon}` : ''}.\n${d.thesis ?? d.rationale ?? ''}`,
+        }).then((t) => String(t).trim().slice(0, 700)).catch(() => null);
+      }
+    }
+    if (n) { write(); log(`[team] settled ${n} decision${n === 1 ? '' : 's'}`); }
+    return n;
+  }
+  // What later runs are told (the original's past context): the last five settled decisions on this instrument and three on others.
+  function pastContext(symbol) {
+    const line = (d) => `[${new Date(d.at).toISOString().slice(0, 10)} ${d.symbol} ${d.tf} ${decisionRating(d)}; ${d.outcome.sessions} sessions on: ${(d.outcome.raw * 100).toFixed(2)}%, alpha ${(d.outcome.alpha * 100).toFixed(2)}%] ${d.outcome.lesson ?? ''}`;
+    const done = decisions.filter((d) => d.outcome?.state === 'settled' && !d.replay);
+    return [...done.filter((d) => d.symbol === symbol).slice(0, 5), ...done.filter((d) => d.symbol !== symbol).slice(0, 3)].map(line).join('\n');
+  }
+  const board = () => {
+    const rows = decisions.map((d) => ({ rating: decisionRating(d), outcome: d.outcome, by: d.by }));
+    return { sessions: OBSERVATION_SESSIONS, team: scoreboard(rows.filter((r) => !r.by)), outside: scoreboard(rows.filter((r) => r.by)) };
+  };
+
+  async function start(symbol, tf, depth = auto.depth) {
     const sym = String(symbol ?? '').toUpperCase();
     if (running) throw new Error(`The team is still working on ${running.symbol}.`);
     running = { symbol: sym, tf, step: 'Starting', since: now() };
     try {
       if (!SYMBOL_RE.test(sym) || !TEAM_TFS.includes(tf)) throw new Error('Unknown instrument or timeframe.');
-      const d = await team({ symbol: sym, tf }, (step) => { if (running) running.step = step; });
+      const d = await team({ symbol: sym, tf, depth: DEPTHS.includes(depth) ? depth : auto.depth, past: pastContext(sym) }, (step) => { if (running) running.step = step; });
       decisions = [d, ...decisions].slice(0, KEEP);
       lastError = null;
       write();
@@ -452,6 +585,7 @@ export function createDesk({ team, file, radar = null, memory = null, quote = nu
 
   // One due instrument per pass; the next waits for this one to finish.
   function tick() {
+    if (now() - settledAt > 3_600_000) { settledAt = now(); settleDue().catch(() => { /* the next hour tries again */ }); }
     if (!auto.on || running) return;
     if (auto.radar && radar) {
       if (!auto.symbols.length || now() - scannedAt < auto.everyMin * 60_000) return;
@@ -527,8 +661,10 @@ export function createDesk({ team, file, radar = null, memory = null, quote = nu
     tick,
     look,
     submit,
+    settleDue,
     state: () => ({
-      roles: ROLES, tfs: TEAM_TFS, auto, running, lastError, scan, radarMin: RADAR_MIN, armed,
+      roles: ROLES, tfs: TEAM_TFS, depths: DEPTHS, auto, running, lastError, scan, radarMin: RADAR_MIN, armed,
+      scoreboard: board(),
       memory: memory?.status() ?? { enabled: false },
       decisions: decisions.slice(0, 50),
     }),

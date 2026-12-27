@@ -375,6 +375,12 @@ class MarketEngine {
       // Feed down: positions still close for the weekend, at the last real price
       // the feed sent (none: they stay open; the walk below is never a fill).
       this.closeWeekendPositions(s);
+      // With the live feed switched on (feedWanted, set by syncTvFeed) nothing is
+      // invented while the link is down or still connecting: every price and bar
+      // holds where the feed left it, and the history is asked for again on return
+      // (setLive). The walk below is the demo, for a terminal whose live feed is
+      // switched off in Settings; it used to start on every bridge restart.
+      if (this.feedWanted) continue;
       const stepVol = s.vol * 0.12;
       const prev = s.liveCandle.close;
       const next = Math.max(prev * (1 + (Math.random() - 0.5) * 2 * stepVol), s.pip * 10);
@@ -1470,7 +1476,8 @@ class MarketEngine {
   }
 
   // Records the book's forward test on it, and disarms it when live results
-  // fall well short of its backtest (forwardVerdict). Saved to the library;
+  // fall well short of its backtest or its live drawdown crosses the kill line
+  // (forwardVerdict). Saved to the library;
   // the Strategies page reloads on 'fxorbit-strategies'.
   forwardCheck(strategyId) {
     const st = this.strategies.find((x) => x.id === strategyId);
@@ -1480,9 +1487,10 @@ class MarketEngine {
       // Only the book's own trades: a Signals-page outcome carries the active
       // strategy's id too, and must not disarm (or keep armed) this book.
       .filter((t) => t.source === 'Strategy' && t.strategyId === strategyId && t.status === 'closed' && (Number(t.openedAt) || 0) >= since)
+      .sort((a, b) => (Number(a.openedAt) || 0) - (Number(b.openedAt) || 0)) // oldest first: the drawdown is read in order
       .map(statR).filter((r) => r != null);
     const verdict = forwardVerdict(st.backtest, rs);
-    const disarm = st.armed && verdict.status === 'below';
+    const disarm = st.armed && (verdict.status === 'below' || verdict.status === 'killed');
     const next = {
       ...st,
       armed: disarm ? false : st.armed,

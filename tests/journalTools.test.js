@@ -174,9 +174,19 @@ describe('MCP server', () => {
     expect((await handle({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '1999-01-01' } })).result.protocolVersion).toBe('2025-11-25');
     expect(await handle({ jsonrpc: '2.0', method: 'notifications/initialized' })).toBeNull();
     const names = (await handle({ jsonrpc: '2.0', id: 3, method: 'tools/list' })).result.tools.map((t) => t.name);
-    expect(names).toEqual(['journal_summary', 'breakdown', 'find_leaks', 'edge_score', 'list_trades', 'economic_calendar', 'market_context', 'price_history', 'history_coverage', 'team_decisions', 'desk_status', 'radar', 'team_run', 'chart_read', 'chart_draw', 'measured_move', 'chart_clear', 'backtest', 'position_size', 'factory_status', 'paper_check', 'time_machine', 'day_journal']);
+    expect(names).toEqual(['journal_summary', 'breakdown', 'find_leaks', 'edge_score', 'list_trades', 'news', 'economic_calendar', 'market_context', 'price_history', 'history_coverage', 'team_decisions', 'desk_status', 'radar', 'team_run', 'chart_read', 'chart_draw', 'returns_risk', 'correlation', 'portfolio_risk', 'optimize_portfolio', 'indicators', 'evidence', 'measured_move', 'chart_clear', 'backtest', 'position_size', 'factory_status', 'paper_check', 'time_machine', 'day_journal']);
     expect((await handle({ jsonrpc: '2.0', id: 4, method: 'nope' })).error.code).toBe(-32601);
     expect((await call('place_order')).error.code).toBe(-32602);
+  });
+
+  it('gives every result an id and shows it again (the evidence ids an answer cites)', async () => {
+    const first = (await call('journal_summary')).result.content;
+    expect(first[1].text).toMatch(/^\[e\d+\] id of this result/);
+    const id = first[1].text.match(/^\[(e\d+)\]/)[1];
+    const again = (await call('evidence', { id })).result.content;
+    expect(again).toHaveLength(1);
+    expect(again[0].text).toBe(first[0].text);
+    expect((await call('evidence', { id: 'e999' })).result.content[0].text).toMatch(/No result/);
   });
 
   it('asks the running app for the agent team, and says so when it is not running', async () => {

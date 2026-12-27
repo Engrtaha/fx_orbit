@@ -16,6 +16,9 @@ test.beforeEach(async ({ context }) => {
   await context.route(/^https?:\/\/(localhost|127\.0\.0\.1):5178\//, (r) => r.abort());
   // The live feed is on by default: its socket is refused too, as with no bridge running.
   await context.routeWebSocket(/:5178/, (ws) => ws.close());
+  // With the live feed on and no bridge, prices hold still (nothing is invented). The demo walk these
+  // tests watch is the feed switched off in Settings.
+  await context.addInitScript(() => { if (!localStorage.getItem('fxorbit-settings')) localStorage.setItem('fxorbit-settings', JSON.stringify({ tvEnabled: false, tvDefaultRev: 1 })); });
 });
 
 for (const path of PAGES) {

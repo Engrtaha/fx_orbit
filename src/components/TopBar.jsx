@@ -38,17 +38,22 @@ export default function TopBar({ eyebrow = 'FxOrbit Terminal', title = 'Market A
   // always-open instrument is enabled.
   const anyAlwaysOpen = pairs.some((p) => p.alwaysOpen);
   const shut = closed.closed && !anyAlwaysOpen;
+  // SIM means one thing: the live feed is switched off in Settings and the prices
+  // are the demo walk. With the feed on, a link that is down or has sent nothing
+  // yet is CONNECTING or WAITING, and every price holds at the last real one.
+  const feedOn = !!loadSettings().tvEnabled;
+  const badge = shut ? 'CLOSED' : live ? 'LIVE' : !feedOn ? 'SIM' : tv.state === 'open' ? 'WAITING' : 'CONNECTING';
   const feedHint = shut
     ? `Market is closed for the weekend — the tape holds Friday's last print. It reopens ${reopenLabel(closed.reopensAt)}.`
-    : closed.closed
-      ? `Weekend — FX and index desks hold Friday's last print until ${reopenLabel(closed.reopensAt)}; crypto pairs stream 24/7.`
-      : live
-        ? `TradingView bridge is streaming quotes on ${tv.url}${waiting.length ? ` — no fresh price yet for ${waiting.join(', ')}` : ''}`
-        : tv.state === 'connecting' || tv.state === 'open'
-          ? `Bridge reachable at ${tv.url} — waiting for the first candles`
-          : tv.state === 'idle'
-            ? 'Live feed is off — turn on TradingView in Settings to stream real quotes'
-            : `Bridge unreachable at ${tv.url || 'the configured URL'} — prices are simulated. Run npm run dev, or fix the backend URL in Settings.`;
+    : live
+      ? closed.closed
+        ? `Weekend — FX and index desks hold Friday's last print until ${reopenLabel(closed.reopensAt)}; crypto pairs stream 24/7.`
+        : `TradingView bridge is streaming quotes on ${tv.url}${waiting.length ? ` — no fresh price yet for ${waiting.join(', ')}` : ''}`
+      : !feedOn
+        ? 'Live feed is off — these prices are a demo. Turn on TradingView in Settings to stream real quotes.'
+        : tv.state === 'open'
+          ? `Connected to the bridge at ${tv.url} — waiting for the first price. Nothing is simulated.`
+          : `Reconnecting to the bridge at ${tv.url || 'the configured URL'} — prices hold at the last real quote until it is back. Nothing is simulated.`;
 
   const results = useMemo(() => {
     const q = query.trim().toUpperCase();
@@ -141,7 +146,7 @@ export default function TopBar({ eyebrow = 'FxOrbit Terminal', title = 'Market A
 
         <div className={`live-badge${shut ? ' closed' : live ? '' : ' sim'}`} title={feedHint}>
           {shut ? <Moon size={12} /> : <span className="live-dot" />}
-          {shut ? 'CLOSED' : live ? 'LIVE' : 'SIM'}
+          {badge}
         </div>
 
         {selected && (

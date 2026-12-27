@@ -239,7 +239,7 @@ function connect(baseUrl, symbols, key) {
     engine.markAllTv(false);
     setStatus({ state: 'closed', url: baseUrl });
     attempts += 1;
-    const delay = Math.min(10000, 1000 * 2 ** Math.min(attempts - 1, 4));
+    const delay = Math.min(3000, 1000 * 2 ** Math.min(attempts - 1, 4)); // 1 s, 2 s, then every 3 s: the bridge is on this machine
     retryTimer = setTimeout(() => {
       if (currentKey === key) connect(baseUrl, symbols, key);
     }, delay);
@@ -255,6 +255,7 @@ export function syncTvFeed() {
   const baseUrl = (settings.tvBackendUrl || 'http://localhost:5178').trim();
   const key = `${enabled}|${baseUrl}|${symbols.join(',')}`;
 
+  engine.feedWanted = enabled; // no simulated prices while a live feed is asked for (marketEngine.tick)
   if (!enabled) {
     if (currentKey || ws) disconnect();
     return;

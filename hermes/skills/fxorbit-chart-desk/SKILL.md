@@ -48,6 +48,26 @@ the owner is looking at the chart. Its target is one more level, and a place whe
 move may run out: as a rule by itself it lost on every timeframe tested (the tool's
 note has the numbers), so it never carries a plan alone and is not a checklist item.
 
+What a term means (order block, fair value gap, liquidity, inducement, kill zone, MMC and
+the rest), how it is traded and what was measured for it: the `fxorbit-trading-concepts`
+skill.
+
+**2d. The owner's course.** `chart_read` also answers in the terms of the ICT and SNR
+course the owner took (notes: `fxorbit-trading-concepts`, `references/owner-course.md`).
+`session`, from 15-minute bars: New York time and weekday, the true day open (00:00) and
+the 07:00, 08:30 and 09:30 opens with the side the price is on (above every open the
+course sells, below it buys), Asia's range (20:00 to 00:00), London's (02:00 to 05:00)
+and which side of Asia it took, the previous day's high and low, and the course's window
+for the hour (London silver bullet, London lunch, equity open, New York silver bullet,
+the macros M1 to M4, the afternoon it does not trade). Per timeframe, `course`: the
+dealing range with equilibrium, premium or discount and the optimal trade entry prices
+(0.62, 0.705, 0.79 of the last leg), the nearest fair value gaps (open, or inverted and
+read the other way), unmitigated order blocks, and fresh A, V and G levels. Read them
+top down, as the course does: arrays of the daily and 4H for direction, 1H and 15m for
+the entry. They place a stop (behind the array) and a target (the opposing liquidity);
+measured over ten years on gold and US100 none of the course's rules made money alone,
+so they are never the reason for a plan.
+
 **2c. Patterns.** `chart_read` lists, per timeframe, the patterns completed on the last
 ten bars (`patterns.candles`, `patterns.price`), EMA 9/20/200 and the last bar's volume
 against the usual (`relVolume`). What each means, and what FX Orbit's own bars say it is
@@ -58,8 +78,15 @@ studies in `rules.js`):
 |---|---|---|---|
 | Hammer | small body at the top, long lower wick, after a fall | sellers pushed down and were bought back: a turn up | Daily: +0.20 ATR over 5 days, 59% up (858 cases, t 3.7). 4H: nothing. 1H: the wrong way (-0.08 ATR) |
 | Shooting star | small body at the bottom, long upper wick, after a rise | buyers failed at a new high: a turn down | too few after a real rise to measure |
+| Failed breakout (star at a line, confirmed) | in an uptrend a level has turned price twice; a strong up bar reaches it; the next bar goes through but closes back under with a long upper wick (a shooting star); the third is a strong down bar closing under the star's low. Sell that close, stop above the star's high, target the low below, drawn as 1:3. Mirrored at support | buyers of the breakout are trapped and their stops feed the fall | Rare: 34 trades on 1H across 47 markets, +0.36R (t 1.1, not proven); 9 on 4H, 16 on daily. On 1-minute bars, where it is taught: -0.61R after costs (503 trades, 26% wins against the 25% a 1:3 trade needs before costs). Selling the star without the third bar: -0.36R on 1H (194 trades, t -2.9), -0.71R on 1-minute |
 | Inverted hammer | long upper wick after a fall | a first attempt up | Daily: +0.13 ATR over 10 days (t 2.2). Else nothing |
 | Engulfing | a bar whose body covers the bar before's, against the move | the other side has taken over | Bullish: nothing, and on 1H and 4H the wrong way. Bearish, daily: +0.09 ATR over 10 days (t 2.2) |
+| Morning star | a long down bar, a small bar below it, then a long up bar closing past the middle of the first | selling ran out and buyers took over: a turn up | Rare (66 on 1H after a fall, 18 on daily). 1H: +0.29 ATR over 5 bars (t 2.1), not kept over 10. 4H: -0.20. Too few to lean on |
+| Piercing pattern | a long down bar, then an up bar that opens below its low and closes above its middle | a failed push down: a turn up | Nothing; on 4H the wrong way (-0.29 ATR over 5 bars, 176 cases, t -2.7) |
+| Three white soldiers | three up bars in a row, each opening inside the body before and closing higher | steady buying: more to come | The one lean up: 1H +0.29 ATR over 5 bars and +0.50 over 10 (270 cases, t 2.6 and 2.8), daily +0.39 over 10 (t 2.1), 4H +0.37 (t 1.7). After a fall, as the cheat sheets draw it, too few to say (18 to 41). It is a continuation, not a turn |
+| Tweezer bottom | two bars with the same low after a fall | the low was tested twice and held | Nothing; on 4H the wrong way (-0.36 ATR after a fall, 96 cases) |
+| Marubozu (bullish) | a long up bar with no wicks | buyers in control from open to close | Not marked by chart_read (it prints constantly). Nothing: after a fall -0.09 ATR daily, -0.14 on 4H (t -2.4) |
+| Bullish harami | a small up bar inside the body of the long down bar before it | the fall is pausing | Not marked by chart_read. Nothing, slightly the wrong way everywhere (daily -0.09 ATR over 10 days, t -2.3; 4H -0.12, t -2.7) |
 | Doji after a move (gravestone, dragonfly) | open and close almost equal after a run of 10 bars; gravestone has only an upper wick, dragonfly only a lower one | the side in control is losing it: a turn | Nothing on any timeframe (over 20,000 cases; no line beyond chance) |
 | Topping tail (shooting star) | small body low in the bar, long upper wick, after a rise | sellers pushed a squeeze back: get out of a long | Nothing: -0.06 ATR (the wrong way) on daily and 1H, 6,800 cases |
 | Small bar after three long bars | three long bodies one way, then a short one | the run is exhausted | too few to say (about 760 cases); no line beyond chance |
@@ -71,6 +98,15 @@ studies in `rules.js`):
 | ABCD breakout | a rise, a pullback, a second high that fails at the first, a higher low, then a close through both highs | accumulation under a level | -0.20R on 1H, -0.15R on 4H, 0.00R on daily |
 | Flag to the prior high | the flag with up to five bars of pullback, target the top of the run, stop under the pullback | the course's own way to trade the flag | Only 1 flag in 20 leaves the top as far as the stop once the bar has closed; those lost -0.46R on 1H (323 trades), -0.12R on 4H |
 | Trendline measured move | see 2b | a target for the next leg | -0.21R on 1H, -0.11R on 4H, -0.05R on daily |
+| Pivot break on volume (`pivotBreak`) | the last bar is the first close through the latest 20/20 pivot (a high with 20 lower highs each side, or the mirror); `onVolume` when its volume is twice the 20 bars before | a breakout with participation goes on, one without fails | Daily, stop 2 ATR, 2R: +0.30R on volume (188 trades over 46 markets, t 2.7), -0.08R without (2,306). 4H and 1H: nothing either way. Rare (12 a year over all markets); on the forward test as `pivot-volume-1d` |
+| Failure test (liquidity grab) | a bar pokes through a swing point and closes back inside; sold or bought at that close, stop past the wick | stops were taken and price turns | The worst entry measured: -0.20R daily, -0.25R on 4H, -0.37R on 1H (70,000 trades). A level tested twice or more is worse; RSI divergence loses a third less; RSI beyond 70 or 30 does not help |
+| Wave 3 (Elliott) | a higher low, then the first close above the first leg's high, stop under the higher low | the strongest wave is starting | -0.12R daily (t -5.0), -0.03R on 4H, -0.13R on 1H, whatever the target |
+| Oscillator divergence (RSI, CCI, Stochastic RSI, OBV, MACD histogram) | price makes a lower low at a swing while the oscillator makes a higher one (or the mirror) | the move is running out | -0.04R to -0.07R daily, -0.07R to -0.11R on 4H, -0.16R on 1H, whichever oscillator (the thirty-second study) |
+| Heikin Ashi turn | the first green Heikin Ashi bar after three red ones with no upper wick | the trend has turned | -0.09R daily and 4H, -0.21R on 1H, with a 2R target or an exit at the first red bar |
+| Wyckoff spring | a poke under the range low (40 bars) and a green close back above, "with volume" | weak hands were shaken out | -0.10R daily, -0.16R on 4H, -0.21R on 1H; on twice the volume -0.10R, -0.09R, -0.15R |
+| Climax bar (VSA) | the highest-volume wide bar of a pullback; its low is swept, then a close above its high on less volume (or the mirror) | "smart money" absorbed the selling | -0.15R on 15m, -0.09R on 1H, -0.01R on 4H over 20 markets; gold -0.06R, +0.03R, +0.04R; a third winners at 1:2, zero before costs; the same play without reading volume does the same (the thirty-third study) |
+| Low-volume breakout | a close through a swing high on less volume than the bars that made it; a loud break is called a trap | no one is selling into the break | -0.19R on 15m, -0.10R on 1H; the loud break -0.13R, -0.09R: volume on the break bar sorts nothing |
+| Gap through the high (1H, gold and US100) | a 1-hour bar that gaps over the bar before and closes above the 60-bar high, or the mirror; stop past the gap bar, 5R | a breakaway gap starts a move | +0.78R on 88 trades (31% wins, t 2.6), carried by US100 buys; not on the US500 or US30, nothing pooled over all markets. Found, not proven: forward test `gap-high-1h` |
 
 How that decides which trade to pick:
 
@@ -91,9 +127,43 @@ How that decides which trade to pick:
    topping tail, a double top or a round number alone: none was followed by anything.
 7. Volume on the pullback did not help: a "quiet" pullback was no better than a loud one
    (on these feeds volume is the broker's tick count, not the market's).
+8. A sheet of "bullish, buy" candles is not a list of buys. Of the nine usually drawn
+   (engulfing, hammer, morning star, piercing, marubozu, three white soldiers, harami,
+   inverted hammer, tweezer bottom; measured on 47 markets, the twenty-first study), only
+   the daily hammer after a fall was followed by a rise. On hourly bars a hammer or a
+   bullish engulfing after a fall was followed by more falling (-0.08 and -0.06 ATR over 5
+   bars, t -2.9 and -2.8): never buy an hourly fall on one. On gold and US100 alone none
+   of the nine shows anything.
+9. A break of a level counts only on a closed bar: a bar that is through a line while it
+   is still forming is not a breakout (chart_read and every book already read closed bars
+   only). A failed breakout is not a trade either: the three-bar version is too rare to
+   prove (the twenty-second study), and on 1-minute bars the spread takes it all.
+10. Volume counts once: on a daily break. When the daily read shows `pivotBreak` with
+   `onVolume`, say so in the plan as the one measured reason to expect the break to go on
+   (found, not proven). A break without volume, any intraday break, and RSI or a 3/10
+   oscillator reading beside a flag add nothing (the thirty-first study). Never fade a
+   poke through a level on a wick, a divergence or an overbought reading.
+11. What the rest of the course playlist adds (the thirty-second study): a "momentum
+   candle", a bar of 2 ATR or the hour of the day does not confirm a breakout; no
+   divergence, Heikin Ashi turn, VWAP or value-area bounce or Wyckoff spring is an entry;
+   a trailing stop (2 ATR, 5% or the 20-bar low) changes the win rate, not the result of
+   the entry. On the US100 or gold a 1-hour gap through the 60-bar high may be named in a
+   plan as found, not proven.
+12. What a gold VSA channel adds (the thirty-third study): never call a breakout safe
+   because its volume is low or a trap because it is high; a climax bar, effort against
+   result, no supply or a two bar reversal is not an entry; a quoted win rate means
+   nothing without the target in R (60% winners at 0.6R loses). On gold's 4-hour chart
+   an RSI trend line break above the 200-bar SMA may be named, long only, as found, not
+   proven.
+13. What five beginner courses add (the thirty-fourth study): an indicator setting (SMA
+   44, Supertrend 12/4.5, Bollinger 60, Stochastic 5,3,3) is not an edge; waiting for the
+   retest of a break is not safer than the break (0.1R worse on 48 markets); a long-only
+   gold rule that passes on 4-hour bars is gold's trend until its sell side and a
+   neighbouring setting say otherwise; a plan never holds a loser "until it comes back"
+   (45% of the time it does not, and those sit a median 226 pips down on GBP/USD).
 
-Not on FX Orbit's chart: VWAP (needs traded volume, which a spot CFD feed does not have)
-and gaps between sessions (currencies and coins trade through the night).
+Not on FX Orbit's chart: VWAP (the feed has one volume total a bar, the broker's tick
+count on currencies and indices) and gaps between sessions on currencies and coins, which trade through the night (indices and gold do gap between sessions on the hourly chart).
 
 **Reserved instruments.** An instrument with an armed strategy book is traded by that
 book alone: `propose_trade` refuses a plan there, and `desk_status` lists them under

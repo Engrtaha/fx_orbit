@@ -46,7 +46,9 @@ hermes mcp add contextnest --command node --env CONTEXTNEST_VAULT_PATH=D:/fx_orb
 #    then limit the vault to read and create (config.snippet.yaml shows the `tools.include` lines)
 
 # 4. Skills and persona
-Copy-Item hermes\skills\fxorbit-desk, hermes\skills\fxorbit-review, hermes\skills\fxorbit-research, hermes\skills\fxorbit-chart-desk, hermes\skills\fxorbit-day-trader "$env:LOCALAPPDATA\hermes\skills\trading\" -Recurse -Force
+Copy-Item hermes\skills\fxorbit-desk, hermes\skills\fxorbit-review, hermes\skills\fxorbit-research, hermes\skills\fxorbit-chart-desk, hermes\skills\fxorbit-day-trader, hermes\skills\fxorbit-analyst, hermes\skills\fxorbit-trading-concepts "$env:LOCALAPPDATA\hermes\skills\trading\" -Recurse -Force
+#    fxorbit-analyst researches an instrument or holdings the way TradingAgents does (returns_risk, correlation,
+#    portfolio_risk, optimize_portfolio, indicators, cited evidence, a five-tier rating, the desk's scoreboard)
 #    fxorbit-day-trader takes one day trade from scan to paper order (time_machine, propose_trade with holdMinutes)
 #    fxorbit-chart-desk reads and marks up FX Orbit's chart (chart_read, chart_draw, backtest, position_size) and writes a plan
 #    fxorbit-research tests rules from YouTube, Reddit and X. For video it uses the `watch` skill of
@@ -104,9 +106,38 @@ hermes cron list                         # the two jobs; `hermes cron runs` show
 hermes gateway status                    # the background process that runs them
 ```
 
-Job output goes to `%LOCALAPPDATA%\hermes\cron\output\`. For messages on your phone run
-`hermes gateway setup` (Telegram), then set each job's delivery with
-`hermes cron edit <name> --deliver telegram`.
+Job output goes to `%LOCALAPPDATA%\hermes\cron\output\`.
+
+## WhatsApp (what was run on this machine)
+
+Hermes is linked to the owner's own WhatsApp number in self-chat mode: open
+**Message yourself** in WhatsApp and write to it there. The bridge drops every message
+that is not in that chat, so nobody else who writes to the number gets an answer.
+It is Hermes' built-in Baileys bridge, an unofficial WhatsApp Web link, not the
+Business API; WhatsApp can restrict an account for using one.
+
+```powershell
+# 1. Bridge packages (the wizard does this too; done ahead so it goes straight to the QR)
+cd $env:LOCALAPPDATA\hermes\hermes-agent\scripts\whatsapp-bridge; npm install --no-fund --no-audit
+# 2. Mode, then the wizard in a real terminal: type your number, scan the QR
+#    (WhatsApp > Settings > Linked Devices > Link a Device)
+Add-Content $env:LOCALAPPDATA\hermes\.env "WHATSAPP_MODE=self-chat"
+hermes whatsapp
+# 3. Where scheduled messages go: your own chat (number with country code, no +)
+Add-Content $env:LOCALAPPDATA\hermes\.env "WHATSAPP_HOME_CHANNEL=<number>@s.whatsapp.net"
+hermes gateway restart
+# 4. Which jobs write to the phone: the morning plan and the nightly review. The rest stay local.
+hermes cron edit <id of fxorbit-morning-plan> --deliver whatsapp
+hermes cron edit <id of fxorbit-reflect> --deliver whatsapp
+hermes send --to whatsapp "test"          # checks the link without asking the model
+```
+
+The wizard writes `WHATSAPP_ENABLED` and `WHATSAPP_ALLOWED_USERS` to `.env` once the scan
+succeeds. The login is kept in `%LOCALAPPDATA%\hermes\whatsapp\session`: treat that folder
+as a password and never copy it into this repo. To cut the link, remove the device in
+WhatsApp > Linked Devices. A message from the phone is a Hermes turn like any other: it
+has the same tools as the terminal chat, the paper `propose_trade` included, and counts
+against the same Claude plan.
 
 Lessons the review writes wait in the vault: `ctx --vault fxorbit-nest review list`,
 then `review approve`. Only approved lessons reach the team's trader.

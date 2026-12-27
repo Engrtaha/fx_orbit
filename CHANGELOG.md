@@ -4,6 +4,200 @@ All notable changes to FxOrbit are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project is versioned by
 date and commit while it stays pre-1.0.
 
+## 2026-12-27 — The course playlist, all 94 videos; Craig Percoco, 98 more; The Forex Guide, all 130; five beginner courses, 92
+
+### Added
+
+- **The thirty-second study** (`rules.js`): the playlist's other 61 videos (47 hours),
+  condensed into eleven more files of the trading concepts handbook
+  (`references/playlist/`) with the measurements in `references/playlist.md`.
+  Twenty-eight lines not measured before, 168 cells: CCI, divergence on four
+  oscillators, the "momentum candle", ATR-sized bars, the hour of a breakout, trailing
+  exits, Turtle 55/20, Heikin Ashi, gaps, the Wyckoff spring, VWAP pullbacks and
+  value-area rejections. All lose or do nothing after costs, except a 1-hour gap through
+  the 60-bar high on gold and the US100 (+0.78R, 88 trades, t 2.6), which US100 buys
+  carry and the sister indices do not show.
+- Forward test rule `gap-high-1h`. No setup added, no book armed.
+- The handbook's playlist reference compares the playlist's four "Claude with a chart
+  platform" videos with what FX Orbit's tools already do.
+
+- **Craig Percoco's channel, 98 more videos** (`references/percoco.md` in the trading
+  concepts handbook): the channel by class, the trades its videos show (about 250 at
+  44% wins against his own 36%), and the two changes of his 2025 sessions measured on
+  1-minute bars: the limit at the gap's near edge and the 19:00 to 23:00 New York
+  session. Both lose on every market (-0.13R to -0.74R); zero before costs. Forward test
+  rule `percoco-evening` (39 rules).
+- **The thirty-third study** (`rules.js`): The Forex Guide, a gold course channel
+  teaching a "modified Volume Spread Analysis" (all 130 videos watched). Sixteen digest files and
+  `references/forexguide.md` in the trading concepts handbook. Its rules on 15-minute,
+  1-hour and 4-hour bars of the 20 markets with volume: 40 lines, 240 cells, none
+  passes. The "climactic action bar" play wins 33% to 36% at 1:2 (claimed: 80% to 99%)
+  and is zero before costs; reading the volume adds nothing; "a breakout must be on low
+  volume" is backwards, if anything. Split by side, an RSI trend line break above the
+  200-bar SMA passes on gold's 4-hour buys (+0.48R, 128 trades, gold itself up 2.9
+  times): found, not proven. The last 14 videos (a 5-minute "sharp wave" gold scalp and
+  nine live New York streams) added two rule families: the scalp makes -0.23R on
+  15-minute bars and is zero before costs; the streams' "trigger line" retest is the
+  worst line measured (-0.45R). On camera in the nine streams: 12 confirmed trades, 5
+  won, 3 lost, 1 flat, 3 unresolved. Forward test rules `fg-climax-15m`,
+  `fg-rsi-line-4h`, `fg-wave-15m` and `fg-trigger-15m` (43 rules).
+- **The thirty-fourth study** (`rules.js`): five Urdu and Hindi forex courses for
+  beginners (three playlists and two long videos, 92 videos, 34 hours). Nine digest
+  files and `references/forexcourses.md` in the trading concepts handbook. Mostly
+  broker sign-ups, pips and lot size; no course shows a record. The rules that differ
+  from what was already measured (SMA 44 pullback, Supertrend 12/4.5, SMA 14/60 and
+  100/200 crosses, Bollinger 60, a late Parabolic SAR entry, Stochastic 5,3,3, a wide
+  candle on low volume, a pivot candle, a big-body break and retest): 19 lines, 120
+  cells on 48 markets, none passes; a third winners at 1:2. The SMA 50 does what the
+  SMA 44 does. Gold's buys pass on three cells split by side (SMA 44 on 4-hour bars
+  +0.45R, 70 trades; late SAR on daily bars +0.32R, 61 trades): gold's trend, found,
+  not proven. A claim checked: a GBP/USD trade 30 pips wrong after a day is back at its
+  entry within three more days 55% of the time; the rest sit a median 226 pips down.
+  Forward test rules `fc-sma44-4h` and `fc-sar-late-1d` (45 rules). Chart-desk skill: two table rows and picking rule 12.
+
+### Checked
+
+- Turtle 55/20 on Bitcoin as a video shows it (40 trades, 18 wins): 35 trades, 43% wins,
+  +2.45R a trade here, with holding far ahead, as in the video.
+- "Monthly buying beats a lump sum": the lump sum was ahead in 65% to 75% of 12-month
+  windows on Bitcoin, the US500 and gold.
+- "Bitcoin tops about 532 days after a halving" (three Percoco videos, projected for
+  October 2025): day 526, 548 and 534 on the saved bars. Three cases.
+
+## 2026-12-27 — A 94-video course playlist, first third
+
+### Added
+
+- **Pivot break on volume in `chart_read`** (`chartRead.js` `pivotBreak`): each timeframe's
+  read says when the last closed bar is the first close through the latest 20/20 pivot,
+  and whether its volume was twice the 20 bars before (`onVolume`). On daily bars that
+  break made +0.30R at a 2 ATR stop and 2R (188 trades over 46 markets, t 2.7) and the
+  same break on less volume -0.08R; on 4-hour and hourly bars volume sorts nothing.
+  Found, not proven: forward test `pivot-volume-1d`, no book armed.
+- **The thirty-first study** (`rules.js`): the first 31 videos of the Mind Math Money
+  playlist (40 of 87 hours), watched by a video model and condensed by subject into the
+  trading concepts handbook (`references/playlist.md`, `references/playlist/`). Seven
+  rules not measured before, 126 cells: RSI and the 3/10 oscillator as filters on a
+  flag, the failure test with RSI divergence or an RSI extreme, the Bollinger free bar,
+  a reversal candle at a pivot, Elliott's wave 3. All lose or do nothing after costs;
+  the volume break above is the one pass.
+- `scripts/watch-zenmux.mjs --fps 0.2`: a frame every five seconds, 42% of the tokens.
+
+## 2026-12-26 — Kill line and engine checks
+
+### Fixed
+
+- **An open window dropping to SIM after a source edit.** A hot update of a data module
+  (`src/data`, `src/utils`) re-ran the engine, so the pages were left on a second, empty
+  engine with no feed while the old one kept the socket: the badge showed SIM until the window
+  was reloaded by hand. `vite.config.js` now reloads the window on a change to any source file
+  that is not a component (`fxorbit:reload-on-data-change`). Checked in a browser: LIVE, edit,
+  reload, LIVE again within 25 seconds; before the fix it stayed on SIM.
+
+### Added
+
+- **Kill line** (`backtest.js` `forwardVerdict`, `KILL_DD`): an armed book is disarmed once
+  its live drawdown is twice the worst its backtest went through (the larger of the
+  backtest's drawdown and its reshuffled 95th percentile), however few trades it has.
+  Half-way there the Strategies page shows it on watch.
+- **Engine checks on made-up bars** (`tests/engineCheck.test.js`): every setup gives the
+  same entry with the later bars cut off, none makes money on a random walk, and a
+  planted edge is found.
+- **Trading concepts handbook** (`hermes/skills/fxorbit-trading-concepts`): 24 topics the
+  owner listed (candle anatomy, trend, indicators, support and resistance, candle
+  patterns, ICT, order block, FVG, liquidity, sessions, MMC, demand and supply, SMC,
+  inducement, displacement, manipulation, TP and SL ratio, order types, price action,
+  risk management, tools, strategies, trading styles, engulfing), each with its
+  definition, how it is traded, outside evidence and FX Orbit's own measurement; the
+  sourced research is in its `references` folder.
+- **`scripts/watch-zenmux.mjs`**: a paid fallback for watching a YouTube video (Gemini through ZenMux,
+  `ZENMUX_API_KEY` in `.env`) for when the `watch` skill's free key is refused; named in the
+  `fxorbit-research` skill.
+- **Refined zones (4H to 15m), measured** (a CoinDCX video): gold -0.18R on 80 trades, US100
+  +0.05R on 77, no better than the same candle with no zone. Twenty-seventh study in `rules.js`,
+  handbook topics 12 and 20, forward test rule `zones-4h-15m` (28 rules).
+- **A four-hour price action course, learned and measured** (JeaFx, watched through ZenMux): notes
+  module by module in the handbook (`references/price-action-course.md`). Its zone rule made
+  -0.15R on gold (497 trades) and -0.09R on US100 (581); its top-down entry -0.02R on both;
+  "one tap only", "needs an imbalance" and "never against the trend" separate nothing. Twenty-eighth
+  study in `rules.js`, handbook topics 2, 12 and 19, forward test rules `pa-zone-4h` and
+  `topdown-4h-1h` (30 rules).
+- **Three more videos, learned and measured** (an opening-momentum stock strategy, a candlestick
+  course, a six-hour course; watched through ZenMux): notes and tables in the handbook
+  (`references/video-lessons.md`). The "Breakfast" rule won 48% of 115 trades on US stocks, not
+  the 70 to 80% claimed; a candle checklist (level, confirmation) adds nothing; candle trades at
+  2R lose on 4H and 1H and only the daily hammer holds; the Fibonacci "golden zone" catches a
+  quarter of pullbacks; "strong" and "weak" levels are distance and nothing more. Twenty-ninth
+  study in `rules.js`, handbook topics 3, 4, 5 and 22, forward test rules `breakfast-0935` and
+  `candle-2r-1h` (32 rules).
+- **Four more videos, learned and measured** (a 4-hour trendline method, the 3-candle CRT, a
+  Fibonacci course, a stock champion's interview): notes and tables in the handbook
+  (`references/video-lessons-2.md`). Trendline breaks make nothing on 20 markets and the touch
+  count sorts nothing; the CRT wins 39 to 51%, not 70 to 85%; no Fibonacci zone pays and the
+  1.618 target is reached one time in fourteen; the 9 EMA pullback makes +0.07R on stocks. Gold
+  bought with a trailing exit is the one thing above zero in two of them (trendline break
+  +2.39R on 51 trades, 9 EMA pullback +0.46R on 408). Thirtieth study in `rules.js`, handbook
+  topics 2, 3, 6, 20 and 22, forward test rules `trendline-4h`, `crt-15m`, `fib-zone-1h` and
+  `ema9-pullback-1d` (36 rules).
+- **A dropped link no longer turns the terminal into a simulation.** With the live feed on, the engine
+  used to start a random walk on every price whenever the bridge was restarting or still connecting, and
+  the badge said SIM. Now nothing is invented: prices and bars hold at the last real quote, the history is
+  asked for again on return, and the badge reads CONNECTING or WAITING. SIM appears only when the live
+  feed is switched off in Settings. The page retries a local bridge every 3 seconds at most (was 10).
+  `POST /api/rules-trial/refresh` reruns the forward test without a restart.
+- **The vault opens in Obsidian.** Context Nest has no window of its own, so the vault folder now carries
+  Obsidian settings (reading view by default, a graph coloured by folder with tags shown) and a `Home.md`
+  that lists every document by title with a working link: the vault's own links are `contextnest://`
+  addresses and many files are named by id. `server/nestMap.js` writes it; the team server rewrites it
+  after each recorded decision, and `ctx list --json | node server/nestMap.js <vault>` does it by hand.
+- **TradingAgents, copied** (TauricResearch, Apache-2.0; the owner's request):
+  - *Full desk* on the Agent Team page (`server/team.js`, `depth: 'full'`): the bear answers the
+    bull, a research manager judges on a five-tier scale, the trader plans, three risk analysts
+    (aggressive, conservative, neutral) debate the plan, a portfolio manager gives the final
+    rating with horizon and thesis. The plan passes the same gate as before. A quant analyst
+    joins the analysts on both desks; every block of facts carries an evidence id the members cite.
+  - Its compute code, unchanged, in `src/vendor/tradingagents` (`scripts/vendor-tradingagents.mjs`),
+    behind new MCP tools on the saved daily bars: `returns_risk`, `correlation`, `portfolio_risk`,
+    `optimize_portfolio`, `indicators`; also `news` (saved headlines and posts) and `evidence`
+    (every tool result now carries an id an answer can cite).
+  - Decision memory: every decision is settled five sessions on (the instrument's move, its
+    benchmark's, the difference), a buy or sell rating gets a lesson, later runs read the last
+    outcomes; the Team page and `team_decisions` show a scoreboard by rating.
+  - `scripts/team-replay.mjs`: TradingAgents' own evaluation (a grid of instrument and date, only
+    prices known at each close, each decision settled and scored beside rules that ask no model).
+  - Skill `fxorbit-analyst`: its research workflows that apply here (full analysis, technical,
+    macro outlook, market brief, comparison, portfolio review, risk assessment, scenarios, thesis
+    review), with `references/proof.md`: what is proven and what is not.
+  - The twenty-sixth study in `rules.js`: the published TradingAgents and Trading-R1 results
+    checked against real 2024 prices, and the desk's replay.
+- **The owner's course in `chart_read`** (`src/utils/ictRead.js`): `session` (true day open,
+  the 07:00, 08:30 and 09:30 New York opens and the side the price is on, Asia's and
+  London's range, the previous day, the course's window for the hour) and per timeframe
+  `course` (dealing range with premium, discount and the optimal trade entry, fair value
+  gaps open or inverted, unmitigated order blocks, fresh A, V and G levels).
+- The owner's lecture notes (ICT lectures 1 to 11, weekly profile, SNR) in English in the
+  trading-concepts skill, and the twenty-fifth study in `rules.js`: their rules measured
+  on ten years of gold and US100 (true day open, the opens, London against Asia, the
+  weekly profile, CRT, the first presented FVG, A, V and G levels). None pays alone. The true day open
+  and the first presented FVG run in the forward test from 2026-12-23 (27 rules).
+- The twenty-fourth study in `rules.js` and topic 11 of the handbook: Mirror Market Concepts
+  (the owner's "MMC"; six Hindi lessons watched). Its copied-leg reversal area does not
+  turn price more than neighbouring levels, and its two-candle entry loses after costs,
+  first attempt or second.
+- The twenty-third study in `rules.js`: order blocks, fair value gaps, liquidity sweeps,
+  demand zones and displacement measured as events on 47 markets. Only displacement on
+  daily bars is followed by anything (+0.11 ATR, t 3.2), and that is breakout momentum.
+- The twenty-second study in `rules.js`, a row and picking rule 9 in the chart-desk skill:
+  the failed breakout (a shooting star through a twice-tested level, then a confirming
+  bar). 34 trades on hourly bars across 47 markets, +0.36R, not proven; -0.61R on
+  1-minute bars after costs. Not a setup.
+- The twenty-first study in `rules.js` and six rows in the chart-desk skill: the nine
+  "bullish, buy" candles of a cheat sheet measured on 47 markets. Only the daily hammer
+  after a fall was followed by a rise; hourly hammers and engulfings by more falling.
+- The twentieth study in `rules.js`: the arming gate walked forward quarter by quarter on
+  gold and US100 (passed cells make +0.01R the next quarter, failed cells -0.02R; daily
+  and gold books hold, US100 intraday books do not), and a course's "core" switch measured.
+
 ## 2026-12-26 — Published rules for gold and US100, judged
 
 ### Added

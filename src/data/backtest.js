@@ -33,12 +33,32 @@ export const BACKTEST_VERSION = 4;
 // market is not paying what the history did.
 export const FORWARD_MIN_TRADES = 20;
 export const FORWARD_Z = -2;
+// Kill line (a system-building course, YouTube gJLKVsIqiTE): a book whose live
+// drawdown is deeper than KILL_DD times the worst its backtest saw is out,
+// however few trades it has. "Worst" is the larger of the backtest's own
+// drawdown and the 95th-percentile drawdown of its trades reshuffled, so a
+// history that happened to come in a kind order does not set the line too tight.
+// Half-way to the line the book is on watch.
+export const KILL_DD = 2;
 
-// rs: the book's live results in R since its backtest. Pure, for the page too.
+// rs: the book's live results in R since its backtest, oldest first. Pure, for the page too.
 export function forwardVerdict(backtest, rs) {
   const n = rs.length;
   const avgR = n ? rs.reduce((a, r) => a + r, 0) / n : 0;
-  const base = { n, avgR: +avgR.toFixed(3), expectedR: backtest?.avgR ?? null };
+  let total = 0;
+  let peak = 0;
+  let drawdownR = 0;
+  for (const r of rs) {
+    total += r;
+    peak = Math.max(peak, total);
+    drawdownR = Math.max(drawdownR, peak - total);
+  }
+  const killR = KILL_DD * Math.max(Number(backtest?.maxDrawdownR) || 0, Number(backtest?.monteCarlo?.p95DrawdownR) || 0);
+  const base = {
+    n, avgR: +avgR.toFixed(3), expectedR: backtest?.avgR ?? null,
+    drawdownR: +drawdownR.toFixed(2), killR: killR > 0 ? +killR.toFixed(2) : null, watch: killR > 0 && drawdownR > killR / 2,
+  };
+  if (killR > 0 && drawdownR > killR) return { ...base, status: 'killed', z: null };
   if (n < FORWARD_MIN_TRADES || !(backtest?.sdR > 0) || backtest?.avgR == null) return { ...base, status: 'collecting', z: null };
   // Two-sample error: the backtest average is itself an estimate from its
   // `count` trades. Treating it as exact made z = -2 fire about 6% of the time

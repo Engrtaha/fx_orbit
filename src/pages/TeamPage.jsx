@@ -6,6 +6,7 @@ import { FRESH_MS, askTeam, setTeamAuto, teamState } from '../data/team';
 import { timeAgo } from '../utils/time';
 import { useToast } from '../utils/useToast';
 
+const pct = (v) => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%`;
 const price = (d, v) => Number(v).toFixed(engine.getState(d.symbol)?.decimals ?? 2);
 
 // What became of a plan: the paper trade, why there is none, or that it is waiting.
@@ -25,7 +26,7 @@ function Decision({ d, auto }) {
       <summary>
         <span className={`side-badge ${d.action === 'BUY' ? 'buy' : d.action === 'SELL' ? 'sell' : ''}`}>{d.action}</span>
         <b>{d.symbol}</b>
-        <span className="panel-sub">{d.tf} · {timeAgo(d.at)} · at {price(d, d.price)}</span>
+        <span className="panel-sub">{d.tf} · {timeAgo(d.at)} · at {price(d, d.price)}{d.rating ? ` · rated ${d.rating}` : ''}{d.depth === 'full' ? ' · full desk' : ''}</span>
         {d.action !== 'WAIT' && (
           <span className="team-levels">stop {price(d, d.sl)} · target {price(d, d.tp)} · {d.rr}x · confidence {d.confidence}</span>
         )}
@@ -33,7 +34,15 @@ function Decision({ d, auto }) {
       <p className="section-desc">{d.action === 'WAIT' ? d.why : d.rationale}</p>
       {d.action === 'WAIT' && d.rationale && <p className="section-desc">Trader: {d.rationale}</p>}
       {d.action !== 'WAIT' && d.review?.reason && <p className="section-desc">Risk manager: {d.review.reason}</p>}
+      {d.thesis && <p className="section-desc">Thesis{d.horizon ? ` (${d.horizon})` : ''}: {d.thesis}</p>}
       {out && <span className={`field-hint ${out.cls}`}>{out.text}</span>}
+      {d.outcome?.state === 'settled' && (
+        <p className="section-desc">
+          {d.outcome.sessions} sessions on ({d.outcome.entry.date} to {d.outcome.exit.date}): {pct(d.outcome.raw)}
+          {d.outcome.benchmarkSymbol ? `, ${d.outcome.benchmarkSymbol} ${pct(d.outcome.benchmark)}, alpha ${pct(d.outcome.alpha)}` : ''}.
+          {d.outcome.lesson ? ` Lesson: ${d.outcome.lesson}` : ''}
+        </p>
+      )}
       <div className="team-reports">
         {[...d.reports, ...d.cases].map((r) => (
           <div key={r.id}>
@@ -43,6 +52,31 @@ function Decision({ d, auto }) {
         ))}
       </div>
     </details>
+  );
+}
+
+// TradingAgents' own measure of a desk: each decision settled a fixed number of sessions on, scored by rating.
+function Scoreboard({ board }) {
+  if (!board) return null;
+  const part = (name, s) => (s.settled + s.pending > 0) && (
+    <div key={name}>
+      <b>{name}</b>
+      <p>
+        {s.settled} settled, {s.pending} waiting.
+        {s.directional.n > 0 && ` Buy and sell calls: ${s.directional.n}, direction right ${Math.round(s.directional.hitRate * 100)}%, mean ${pct(s.directional.meanSigned)} their way${s.directional.t != null ? ` (t ${s.directional.t.toFixed(1)})` : ''}.`}
+        {s.byRating.map((r) => ` ${r.rating}: ${r.n}${r.hitRate != null ? `, right ${Math.round(r.hitRate * 100)}%` : ''}, mean alpha ${pct(r.meanAlpha)}.`).join('')}
+      </p>
+    </div>
+  );
+  return (
+    <section className="panel settings-section rise" style={{ animationDelay: '150ms' }}>
+      <div className="panel-head"><span className="panel-title"><Check size={14} /> Scoreboard</span></div>
+      <p className="section-desc">
+        Every decision is checked {board.sessions} sessions after it: the instrument's move from the first close after the decision, against
+        its benchmark where it has one (US500 for an index, Bitcoin for a coin). A Hold claims no direction. Fewer than about sixty calls prove nothing either way.
+      </p>
+      <div className="team-reports">{part('Agent team', board.team)}{part('Outside plans (Claude Code, Hermes)', board.outside)}</div>
+    </section>
   );
 }
 
@@ -65,9 +99,9 @@ export default function TeamPage() {
   }, []);
 
   const run = async () => {
-    try { setState(await askTeam(symbol, tf)); } catch (err) { notify(err.message); }
+    try { setState(await askTeam(symbol, tf, auto.depth)); } catch (err) { notify(err.message); }
   };
-  const auto = state?.auto ?? { on: false, trade: false, symbols: [], tf: '1H', everyMin: 60 };
+  const auto = state?.auto ?? { on: false, trade: false, symbols: [], tf: '1H', depth: 'lean', everyMin: 60 };
   const patch = async (p) => {
     try { const r = await setTeamAuto(p); setState((s) => ({ ...s, auto: r.auto })); } catch (err) { notify(err.message); }
   };
@@ -79,7 +113,7 @@ export default function TeamPage() {
   return (
     <div className="page settings-page team-page">
       <p className="strat-lead rise">
-        Four analysts, a bull and a bear, a trader and a risk manager decide together. Each is one question to Claude on this
+        Five analysts, a bull and a bear, a trader and a risk manager decide together; the full desk adds a research manager, three risk analysts and a portfolio manager, as TradingAgents runs it. Each is one question to Claude on this
         machine&apos;s own login. Stops, reward and position size are checked in code, never left to a prompt.
       </p>
 
@@ -105,7 +139,14 @@ export default function TeamPage() {
             <Play size={14} /> {state.running ? 'Working…' : 'Ask the team'}
           </button>
         </div>
-        <span className="field-hint">A decision takes one to three minutes and eight questions on your Claude plan.</span>
+        <label className={`pair-check tv-toggle${auto.depth === 'full' ? ' on' : ''}`}>
+          <input type="checkbox" checked={auto.depth === 'full'} onChange={(e) => patch({ depth: e.target.checked ? 'full' : 'lean' })} />
+          Full desk (TradingAgents): the bear answers the bull, a research manager judges, three risk analysts debate the plan, a portfolio manager rates it
+        </label>
+        <span className="field-hint">
+          A decision takes one to three minutes and nine questions on your Claude plan; the full desk takes three to six minutes and about
+          fourteen when the trader finds a trade. The setting also holds for the schedule below.
+        </span>
         {state.lastError && <span className="field-hint bad">{state.lastError.symbol} {timeAgo(state.lastError.at)}: {state.lastError.error}</span>}
       </section>
 
@@ -167,6 +208,8 @@ export default function TeamPage() {
           decision and <code>team_decisions</code> reads them. It cannot open a trade. Setup is in <code>hermes/README.md</code>.
         </p>
       </section>
+
+      <Scoreboard board={state.scoreboard} />
 
       {state.decisions.length === 0 && <p className="strat-lead">No decisions yet. Ask the team above.</p>}
       {state.decisions.map((d) => <Decision key={d.id} d={d} auto={auto} />)}

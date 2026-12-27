@@ -793,6 +793,384 @@ export function donchian55Signals(bars) {
 //   the European-open hour, and the first five-minute candle (+0.08R, t 0.8).
 // The Friday trade reads VIX over VIX3M from the bridge (/api/vol, server/vol.js,
 // volCurve.js); without a figure for the day it does not trade.
+//
+// ── The twentieth study (2026-12-26): a system-building course, checked ──────
+// YouTube gJLKVsIqiTE (2 h 32, "build a trading bot with Claude": a core that
+// switches between an engine and a safe asset, small "sleeves", gates, kill
+// lines). What it has that FX Orbit lacked, and what its own tests say here:
+// - Engine checks on made-up bars (tests/engineCheck.test.js): no setup reads a
+//   later bar (30 random cuts each), none makes money on a random walk (t under
+//   3 asked on 8,000 bars; the highest seen, 2.3, was nothing on eight more
+//   walks), and a planted edge is found.
+// - Kill line (backtest.js forwardVerdict, KILL_DD): a book is disarmed once its
+//   live drawdown is twice the worst it was tested through, without waiting for
+//   the 20 trades the forward test needs; half-way there it is on watch.
+// - "Test the picking": the arming gate walked forward (social-lab
+//   gatewalk.mjs). Every setup, timeframe and direction on gold and US100, 249
+//   cells; at each quarter end the page's own gate on the trades closed by then,
+//   and the next quarter traded. Cells the gate passed made +0.01R a trade the
+//   next quarter (4,602 trades, t 0.9, profit factor 1.03); cells it failed
+//   -0.02R. So the gate keeps a book from losing; it does not prove it wins.
+//   By market: gold daily +0.06R (t 2.7, PF 1.25) and gold hourly +0.12R (t 2.2,
+//   PF 1.20) held; gold 4-hour -0.07R; US100 daily +0.03R (t 1.3), US100 4-hour
+//   -0.03R and hourly -0.10R lost. The bar at 1.1 instead of 1.2 changes
+//   nothing (PF 1.03 both); at 1.5 the passed cells make PF 1.3, with a third
+//   of the books. (The nineteenth study's three setups left out: they were
+//   chosen with these years in view.)
+// - The core as CFDs (social-lab core.mjs): US100 above its 200-day average,
+//   otherwise gold, 2008-2026 after spread and financing: 8.7% a year against
+//   9.8% for US100 held, worst drawdown 32% against 48%; the 100, 150 and
+//   250-day lines 7.4% to 10.6%. It cuts the drawdown, not an edge: not a book.
+// - Already here: its RSI(2) dip sleeve (the eighth study), its 50-day breakout
+//   (the 20- and 55-day books), the daily loss stop, the pause, the paper
+//   against backtest comparison (paper_check) and the alerts.
+//
+// ── The twenty-first study (2026-12-26): nine "bullish, buy" candles ─────────
+// A YouTube short (xRe09rMi14U, an 8-second sheet): bullish engulfing, hammer,
+// morning star, piercing pattern, marubozu, three white soldiers, bullish
+// harami, inverted hammer, tweezer bottom. candlePatterns already marks seven;
+// marubozu and harami stay out (they print on one bar in ten and were followed
+// by nothing). The move after each on 47 markets, in ATR with the drift out
+// (social-lab bullcandles.mjs), 108 figures, about 1.3 beyond t 2.5 by luck:
+// - Daily hammer after a fall: +0.17 over 5 days (950 cases, t 3.2, 58% up).
+//   The only one of the nine that does what the sheet says.
+// - Three white soldiers leans up wherever it prints (1H +0.29 over 5 bars and
+//   +0.50 over 10, 270 cases, t 2.6 and 2.8; daily +0.39 over 10, t 2.1): a
+//   continuation, and after a fall there are 18 to 41 cases, too few.
+// - On hourly bars a hammer or a bullish engulfing after a fall was followed by
+//   more falling (-0.08 and -0.06 over 5 bars, t -2.9 and -2.8); on 4-hour bars
+//   the engulfing, the piercing pattern and the harami likewise (t -2.7 to -2.8).
+// - Morning star, piercing pattern, tweezer bottom: under 130 cases after a fall
+//   on any timeframe, nothing beyond chance. On gold and US100 alone: nothing.
+// No setup added; the chart-desk skill's table says what each was followed by.
+//
+// ── The twenty-second study (2026-12-26): the failed breakout ───────────────
+// A YouTube short in Urdu (4nynfqDtD4o, 1:10, a 1-minute chart): in an uptrend a
+// resistance has turned price twice; a strong green bar reaches it; the next
+// goes through and closes back under with a long upper wick (a shooting star);
+// the third is a strong red bar closing under the star's low. Sell that close,
+// stop above the star's high, target the low below (drawn as 1:3). Its two
+// lessons: never act on a bar that has not closed, and a star alone is not
+// enough. Measured both sides with costs (social-lab fakeout.mjs):
+// - As taught it is rare: 34 trades on 1H bars across 47 markets (+0.36R, 38%
+//   wins, t 1.1), 9 on 4H (-0.22R), 16 on daily (+0.14R). Not proven, not armed.
+// - On 1-minute bars (8 markets, 503 trades): -0.61R, 26% wins where a 1:3
+//   trade needs 25% before costs, so nothing before the spread and a loss after.
+//   Gold and US100 on 15-minute to hourly bars back to 2012: 59 trades, -0.24R.
+// - The star without the third bar is worse, as the video says: -0.36R on 1H
+//   (194 trades, t -2.9), -0.71R on 1-minute bars (2,174 trades).
+// - Without the twice-tested line (strong bar, star, confirmation anywhere):
+//   -0.13R on 1H (974 trades, t -2.2). The line is what there is of it.
+// The closed-bar lesson was already the rule here: freshClose in marketEngine,
+// candlePatterns and chart_read all drop the bar still forming.
+//
+// ── The twenty-third study (2026-12-26): the smart-money building blocks ────
+// The owner listed 24 topics to learn (candles, trend, indicators, levels, ICT,
+// SMC, MMC, order blocks, gaps, liquidity, sessions, risk, order types, styles).
+// Researched by three agents with sources; the handbook is the skill
+// hermes/skills/fxorbit-trading-concepts (definitions, outside evidence, what
+// was measured here). The blocks never measured apart before, as events on 47
+// markets, the move over the next 5 bars in ATR with the drift out, both sides
+// (social-lab smcparts.mjs; 102 figures, about 1.2 beyond t 2.5 by luck):
+// - Order block (last opposite candle before a 1.5 ATR body through the 20-bar
+//   extreme), first return that holds: -0.03 daily, -0.06 on 4H (-0.11 over 10
+//   bars, 2,750 cases, t -2.6), -0.04 on 1H. In the discount half no better.
+// - Fair value gap, first return that holds: +0.02, +0.01, +0.01. In the
+//   discount half on 1H +0.06 (11,960 cases, t 3.5), gone by 10 bars. A gap
+//   forming is followed by +0.02 more (t 1.6 to 2.5).
+// - Liquidity sweep (through the 20-bar extreme, close back inside): -0.01,
+//   0.00, -0.02 over 106,000 cases. Of equal lows or highs: +0.05 on 4H and 1H
+//   (t 1.4 and 1.8).
+// - Demand and supply zone (a base of small bars left by a 1.2 ATR body), first
+//   return that holds: -0.03, -0.02, -0.01 (3,700 cases).
+// - Displacement itself: +0.11 on daily bars (3,057 cases, t 3.2; +0.15 over 10
+//   bars), +0.07 on 4H (t 2.8), +0.02 on 1H. Breakout momentum on daily bars,
+//   which the channel books already trade.
+// Outside tests found by the research agree: order blocks no better than
+// matched random zones, gap fills equal to a same-width zone with no gap, swept
+// levels followed by continuation. No setup added.
+//
+// ── The twenty-fourth study (2026-12-26): Mirror Market Concepts ────────────
+// The owner's "MMC": a Hindi course (six lessons watched, the rest read from
+// captions; notes in the trading-concepts skill, references/mmc.md). Its idea:
+// a leg repeats the size of the last leg of the same direction, measured body
+// to body (the "QFL"); where the copy ends is the "quantity box", the reversal
+// area. Entry there on a long-wick candle followed by a marubozu, best after a
+// first such pattern has failed (the "after effect"); stop beyond the pattern.
+// Coded with legs from a zigzag on bodies (a turn confirmed after 3 ATR), 47
+// markets on daily, 4H and 1H bars, eight on 5-minute bars (social-lab mmc.mjs):
+// - Price does not turn where the copy ends: the move against the leg over the
+//   next 5 bars is +0.03 ATR on daily bars, -0.04 on 4H, -0.05 on 1H and 0.00
+//   on 5-minute bars, and the same at 0.75, 1.25, half and double the leg.
+// - The entry at the box with a 1.5 reward: -0.11R daily, -0.05R on 4H, -0.21R
+//   on 1H (1,135 trades, t -5.6), -0.36R on 5-minute bars (2,546, t -14).
+// - The second pattern after a failed first is no better than the first
+//   (5-minute bars -0.47R against -0.36R).
+// - At the 1:7 the lessons draw: 11 to 13% wins, the 12.5% that breaks even
+//   before costs; -0.11R to -0.28R after them.
+// - Gold on 5-minute bars, the course's own market: +0.07R over 266 trades
+//   (t 0.9). Bitcoin: -0.31R (t -5.2).
+// No setup added. A copied leg is a level, as the trendline measured move is.
+//
+// ── The twenty-fifth study (2026-12-26): the owner's ICT course notes ───────
+// Eleven lectures, a weekly profile and SNR levels, in the owner's words (the
+// trading-concepts skill, references/owner-course.md). Its levels are now part
+// of chart_read (utils/ictRead.js: session levels and PD arrays). The rules that
+// can be written down, on 15-minute bars of gold (2016-2026) and US100
+// (2014-2026), time exits as the notes give them, in 15-minute ATR after costs
+// (social-lab course.mjs):
+// - True day open (00:00 New York): at 09:30 sell above it, buy below, out at
+//   12:00: gold -0.32 (2,832 trades, t -5.9; the opposite side -0.10), US100
+//   -0.14. Above or below the 00:00, 07:00 and 08:30 opens together: gold -0.26,
+//   US100 -0.01. The 09:30-10:00 and 10:00-11:00 windows with that side: gold
+//   -0.25 each, US100 -0.06 and -0.09.
+// - "When London takes Asia's low it goes to Asia's high": after London took a
+//   side of Asia's range, the other side was reached first on 985 days and an
+//   equal distance further the same way on 1,115 (gold); 1,133 and 1,091 (US100).
+// - Weekly profile (Tuesday and Wednesday follow Monday in New York, Thursday
+//   turns after 10:45, Friday New York with Monday, Friday London against):
+//   every line between 46% and 54% over 500 to 600 weeks (|z| under 1.8).
+// - CRT (yesterday's extreme taken with the trend and closed back, target its
+//   other end): gold -0.17R (987 trades), US100 -0.02R (1,134).
+// - First presented FVG after 09:30 on 1-minute bars, traded on its inversion,
+//   stop behind the morning's extreme, out 15:45: eight markets -0.22R (3,210
+//   trades, t -7.4); US100 +0.09R (308, t 1.1), US30 +0.11R, gold +0.01R.
+// - SNR, 47 markets: the first return to a fresh A, V or G level that holds:
+//   -0.01 to +0.02 ATR over 5 bars. A body close through an A or V level:
+//   +0.05 on daily bars (14,566 cases, t 3.9), +0.03 on 4H: the notes' body
+//   breakout continues, by less than a trade costs.
+// The course adds discretion (higher-timeframe arrays, order flow) that cannot
+// be coded; its mechanical parts carry nothing here. No setup added.
+//
+// ── The twenty-sixth study (2026-12-26): TradingAgents and Trading-R1 ───────
+// The owner asked for TradingAgents (TauricResearch) to be copied into FX Orbit
+// and every result proven. Copied: its full pipeline on the Agent Team page
+// (server/team.js, depth 'full'), its compute code unchanged (src/vendor/
+// tradingagents, the MCP tools returns_risk, correlation, portfolio_risk,
+// optimize_portfolio, indicators), its evidence ids, its decision memory (each
+// decision settled five sessions on, a lesson, a scoreboard by rating) and its
+// own evaluation (scripts/team-replay.mjs, after its backtest.py). No setup
+// added: an agent desk is not a bar rule.
+// What its published results show when checked against real 2024 prices
+// (social-lab tradingagents.mjs, Yahoo adjusted closes):
+// - TradingAgents' table (AAPL, GOOGL, AMZN): the printed buy-and-hold rows
+//   (-5.23%, +7.78%, +17.10%) fit January to mid-March 2024 best (2 January to
+//   19 March: -5.03%, +6.41%, +17.32%), about 53 sessions, not the June to
+//   November the page also names (+22.6%, -2.2%, +16.6%).
+// - Its printed "annualized" returns are not annualized: 26.62% with 30.5% a
+//   year implies a test of 10.6 months; buy and hold's -5.23% is printed as
+//   -5.09% a year where 53 sessions annualize to -21.8%.
+// - AAPL: the printed 26.62% is more than a trader who knew every next day's
+//   direction and could only be long or flat would have made in that window
+//   (23.7%; 28.9% over the whole quarter, in which 24 of 60 days rose). GOOGL
+//   and AMZN: 51% and 44% of that ceiling. A Sharpe of 8.21 with a 0.91%
+//   worst drawdown needs a strategy that moves 0.86% a day and almost never
+//   gives any back. One sampling a cell, three tickers, one quarter.
+// - Trading-R1 (arXiv 2509.11420, a trained 4B model, test June to August
+//   2024) has no buy-and-hold row. Added here: it made more than buy and hold
+//   on 3 of 6 (NVDA, MSFT, AMZN), less on AAPL (5.82% against 18.16%), META
+//   and SPY; mean 5.02% against 6.59%, with far smaller drawdowns (1.5 to 4.7%
+//   against 8 to 27%): it is in the market part of the time. The paper's text
+//   gives a Sharpe of 1.88 for NVDA where its table prints 2.72.
+// The desk itself, replayed (scripts/team-replay.mjs: gold and US100, every
+// third session from 1 September to 15 December 2026, 52 cells, prices only,
+// each decision settled five sessions on from the next close; US100 against
+// US500). Full desk: 41 Hold, 10 Underweight, 1 Overweight; its 11 buy and
+// sell ratings were right 73% of the time, +0.60% their way, t 0.59. The
+// research manager's 39 verdicts (35 of them bearish): right 59%, +0.45%,
+// t 1.06. Lean desk: 51 Hold and one Sell. Gold fell over the window, so
+// "always sell" made +0.47% on all 52 cells (t 1.35) and "MACD above zero"
+// the same: the desk's calls are not distinguishable from a standing bearish
+// lean, and 11 calls on overlapping five-session windows prove nothing either
+// way. What the replay does show: on prices alone the desk ends on Hold four times
+// in five, and the full desk commits eleven times as often as the lean one.
+//
+// ── The twenty-seventh study (2026-12-26): refined zones, 4H to 15m ─────────
+// A CoinDCX video (2Ff07pvp4jE): a 4-hour supply or demand zone, the fresh
+// 15-minute zones inside it (the top two for supply, the bottom two for
+// demand), a reversal candle closing back out of the zone, a stop order past
+// the candle with 0.03% buffers, half off at 1R and the stop to entry, the rest
+// at 2R. Shown: one gold trade at 1:7. On 15-minute bars since 2016 / 2014
+// (social-lab zones15.mjs, after costs, the worse order assumed inside a bar):
+// gold -0.18R (80 trades, t -1.6), US100 +0.05R (77 trades, t 0.4; the last 30%
+// of the bars -0.33R). Any fresh 15m zone in a 4H zone -0.27R and -0.05R; the
+// 4H zone unrefined -0.16R and -0.07R; the same candle and order anywhere
+// -0.17R and -0.09R (about 20,000 trades each). The zone adds nothing to the
+// candle, and the candle loses. No setup added; in the forward test.
+// A second video (cFzxyGRtAis, 60 minutes on process and psychology) states
+// that 500 trades at a 50% win rate bring nine losses in a row: the exact
+// chance is 38% (median longest run 8; 87% at a 40% win rate).
+
+// ── The twenty-eighth study (2026-12-26): a price action course, top-down ───
+// "The Complete Price Action Course" (JeaFx, fg-kBYiChK4, four hours: structure
+// by body closes, last-candle zones, efficiency, liquidity, momentum, top-down;
+// no win rate or sample given) and the top-down entry of cFzxyGRtAis. Gold
+// since 2016, US100 since 2014, 15-minute fills, after costs, the stop first
+// inside a bar (social-lab pazones.mjs and topdown.mjs).
+// The zone: last opposite candle before a 4H structure break, an imbalance left
+// behind, first tap, with the trend, limit at the near edge, target the old
+// extreme: gold -0.15R (497 trades, 24% wins), US100 -0.09R (581, 22%). Its
+// validity rules separate nothing: no imbalance -0.06R / -0.28R, against the
+// trend -0.08R / -0.16R, second tap -0.08R / -0.15R. Its momentum filter leans
+// the right way, not significantly: slow return -0.25R / +0.22R, fast -0.33R /
+// -0.18R. Top-down (4H break, pullback, 1H close back through the pullback's
+// last swing, 2R): -0.02R / -0.02R on about 600 trades each, against -0.02R /
+// -0.09R for every 1H shift; a deep pullback did worse than a shallow one.
+// No setup added; both in the forward test (pa-zone-4h, topdown-4h-1h).
+
+// ── The twenty-ninth study (2026-12-26): three more videos ──────────────────
+// "The Breakfast Trading Strategy" (-7ty8RhYIWc): five minutes after the open
+// take the top stock of the top sector (the bottom of the bottom), 1% or 0.5%
+// each way, out in 15 minutes; 14 to 16 winning days in 20 claimed. On US
+// stocks as the video runs it (social-lab breakfast_stocks.mjs, 59 sessions):
+// 115 trades, 48% wins, -0.07R; a middle sector's stock the same. On US100,
+// US500 and US30 (breakfast.mjs, two years): 48% wins, -0.06R.
+// "Learn Candlestick Patterns Completely" (giGznZfKFC0): its checklist (a
+// proven level, a confirming candle) does not improve a reversal candle; on
+// 1H bars the full checklist was the worst row (candlecourse.mjs).
+// A six-hour course (9A28tTKjBuA; mmmcourse.mjs): candle trades at 2R lose on
+// 4H and 1H (hammer -0.19R and -0.32R, engulfing -0.09R to -0.25R); the daily
+// hammer +0.13R (875 trades, t 2.7) as before. A momentum candle: nothing.
+// Pullbacks end in the 38-62% "golden zone" 20% to 24% of the time; a third
+// go past the leg's start. The measured move is right within a fifth in 30%.
+// "Strong" lows and "weak" highs: 66% as taught, and 66% from distance alone.
+// Its order flow part needs traded volume, which these markets do not have.
+// No setup added; forward test: breakfast-0935, candle-2r-1h (32 rules).
+
+// ── The thirtieth study (2026-12-26): four more videos ──────────────────────
+// Tori Trades' 4-hour trendline break (VTEQ2fhGLqE; social-lab trendline.mjs,
+// 20 markets): three-touch breaks -0.09R (1,572 trades, 24% wins), two-touch
+// -0.02R, the bounce +0.08R; touch count and the "safety line" distance sort
+// nothing. Gold buys +2.39R (51 trades, t 2.1; +0.70R is gold's own rise).
+// The 3-candle CRT (z1Z72VJGt08; crt.mjs, US100, US500, gold, two years):
+// 39% to 51% wins against 70% to 85% claimed; -0.25R with the taught target,
+// -0.05R with 1.5R; the sweep adds three points of win rate, less than costs.
+// A Fibonacci course (ryq0FBCyOLM; fibcourse.mjs): a trigger candle in any
+// zone -0.23R daily, +0.02R 4H, -0.17R 1H; the golden zone is not special;
+// the 1.618 extension is reached 4% to 11% of the time.
+// Martin Luk's 9 EMA pullback (-XRflzsd2H0; luk.mjs): 100 US stocks +0.07R
+// (26% wins, 3 to 1), 46 markets -0.04R, gold and US100 +0.50R (384, t 2.9)
+// against +0.24R for any day of the uptrend; the mirrored shorts -0.2R.
+// No setup added; forward test: trendline-4h, crt-15m, fib-zone-1h,
+// ema9-pullback-1d (36 rules).
+
+// ── The thirty-first study (2026-12-27): a 94-video course playlist ─────────
+// Mind Math Money's playlist (PLqJjKuP8g79xgdI8SvWfe7LndcqKE_yUC), the first 31
+// videos (40 hours; candles, patterns, structure, SMC, ICT, liquidity, zones,
+// order flow, RSI, MACD, Bollinger, VWAP, volume, Elliott, Fibonacci, swing,
+// futures, risk, psychology). One video shows a measured result (Bitcoin over
+// its 50-day average, the tenth study); the rest show picked charts. Most of
+// the rules were measured before. The seven that were not, on 46 daily and 20
+// intraday markets (social-lab mmmplaylist.mjs; 21 lines x 3 timeframes x 2
+// pools = 126 cells):
+// - A flag with RSI on its side of 50, or after an extreme of Raschke's 3/10
+//   oscillator: the same as any flag (-0.03R daily, -0.11R 4H, -0.23R 1H).
+// - A poke through a swing with a close back inside, 2R: -0.20R daily, -0.25R
+//   4H, -0.37R 1H (70,000 trades); worse at a twice-tested level; RSI divergence
+//   loses a third less; RSI beyond 70/30 does not help.
+// - A Bollinger (10, 1.5) free bar and a reversal candle; a hammer or engulfing
+//   at a 20/20 pivot with or against the 50 SMA: -0.04R to -0.27R.
+// - Elliott's wave 3 (higher low, close above the first leg's high): -0.12R
+//   daily (t -5.0), -0.03R 4H, -0.13R 1H at any of three targets.
+// - A close through a 20/20 pivot, 2 ATR stop, 2R: -0.05R daily; on twice the
+//   20-day volume +0.30R (188 trades, t 2.7, the one court pass), on less
+//   -0.08R. Neighbours agree (10/10 +0.24R, 30/30 +0.29R; 1.5x +0.08R, 3x
+//   +0.38R); crosses, indices and coins all positive, majors not; buys +0.51R,
+//   sells +0.16R. Nothing on 4H or 1H. Twelve trades a year over all markets.
+// No setup added. chart_read marks the break (chartRead.pivotBreak); forward
+// test: pivot-volume-1d (37 rules).
+
+// ── The thirty-second study (2026-12-27): the playlist's other 61 videos ────
+// The rest of the same playlist (47 hours; more candles and structure, Wyckoff,
+// CCI, Stochastic RSI, OBV, VWAP, volume profile, Heikin Ashi, gaps, ATR,
+// trailing stops, day trading, crypto, investing, Claude with a chart
+// platform). Numbers shown: Turtle 55/20 on Bitcoin (40 trades, 18 wins, +729%
+// against +336,185% for holding) and a vendor's undisclosed stock backtest.
+// Twenty-eight lines not measured before (social-lab mmmplaylist2.mjs; x 3
+// timeframes x 2 pools = 168 cells), daily / 4H / 1H, both ways:
+// - CCI(20) above +100 as a trend -0.02R/-0.06R/-0.13R; back above -100 on a
+//   green candle -0.06R to -0.18R.
+// - Divergence at a 5/5 pivot on CCI, Stochastic RSI, OBV, MACD histogram:
+//   -0.04R to -0.16R, all alike.
+// - A close above the 20-bar high -0.07R/-0.04R/-0.09R; a body twice each of
+//   the last five, a bar of 2 ATR, or the hour of the day change nothing; body
+//   plus twice the volume +0.11R daily (210, t 1.1).
+// - Exits on that entry: 2 ATR trail -0.06R/-0.07R/-0.12R, 5% trail -0.09R/
+//   -0.04R/-0.04R, Turtle 55/20 -0.01R/0.00R/-0.12R.
+// - Heikin Ashi turn -0.09R/-0.09R/-0.21R; Wyckoff spring -0.10R/-0.16R/-0.21R
+//   (twice the volume -0.10R/-0.09R/-0.15R); VWAP pullback -0.09R/-0.15R/
+//   -0.29R; value-area low rejection -0.08R/-0.20R/-0.32R.
+// - A gap through the 60-bar high, 5R: nothing pooled (-0.24R/-0.03R/-0.04R);
+//   on gold and the US100 1H +0.78R (88 trades, 31% wins, t 2.6, the one court
+//   pass): US100 buys +1.07R (42), neighbours 20-bar +0.77R and 120-bar
+//   +1.06R, each year up; US500 and US30 do not show it, bars from 2021 only.
+// - Turtle on Bitcoin, long: 35 trades, 43% wins, +2.45R (t 1.9); holding 133x.
+// - A lump sum was ahead of twelve monthly buys in 68% of 12-month windows on
+//   Bitcoin, 75% on the US500, 65% on gold.
+// No setup added; forward test: gap-high-1h (38 rules).
+
+// ── The seventh study, extended (2026-12-27): 98 more Percoco videos ────────
+// The channel's remaining videos (all 98 watched): 40 trade the 9:30 gap
+// model with new filters, 13 the scale-in scalp, 15 older crypto rule sets
+// read by eye, 30 teach no rule. Shown on camera: about 250 gap-model trades,
+// 44% wins, a quarter at break-even; two losing days. Two changes of his 2025
+// sessions were not coded before (social-lab percoco.mjs --batch2, 1-minute
+// bars, two years):
+// - The limit at the gap's near edge, not its midpoint, 09:30: US100 -0.13R
+//   (1,033), gold -0.30R, Bitcoin -0.59R, Ether -0.65R.
+// - His evening session, 19:00 to 23:00 New York: midpoint -0.43R (US100),
+//   -0.52R (gold), -0.73R (Bitcoin, Ether); near edge -0.36R, -0.47R, -0.71R,
+//   -0.68R; with half off at 1:2 or a 15-minute gap gate the same.
+// Before costs every cell is -0.10R to +0.03R; 12% to 16% wins.
+// - His halving count (Bitcoin's cycle high about 532 days after a halving,
+//   projected for October 2025): day 526, 548 and 534 (2025-10-06) on the saved
+//   bars. Three cases.
+// No setup added; forward test: percoco-evening (39 rules).
+
+// ── The thirty-third study (2026-12-27): The Forex Guide, 130 videos ────────
+// A gold course channel teaching a "modified VSA" (social-lab forexguide.mjs;
+// 20 markets with volume, 15m, 1H and 4H bars, both ways, the app's costs; 40
+// lines, 240 cells, none passes). Claimed in class: 80% to 99% winners; its
+// one counted live month: 21 trades, 9 targets.
+// - The "climactic action bar" (highest-volume wide bar of a pullback, its
+//   low swept, a close above its high on less volume, 2R): -0.15R (7,254),
+//   -0.09R, -0.01R; gold -0.06R, +0.03R, +0.04R. 33% to 36% winners; zero
+//   before costs. With a 0.6R target 60% to 64% winners and still negative.
+// - The same play on the widest bar, volume unread: -0.12R, -0.10R. Volume
+//   adds nothing; nor do his hours.
+// - "A breakout must be on low volume": -0.19R on 15m against -0.13R for the
+//   loud break. Two bar reversal, effort against result, no supply, sandwich,
+//   fake breakout, RSI line breaks, divergence with the EMA 5: -0.1R to -0.4R.
+// - Split by side, gold 4H buys of the RSI line break above the 200-bar SMA
+//   pass (128 trades, 52%, +0.48R, t 3.7; a plain trend buy +0.19R; gold up
+//   2.9 times). Found, not proven.
+// - The 5-minute "sharp wave" scalp (a run of loud bars, the first opposite
+//   bar on 70% of the volume, 2R): -0.23R on 15m, -0.12R on 1H; zero before
+//   costs. The live streams' "trigger line" (the session's loudest bar): a
+//   break -0.22R, the retest with a tight stop -0.45R, the worst line here.
+// No setup added; forward test: fg-climax-15m, fg-rsi-line-4h, fg-wave-15m,
+// fg-trigger-15m (43 rules).
+
+// ── The thirty-fourth study (2026-12-27): five beginner forex courses, 92 videos ──
+// Three Urdu/Hindi playlists and two long videos (social-lab forexcourses.mjs;
+// 48 markets, 1H, 4H and 1D bars, 15m for the candle and volume rules, both
+// ways, the app's costs; 19 lines, 120 cells, none passes). No course shows
+// a record; four of five lead to a broker sign-up.
+// - SMA 44 pullback (a green bar off a rising SMA 44, its high broken, 2R):
+//   -0.23R (5,676), -0.11R, -0.13R; the SMA 50 control -0.25R, -0.10R, -0.12R.
+// - Supertrend 12/4.5 flip: -0.04R, +0.01R, -0.04R. SMA 14/60 and 100/200
+//   crosses, Bollinger 60, Stochastic 5,3,3, a late SAR entry: -0.28R to
+//   +0.12R, none with a t of 2.
+// - "A wide candle on low volume continues": -0.49R on 15m, below zero before
+//   costs. A big-body break bought on its retest: -0.24R on 1H; bought at the
+//   break: -0.15R.
+// - Split by side, gold buys pass on three cells (SMA 44 on 4H +0.45R, 70
+//   trades; late SAR on 1D +0.32R, 61); the SMA 50 on the same bars +0.20R.
+//   Gold's trend. Found, not proven.
+// - "Hold a loser, it returns to the entry" (GBP/USD, 30 pips wrong after a
+//   day): back within three more days 55% of the time; the rest a median 226
+//   pips down.
+// No setup added; forward test: fc-sma44-4h, fc-sar-late-1d (45 rules).
 
 const smaSeries = (v, n) => {
   const out = new Array(v.length).fill(null);

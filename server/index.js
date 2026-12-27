@@ -720,6 +720,8 @@ const teamDesk = createDesk({
   file: path.join(LOCAL_DIR, 'team.json'),
   radar: createRadar({ bars: tvBars }),
   quote: async (symbol, tf) => priceFacts(symbol, tf, await tvBars(symbol, tf, 220)),
+  daily: (symbol) => tvBars(symbol, '1D', 60),
+  ask: askClaudeCode,
   memory: teamMemory,
   trades: loadTrades,
   log: (m) => console.log(m),
@@ -802,6 +804,8 @@ async function handle(req, res) {
   }
 
   if (url.pathname === '/api/rules-trial') return json(res, 200, rulesTrial.state());
+  // Rerun the job now (it reuses its own result under three hours old): a rule added outside shows without a restart.
+  if (url.pathname === '/api/rules-trial/refresh' && req.method === 'POST') { await rulesTrial.refresh(); return json(res, 200, rulesTrial.state()); }
   // VIX over VIX3M by day, for the gold Friday rule (src/data/volCurve.js).
   if (url.pathname === '/api/vol') return json(res, 200, { ok: true, rows: await volCurve(getCandles) });
   // The strategy factory's pipeline (server/factory.js writes the file; a scheduled job runs it).
@@ -1266,7 +1270,7 @@ async function handle(req, res) {
     if (url.pathname === '/api/team/run') {
       // A decision takes minutes: started here, read back from GET /api/team.
       if (teamDesk.state().running) return json(res, 409, { ok: false, error: `The team is still working on ${teamDesk.state().running.symbol}.` });
-      teamDesk.start(b.symbol, b.tf).catch(() => { /* kept in lastError */ });
+      teamDesk.start(b.symbol, b.tf, b.depth).catch(() => { /* kept in lastError */ });
       return json(res, 202, { ok: true, ...teamDesk.state() });
     }
     if (url.pathname === '/api/team/auto') return json(res, 200, { ok: true, auto: teamDesk.setAuto(b) });

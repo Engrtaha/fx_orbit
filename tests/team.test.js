@@ -83,7 +83,7 @@ describe('facts', () => {
 });
 
 describe('a decision', () => {
-  const facts = async () => ({ price: { last: 100, atr: 2, text: 'bars' }, macro: 'm', calendar: 'c', headlines: 'h', social: 's', record: 'r' });
+  const facts = async () => ({ price: { last: 100, atr: 2, text: 'bars' }, quant: 'q', macro: 'm', calendar: 'c', headlines: 'h', social: 's', record: 'r' });
   // Answers by role: the system text names it.
   const desk = (answers, seen = []) => async ({ model, system, content }) => {
     seen.push({ model, system, content });
@@ -105,7 +105,7 @@ describe('a decision', () => {
     const steps = [];
     const d = await decide({ symbol: 'XAU/USD', tf: '1H' }, (s) => steps.push(s));
     expect(d).toMatchObject({ action: 'BUY', sl: 97, tp: 106, rr: 2, confidence: 70, price: 100, symbol: 'XAU/USD' });
-    expect(seen).toHaveLength(8);
+    expect(seen).toHaveLength(9);
     expect(d.reports.map((r) => r.id)).toEqual(ANALYSTS.map((a) => a.id));
     expect(steps).toEqual(['Gathering facts', 'Analysts', 'Bull and bear', 'Trader', 'Risk manager']);
     expect(seen.find((q) => q.system.includes('You are the trader')).content).toContain('do not buy into CPI');
@@ -118,7 +118,7 @@ describe('a decision', () => {
     const seen = [];
     const wait = await createTeam({ facts, ask: desk({ ...base, trader: '{"action":"WAIT","rationale":"mixed"}' }, seen) })({ symbol: 'XAU/USD', tf: '1H' });
     expect(wait.action).toBe('WAIT');
-    expect(seen).toHaveLength(7);
+    expect(seen).toHaveLength(8);
   });
 
   it('a risk manager that cannot be reached is a veto; one missing analyst is not the end', async () => {
@@ -135,6 +135,72 @@ describe('a decision', () => {
   });
 });
 
+describe('the full desk (TradingAgents\' pipeline)', () => {
+  const facts = async () => ({ price: { last: 100, atr: 2, text: 'bars' }, quant: 'q', macro: 'm', calendar: 'c', headlines: 'h', social: 's', record: 'r' });
+  const desk = (answers, seen) => async ({ model, system, content }) => {
+    seen.push({ model, system, content });
+    return answers[Object.keys(answers).find((k) => system.includes(`You are the ${k}`)) ?? 'analyst'];
+  };
+  const base = {
+    analyst: 'Up [e1].\nLEAN: LONG', 'bull researcher': 'Buy it [e1].', 'bear researcher': 'Sell it.',
+    'research manager': '{"rating":"Overweight","rationale":"the bull case held","actions":"buy a pullback"}',
+    trader: '{"action":"BUY","sl":97,"tp":106,"confidence":60,"rationale":"trend"}',
+  };
+  const run = async (answers, seen = []) => ({ d: await createTeam({ facts, now: () => NOW, ask: desk(answers, seen) })({ symbol: 'XAU/USD', tf: '1H', depth: 'full', past: '[2026-12-01 XAU/USD 1H Buy] it fell' }), seen });
+
+  it('debates in turn, judges, trades, debates the risk and lets the portfolio manager rate it', async () => {
+    const { d, seen } = await run({ ...base, 'portfolio manager': '{"rating":"Buy","horizon":"2 days","summary":"take it","thesis":"trend and positioning agree"}' });
+    expect(seen).toHaveLength(13); // 5 analysts, bull, bear, research manager, trader, 3 risk analysts, portfolio manager
+    expect(d).toMatchObject({ action: 'BUY', sl: 97, tp: 106, rating: 'Buy', depth: 'full', horizon: '2 days' });
+    expect(d.cases.map((c) => c.id)).toEqual(['bull', 'bear', 'research', 'aggressive', 'conservative', 'neutral', 'pm']);
+    expect(seen.find((q) => q.system.includes('You are the bear researcher')).content).toContain('Buy it [e1].'); // the bear answers the bull
+    expect(seen.find((q) => q.system.includes('You are the technical analyst')).content).toContain('[e1] bars'); // facts carry their ids
+    expect(seen.find((q) => q.system.includes('You are the neutral risk analyst')).content).toContain('Conservative risk analyst');
+    expect(seen.find((q) => q.system.includes('You are the portfolio manager')).content).toContain('it fell'); // past decisions reach it
+  });
+  it('stops the plan when the portfolio manager does not rate its side, and keeps the rating', async () => {
+    const { d } = await run({ ...base, 'portfolio manager': '{"rating":"Hold","summary":"CPI in 40 minutes"}' });
+    expect(d).toMatchObject({ action: 'WAIT', rating: 'Hold' });
+    expect(d.why).toContain('rated it Hold');
+    const under = await run({ ...base, 'portfolio manager': '{"rating":"Underweight","summary":"no"}' });
+    expect(under.d).toMatchObject({ action: 'WAIT', rating: 'Underweight' });
+    const none = await run({ ...base, 'portfolio manager': 'I cannot say.' });
+    expect(none.d).toMatchObject({ action: 'WAIT', rating: null });
+  });
+  it('holds no risk debate when the trader waits', async () => {
+    const { d, seen } = await run({ ...base, trader: '{"action":"WAIT","confidence":20,"rationale":"no structure"}' });
+    expect(seen).toHaveLength(9);
+    expect(d).toMatchObject({ action: 'WAIT', rating: 'Hold' });
+  });
+});
+
+describe('settling decisions', () => {
+  const DAY = 86400;
+  const T0 = Date.UTC(2026, 10, 2, 22) / 1000; // a Monday evening stamp: Tuesday's session
+  const bars = (closes) => closes.map((close, i) => ({ time: T0 + i * DAY, open: close, high: close, low: close, close }));
+  it('scores a decision five sessions on, writes a lesson for a directional one and tells the next run', async () => {
+    const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'fxo-team-')), 'team.json');
+    let clock = (T0 + 0.5 * DAY) * 1000;
+    const asked = [];
+    const briefs = [];
+    const team = async (q) => { briefs.push(q); return { id: `TD-${briefs.length}`, at: clock, symbol: q.symbol, tf: q.tf, action: 'BUY', sl: 1, tp: 3, rating: 'Overweight', rationale: 'trend', reports: [], cases: [] }; };
+    const desk = createDesk({ team, file, now: () => clock, daily: async () => bars([100, 101, 102, 103, 104, 105, 111, 120]), ask: async (q) => { asked.push(q); return 'Lesson: the trend held.'; } });
+    await desk.start('XAU/USD', '1H');
+    expect(await desk.settleDue()).toBe(0); // too early
+    clock = (T0 + 7.5 * DAY) * 1000;
+    expect(await desk.settleDue()).toBe(1);
+    const d = desk.state().decisions[0];
+    // Decided during bar 0: the entry is its close (100), the exit the close five sessions later (105).
+    expect(d.outcome).toMatchObject({ state: 'settled', sessions: 5, entry: { close: 100 }, exit: { close: 105 }, lesson: 'Lesson: the trend held.' });
+    expect(d.outcome.alpha).toBeCloseTo(0.05, 10);
+    expect(asked[0].content).toContain('+5.00%');
+    expect(desk.state().scoreboard.team).toMatchObject({ settled: 1, directional: { n: 1, hitRate: 1 } });
+    await desk.start('XAU/USD', '1H');
+    expect(briefs[1].past).toContain('Lesson: the trend held.');
+    expect(briefs[1]).toMatchObject({ depth: 'lean' });
+  });
+});
+
 describe('the desk', () => {
   const file = () => path.join(mkdtempSync(path.join(os.tmpdir(), 'fxorbit-team-')), 'team.json');
   const plan = (symbol, at) => ({ id: `TD-${at}`, at, symbol, tf: '1H', action: 'BUY', sl: 1, tp: 3, reports: [], cases: [] });
@@ -144,7 +210,7 @@ describe('the desk', () => {
     const desk = createDesk({ team: async ({ symbol }) => plan(symbol, 1), file: f });
     await desk.start('xau/usd', '1H');
     await expect(desk.start('XAU/USD; rm', '1H')).rejects.toThrow('Unknown instrument');
-    expect(desk.setAuto({ on: true, symbols: ['xau/usd', 'bad symbol'], everyMin: 1, tf: '9s' })).toEqual({ on: true, trade: false, radar: false, symbols: ['XAU/USD'], tf: '1H', everyMin: 15 });
+    expect(desk.setAuto({ on: true, symbols: ['xau/usd', 'bad symbol'], everyMin: 1, tf: '9s' })).toEqual({ on: true, trade: false, radar: false, symbols: ['XAU/USD'], tf: '1H', depth: 'lean', everyMin: 15 });
 
     expect(desk.take('TD-1')).toBeNull();
     expect(desk.take('TD-1')).toBe('already taken');

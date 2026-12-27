@@ -113,13 +113,37 @@ calls Anthropic directly instead and is billed per use.
 
 ## Agent team (optional)
 
-The **Agent Team** page runs a desk of eight members, in the order of the
-TradingAgents paper (arXiv 2412.20138): four analysts (technical, macro, news,
-sentiment) each read their own slice of the facts, a bull and a bear argue the two
-sides, a trader writes one plan (BUY, SELL or WAIT, with a stop and a target) and a
-risk manager approves or vetoes it. Each member is one question to Claude through
-the `claude` command signed in on this machine (`server/team.js`): eight questions
-and one to three minutes a decision, no API key.
+The **Agent Team** page runs a desk in the order of the TradingAgents paper
+(arXiv 2412.20138). The lean desk has nine members: five analysts (technical,
+quant, macro, news, sentiment) each read their own slice of the facts, a bull and a
+bear argue the two sides, a trader writes one plan (BUY, SELL or WAIT, with a stop
+and a target) and a risk manager approves or vetoes it. Each member is one question
+to Claude through the `claude` command signed in on this machine (`server/team.js`):
+nine questions and one to three minutes a decision, no API key.
+
+- **Full desk (TradingAgents' whole pipeline).** With *Full desk* on, the bear
+  answers the bull's argument, a research manager judges the debate on a five-tier
+  scale (Buy, Overweight, Hold, Underweight, Sell), the trader plans, three risk
+  analysts (aggressive, conservative, neutral) debate the plan in turn and a
+  portfolio manager gives the final rating with its horizon and thesis: about
+  fourteen questions when the trader finds a trade, nine when it waits. The plan
+  still has to pass the same gate. Prompts follow TradingAgents v0.7.1.
+- **Evidence.** Each block of facts carries an id (`[e1]` price, `[e2]` the quant
+  figures, and so on) and every member cites the blocks a claim rests on. The
+  quant figures (returns over windows, volatility, drawdown, VaR, beta) are worked
+  out by TradingAgents' own compute code, copied unchanged into
+  `src/vendor/tradingagents` (Apache-2.0; `scripts/vendor-tradingagents.mjs`).
+- **Scoreboard and lessons.** Every decision is settled once five sessions have
+  traded after it: the instrument's move from the first close after the decision,
+  its benchmark's (US500 for an index, Bitcoin for a coin) and the difference. A buy
+  or sell rating then gets a short lesson, and the next run on that instrument
+  reads the last outcomes and lessons. The page shows, per rating, how many, how
+  often the direction was called and the mean alpha. This is TradingAgents' own
+  measure of a desk; under about sixty calls it proves nothing either way.
+- **Replay.** `node scripts/team-replay.mjs` runs the desk over a grid of past
+  dates with only what was known at each close (prices: no archive of news exists
+  for past dates), settles each decision and scores them beside rules that ask no
+  model. Resumable; results in `~/.cache/fxorbit/team-replay.json`.
 
 - **What the code decides, not a prompt.** The bars, ATR, EMAs and RSI are worked
   out before any model sees them. A plan passes only with a stop on the right
@@ -663,7 +687,10 @@ them opens a trade.
 | `position_size` | Units and lots for a stated risk |
 
 Ask in plain words: "Read gold on the daily, 4-hour and hourly, draw the key levels,
-then give me a plan with 0.5% risk." The `fxorbit-chart-desk` skill
+then give me a plan with 0.5% risk." What the terms mean (ICT, SMC, order block, fair
+value gap, liquidity, MMC, risk and order types, 24 topics) and what was measured for
+each is the `fxorbit-trading-concepts` skill (`hermes/skills/fxorbit-trading-concepts`).
+The `fxorbit-chart-desk` skill
 (`hermes/skills/fxorbit-chart-desk`; copy it to `~/.claude/skills/` for Claude Code)
 holds the workflows and the pre-trade checklist. `chart_draw` and `chart_clear`
 write drawings through the running app and nothing else.

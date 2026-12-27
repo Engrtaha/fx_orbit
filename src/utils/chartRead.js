@@ -121,20 +121,50 @@ export function keyLevels(bars, k = 3) {
     .sort((x, y) => y.price - x.price);
 }
 
+// The last bar's volume against the 20 bars before it (null where the feed has none).
+function relVolume(bars) {
+  const vols = bars.slice(-21, -1).map((b) => Number(b.volume) || 0);
+  const usual = vols.length === 20 ? mean(vols) : 0;
+  return usual > 0 ? +((Number(last(bars).volume) || 0) / usual).toFixed(2) : null;
+}
+
+// The last bar's first close through the latest 20/20 pivot (a high with 20 lower
+// highs each side, or the mirror), with that bar's volume against the usual. On
+// daily bars the break on twice the usual volume went on (+0.30R at 2 ATR and 2R,
+// 188 trades over 46 markets, t 2.7; the thirty-first study); on less volume, and
+// on 4-hour and hourly bars either way, it did not. null when nothing was broken.
+export const PIVOT_BARS = 20;
+export const PIVOT_VOLUME = 2;
+export function pivotBreak(bars, n = PIVOT_BARS) {
+  const i = bars.length - 1;
+  for (const [side, v] of [['up', (b) => b.high], ['down', (b) => -b.low]]) {
+    for (let s = i - n; s >= n; s--) { // the latest pivot known by now
+      let pivot = true;
+      for (let j = s - n; j <= s + n && pivot; j++) if (j !== s && v(bars[j]) >= v(bars[s])) pivot = false;
+      if (!pivot) continue;
+      const through = (b) => (side === 'up' ? b.close > bars[s].high : b.close < bars[s].low);
+      if (through(bars[i]) && !bars.slice(s + 1, i).some(through)) {
+        const rel = relVolume(bars);
+        return { side, level: side === 'up' ? bars[s].high : bars[s].low, relVolume: rel, onVolume: rel != null && rel >= PIVOT_VOLUME };
+      }
+      break;
+    }
+  }
+  return null;
+}
+
 // One timeframe, read whole.
 export function readChart(bars, k = 3) {
   if (!Array.isArray(bars) || bars.length < 30) return null;
   const closes = bars.map((b) => b.close);
   const price = last(closes);
   const avg = { ...Object.fromEntries([20, 50, 200].map((n) => [`sma${n}`, sma(closes, n)])), ...Object.fromEntries([9, 20, 200].map((n) => [`ema${n}`, ema(closes, n)])) };
-  // The last bar's volume against the 20 bars before it (null where the feed has none).
-  const vols = bars.slice(-21, -1).map((b) => Number(b.volume) || 0);
-  const usual = vols.length === 20 ? mean(vols) : 0;
   return {
     bars: bars.length, from: bars[0].time, lastBar: last(bars).time, close: price,
     ...structure(bars, k),
     levels: keyLevels(bars, k),
-    indicators: { ...avg, rsi14: rsi(closes), macd: macd(closes), atr14: atr(bars), relVolume: usual > 0 ? +((Number(last(bars).volume) || 0) / usual).toFixed(2) : null },
+    indicators: { ...avg, rsi14: rsi(closes), macd: macd(closes), atr14: atr(bars), relVolume: relVolume(bars) },
+    pivotBreak: pivotBreak(bars),
     aboveAverages: Object.entries(avg).filter(([, v]) => v != null && price > v).map(([n]) => n),
   };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { atr, keyLevels, macd, positionSize, readChart, rsi, sma, structure, swingPoints } from '../src/utils/chartRead.js';
+import { atr, keyLevels, macd, pivotBreak, positionSize, readChart, rsi, sma, structure, swingPoints } from '../src/utils/chartRead.js';
 
 // A zigzag: each leg `len` bars, turning at the given prices.
 function zigzag(turns, len = 6) {
@@ -53,6 +53,18 @@ describe('chart reading', () => {
     const read = readChart(bars);
     expect(read.aboveAverages).toEqual(['sma20', 'sma50', 'ema9', 'ema20']);
     expect(readChart(bars.slice(0, 10))).toBe(null);
+  });
+
+  it('marks a first close through a 20/20 pivot and says whether volume came with it', () => {
+    // A high of 110 at bar 25, quiet bars after it, then a close at 112.
+    const flat = Array.from({ length: 60 }, (_, i) => ({ time: i, open: 100, high: i === 25 ? 110 : 101, low: 99, close: 100, volume: 10 }));
+    expect(pivotBreak(flat)).toBe(null);
+    const broke = [...flat, { time: 60, open: 100, high: 113, low: 100, close: 112, volume: 30 }];
+    expect(pivotBreak(broke)).toEqual({ side: 'up', level: 110, relVolume: 3, onVolume: true });
+    expect(readChart(broke).pivotBreak.onVolume).toBe(true);
+    // The bar after is a second close above the level, not a break; without volume the break is marked as quiet.
+    expect(pivotBreak([...broke, { time: 61, open: 112, high: 114, low: 111, close: 113, volume: 30 }])).toBe(null);
+    expect(pivotBreak([...flat, { time: 60, open: 100, high: 113, low: 100, close: 112 }]).onVolume).toBe(false);
   });
 
   it('sizes a position so the stop costs the stated share of the account', () => {
